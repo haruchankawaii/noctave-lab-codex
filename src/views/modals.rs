@@ -1174,11 +1174,19 @@ fn show_help_modal(ui_state: &mut DawUi, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let shortcuts = [
                 ("Space", "Play / Stop Playback"),
+                ("R", "Start / Stop Recording"),
+                ("Home", "Rewind Playhead & Start to Bar 1"),
+                ("Esc", "Close Modals & All Notes Off (Panic)"),
+                ("Ctrl + N / O", "New Project / Open Project"),
+                ("Ctrl + S / Ctrl + Shift + S", "Save / Save Project As"),
                 ("Ctrl + Z / Ctrl + Y", "Undo / Redo Changes"),
-                ("Ctrl + S", "Save Project"),
-                ("Delete / Backspace", "Delete Selected Clip / Note"),
+                ("Ctrl + C / Ctrl + X / Ctrl + V", "Copy / Cut / Paste Clip or Notes"),
+                ("Ctrl + D / Ctrl + E", "Duplicate / Split Clip at Playhead"),
+                ("Ctrl + A", "Select All Notes in Active MIDI Clip"),
+                ("Delete / Backspace", "Delete Selected Clip / Notes"),
+                ("Ctrl + Mouse Scroll", "Zoom Timeline & Piano Roll Horizontally"),
                 ("Double-click Timeline", "Create New Empty MIDI Clip"),
-                ("Z..M & Q..U", "Play Piano / Instrument Notes (QWERTY)"),
+                ("A..K / W, E, T, Y, U", "Play Piano Notes (QWERTY)"),
                 ("- / +", "Lower / Raise Keyboard Octave"),
             ];
             egui::Grid::new("help_shortcuts_grid")

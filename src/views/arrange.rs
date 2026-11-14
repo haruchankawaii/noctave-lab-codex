@@ -51,6 +51,9 @@ enum TimelineDragKind {
         ev_id: Uuid,
         anchor_end: f64,
     },
+    TempoPointDrag {
+        point_id: Uuid,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -138,6 +141,16 @@ pub fn show(
                     }
                     if toolbar_pill(ui, "Chord map", ui_state.chord_map.open).clicked() {
                         ui_state.chord_map.open = true;
+                    }
+                    if toolbar_pill(
+                        ui,
+                        &format!("{} Tempo", icons::LINE_SEGMENTS),
+                        ui_state.show_tempo_lane,
+                    )
+                    .on_hover_text("Show or hide tempo automation lane")
+                    .clicked()
+                    {
+                        ui_state.show_tempo_lane = !ui_state.show_tempo_lane;
                     }
 
                     let import_resp = toolbar_pill(ui, &format!("{} Import ▾", icons::FOLDER_OPEN), false);
@@ -251,6 +264,7 @@ pub fn show(
             let ruler_h = 22.0_f32;
             let sec_h = 23.0_f32;
             let harm_h = 26.0_f32;
+            let tempo_h = if ui_state.show_tempo_lane { 34.0_f32 } else { 0.0_f32 };
             let default_track_h = 46.0_f32;
             let min_track_h = 44.0_f32;
             let max_track_h = 220.0_f32;
@@ -276,8 +290,10 @@ pub fn show(
                     .sum()
             };
 
-            let remain_h = ui.available_height().max(ruler_h + sec_h + harm_h + min_track_h + scrollbar_h);
-            let tracks_view_h = (remain_h - ruler_h - sec_h - harm_h - scrollbar_h).max(min_track_h);
+            let remain_h =
+                ui.available_height().max(ruler_h + sec_h + harm_h + tempo_h + min_track_h + scrollbar_h);
+            let tracks_view_h =
+                (remain_h - ruler_h - sec_h - harm_h - tempo_h - scrollbar_h).max(min_track_h);
             let max_vscroll = (total_tracks_h - tracks_view_h).max(0.0);
 
             let vscroll_store_id = ui.make_persistent_id("arrange_tracks_vscroll_y");
@@ -287,7 +303,7 @@ pub fn show(
 
             let grid_w = ui.available_width().max(header_w + 240.0);
             let vscroll_w = if max_vscroll > 0.0 { 9.0_f32 } else { 0.0_f32 };
-            let grid_h = ruler_h + sec_h + harm_h + tracks_view_h;
+            let grid_h = ruler_h + sec_h + harm_h + tempo_h + tracks_view_h;
             let (full_grid_rect, _) =
                 ui.allocate_exact_size(Vec2::new(grid_w, grid_h + scrollbar_h), Sense::hover());
 
@@ -314,7 +330,8 @@ pub fn show(
             let ruler_top = grid_rect.top();
             let sec_top = ruler_top + ruler_h;
             let harm_top = sec_top + sec_h;
-            let tracks_top = harm_top + harm_h;
+            let tempo_top = harm_top + harm_h;
+            let tracks_top = tempo_top + tempo_h;
             let tracks_bot = grid_rect.bottom();
 
             let header_tl_rect = Rect::from_min_max(
@@ -765,7 +782,7 @@ pub fn show(
 
             let harm_tl_rect = Rect::from_min_max(
                 Pos2::new(timeline_left, harm_top),
-                Pos2::new(timeline_right, tracks_top),
+                Pos2::new(timeline_right, tempo_top),
             );
             let harm_lane_resp =
                 ui.interact(harm_tl_rect, ui.id().with("arr_harm_lane"), Sense::click());
@@ -908,6 +925,267 @@ pub fn show(
                 });
                 ui_state.project_changed();
                 actions.push(UiAction::ProjectChanged);
+            }
+
+            // ── Tempo Automation Lane (Pinned) ──
+            if ui_state.show_tempo_lane && tempo_h > 0.0 {
+                p.line_segment(
+                    [Pos2::new(grid_rect.left(), tempo_top), Pos2::new(timeline_right, tempo_top)],
+                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                );
+                let tempo_tl_rect = Rect::from_min_max(
+                    Pos2::new(timeline_left, tempo_top),
+                    Pos2::new(timeline_right, tracks_top),
+                );
+                p_hdr_tl.rect_filled(
+                    tempo_tl_rect,
+                    0.0,
+                    Color32::from_rgb(248, 251, 255),
+                );
+                p.text(
+                    Pos2::new(grid_rect.left() + 12.0, tempo_top + tempo_h * 0.5),
+                    Align2::LEFT_CENTER,
+                    "TEMPO",
+                    theme::font_semibold(10.0),
+                    TEXT_MUTED,
+                );
+                p.text(
+                    Pos2::new(grid_rect.left() + 62.0, tempo_top + tempo_h * 0.5),
+                    Align2::LEFT_CENTER,
+                    format!("{:.0}", ui_state.project.bpm),
+                    theme::font_mono(9.5),
+                    TEXT_FAINT,
+                );
+
+                let add_pt_rect = Rect::from_min_size(
+                    Pos2::new(timeline_left - 54.0, tempo_top + (tempo_h - 18.0) * 0.5),
+                    Vec2::new(46.0, 18.0),
+                );
+                let add_pt_resp =
+                    ui.interact(add_pt_rect, ui.id().with("arr_tempo_add_pt"), Sense::click());
+                p.rect_filled(
+                    add_pt_rect,
+                    CornerRadius::same(5),
+                    if add_pt_resp.hovered() { ACCENT_BLUE_SOFT } else { SURFACE_WHITE },
+                );
+                p.rect_stroke(
+                    add_pt_rect,
+                    CornerRadius::same(5),
+                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    StrokeKind::Inside,
+                );
+                p.text(
+                    add_pt_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "+ Pt",
+                    theme::font_semibold(9.5),
+                    ACCENT_BLUE,
+                );
+                if add_pt_resp
+                    .on_hover_text("Add tempo automation point at playhead")
+                    .clicked()
+                {
+                    let mut beat = snap_round(audio.position_beats.max(0.0), snap_on, ui_state.snap_beats);
+                    while ui_state.project.tempo_map.iter().any(|pt| (pt.beat - beat).abs() < 0.05) {
+                        beat += 0.25;
+                    }
+                    let cur_bpm = ui_state.project.tempo_timeline().tempo_at(beat);
+                    ui_state.checkpoint();
+                    ui_state.project.tempo_map.push(crate::tempo::TempoPoint::new(
+                        beat,
+                        cur_bpm,
+                        crate::tempo::TempoCurve::Linear,
+                    ));
+                    ui_state.project.tempo_map.sort_by(|a, b| {
+                        a.beat.partial_cmp(&b.beat).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    ui_state.project_changed();
+                    actions.push(UiAction::ProjectChanged);
+                }
+
+                let tempo_lane_resp = ui.interact(
+                    tempo_tl_rect,
+                    ui.id().with("arr_tempo_lane"),
+                    Sense::click(),
+                );
+                let y_top = tempo_top + 5.0;
+                let y_bot = tracks_top - 5.0;
+                let y_span = (y_bot - y_top).max(1.0);
+                let bpm_to_y = |bpm: f64| -> f32 {
+                    let norm = ((bpm - 40.0) / 200.0).clamp(0.0, 1.0) as f32;
+                    y_bot - norm * y_span
+                };
+                let y_to_bpm = |y: f32| -> f64 {
+                    let norm = ((y_bot - y) / y_span).clamp(0.0, 1.0) as f64;
+                    ((40.0 + norm * 200.0) * 2.0).round() / 2.0
+                };
+
+                let base_y = bpm_to_y(ui_state.project.bpm);
+                p_hdr_tl.line_segment(
+                    [Pos2::new(timeline_left, base_y), Pos2::new(timeline_right, base_y)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 70)),
+                );
+
+                let tempo_tl = ui_state.project.tempo_timeline();
+                let start_b = x_to_beat(timeline_left).max(0.0);
+                let end_b = x_to_beat(timeline_right).max(start_b + 0.01);
+                let px_steps = ((timeline_w / 8.0).ceil() as usize).clamp(16, 128);
+                let mut sample_beats = Vec::with_capacity(px_steps + ui_state.project.tempo_map.len() * 3 + 2);
+                for step in 0..=px_steps {
+                    let frac = (step as f64) / (px_steps as f64);
+                    sample_beats.push(start_b + (end_b - start_b) * frac);
+                }
+                for pt in &ui_state.project.tempo_map {
+                    if pt.beat >= start_b && pt.beat <= end_b {
+                        if pt.beat > 0.0005 {
+                            sample_beats.push((pt.beat - 0.0005).max(start_b));
+                        }
+                        sample_beats.push(pt.beat);
+                        sample_beats.push((pt.beat + 0.0005).min(end_b));
+                    }
+                }
+                sample_beats.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                sample_beats.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+                let curve_pts: Vec<Pos2> = sample_beats
+                    .iter()
+                    .map(|&b| Pos2::new(beat_to_x(b), bpm_to_y(tempo_tl.tempo_at(b))))
+                    .collect();
+                if curve_pts.len() >= 2 {
+                    p_hdr_tl.add(egui::Shape::line(curve_pts, Stroke::new(1.75_f32, ACCENT_BLUE)));
+                }
+
+                let tempo_points = ui_state.project.tempo_map.clone();
+                let mut any_tempo_pt_hovered = false;
+                for pt in &tempo_points {
+                    let px = beat_to_x(pt.beat);
+                    if px < timeline_left - 8.0 || px > timeline_right + 8.0 {
+                        continue;
+                    }
+                    let py = bpm_to_y(pt.bpm);
+                    let pos = Pos2::new(px, py);
+                    let hit = Rect::from_center_size(pos, Vec2::new(14.0, 14.0));
+                    let pt_resp =
+                        ui.interact(hit, ui.id().with(("arr_tempo_pt", pt.id)), Sense::click_and_drag());
+                    let is_hot = pt_resp.hovered() || pt_resp.dragged();
+                    if is_hot {
+                        any_tempo_pt_hovered = true;
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    }
+                    let stroke_col = match pt.curve {
+                        crate::tempo::TempoCurve::Step => ACCENT_AMBER,
+                        crate::tempo::TempoCurve::Linear => ACCENT_BLUE,
+                    };
+                    p_hdr_tl.circle_filled(pos, if is_hot { 4.5 } else { 3.5 }, SURFACE_WHITE);
+                    p_hdr_tl.circle_stroke(pos, if is_hot { 4.5 } else { 3.5 }, Stroke::new(1.75_f32, stroke_col));
+
+                    if pt_resp.drag_started() {
+                        ui_state.checkpoint();
+                        active_drag = Some(TimelineDragKind::TempoPointDrag { point_id: pt.id });
+                    }
+                    pt_resp.clone().on_hover_text(format!(
+                        "{:.1} BPM @ beat {:.2} ({:?})\nDrag to move · Right-click for curve or delete",
+                        pt.bpm, pt.beat, pt.curve
+                    ));
+                    pt_resp.context_menu(|ui| {
+                        let is_linear = pt.curve == crate::tempo::TempoCurve::Linear;
+                        if ui
+                            .button(if is_linear {
+                                "Switch Curve to Step (Jump)"
+                            } else {
+                                "Switch Curve to Linear (Ramp)"
+                            })
+                            .clicked()
+                        {
+                            ui_state.checkpoint();
+                            if let Some(p) = ui_state.project.tempo_map.iter_mut().find(|p| p.id == pt.id) {
+                                p.curve = if is_linear {
+                                    crate::tempo::TempoCurve::Step
+                                } else {
+                                    crate::tempo::TempoCurve::Linear
+                                };
+                            }
+                            ui_state.project_changed();
+                            actions.push(UiAction::ProjectChanged);
+                            ui.close();
+                        }
+                        if ui.button(format!("Match Base BPM ({:.0})", ui_state.project.bpm)).clicked() {
+                            ui_state.checkpoint();
+                            let base = ui_state.project.bpm;
+                            if let Some(p) = ui_state.project.tempo_map.iter_mut().find(|p| p.id == pt.id) {
+                                p.bpm = base;
+                            }
+                            ui_state.project_changed();
+                            actions.push(UiAction::ProjectChanged);
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("Delete Tempo Point").clicked() {
+                            ui_state.checkpoint();
+                            ui_state.project.tempo_map.retain(|p| p.id != pt.id);
+                            ui_state.project_changed();
+                            actions.push(UiAction::ProjectChanged);
+                            ui.close();
+                        }
+                    });
+                }
+
+                if tempo_lane_resp.double_clicked()
+                    && !any_tempo_pt_hovered
+                    && let Some(pos) = tempo_lane_resp.interact_pointer_pos()
+                {
+                    let mut beat = snap_round(x_to_beat(pos.x), snap_on, ui_state.snap_beats).max(0.0);
+                    while ui_state.project.tempo_map.iter().any(|pt| (pt.beat - beat).abs() < 0.05) {
+                        beat += 0.25;
+                    }
+                    let bpm = y_to_bpm(pos.y).clamp(crate::tempo::MIN_BPM, crate::tempo::MAX_BPM);
+                    ui_state.checkpoint();
+                    ui_state.project.tempo_map.push(crate::tempo::TempoPoint::new(
+                        beat,
+                        bpm,
+                        crate::tempo::TempoCurve::Linear,
+                    ));
+                    ui_state.project.tempo_map.sort_by(|a, b| {
+                        a.beat.partial_cmp(&b.beat).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    ui_state.project_changed();
+                    actions.push(UiAction::ProjectChanged);
+                }
+
+                tempo_lane_resp.context_menu(|ui| {
+                    if ui.button("Add Tempo Point at Playhead").clicked() {
+                        let mut beat =
+                            snap_round(audio.position_beats.max(0.0), snap_on, ui_state.snap_beats);
+                        while ui_state.project.tempo_map.iter().any(|pt| (pt.beat - beat).abs() < 0.05) {
+                            beat += 0.25;
+                        }
+                        let cur_bpm = ui_state.project.tempo_timeline().tempo_at(beat);
+                        ui_state.checkpoint();
+                        ui_state.project.tempo_map.push(crate::tempo::TempoPoint::new(
+                            beat,
+                            cur_bpm,
+                            crate::tempo::TempoCurve::Linear,
+                        ));
+                        ui_state.project.tempo_map.sort_by(|a, b| {
+                            a.beat.partial_cmp(&b.beat).unwrap_or(std::cmp::Ordering::Equal)
+                        });
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            !ui_state.project.tempo_map.is_empty(),
+                            egui::Button::new("Clear All Tempo Points"),
+                        )
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        ui_state.project.tempo_map.clear();
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                        ui.close();
+                    }
+                });
             }
 
             p.line_segment(
@@ -1482,7 +1760,8 @@ pub fn show(
                     match drag {
                         TimelineDragKind::ClipMove { .. }
                         | TimelineDragKind::SectionMove { .. }
-                        | TimelineDragKind::HarmonyMove { .. } => {
+                        | TimelineDragKind::HarmonyMove { .. }
+                        | TimelineDragKind::TempoPointDrag { .. } => {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                         }
                         TimelineDragKind::ClipResizeLeft { .. }
@@ -1642,6 +1921,41 @@ pub fn show(
                                         ui_state.project_changed();
                                         actions.push(UiAction::ProjectChanged);
                                     }
+                            }
+                            TimelineDragKind::TempoPointDrag { point_id } => {
+                                if tempo_h > 0.0 {
+                                    let y_top = tempo_top + 5.0;
+                                    let y_bot = tracks_top - 5.0;
+                                    let y_span = (y_bot - y_top).max(1.0);
+                                    let norm = ((y_bot - pt.y) / y_span).clamp(0.0, 1.0) as f64;
+                                    let new_bpm = (((40.0 + norm * 200.0) * 2.0).round() / 2.0)
+                                        .clamp(crate::tempo::MIN_BPM, crate::tempo::MAX_BPM);
+                                    let mut target_beat =
+                                        snap_round(raw_beat, snap_on, ui_state.snap_beats).max(0.0);
+                                    let other_beats: Vec<f64> = ui_state
+                                        .project
+                                        .tempo_map
+                                        .iter()
+                                        .filter(|p| p.id != point_id)
+                                        .map(|p| p.beat)
+                                        .collect();
+                                    while other_beats.iter().any(|b| (*b - target_beat).abs() < 0.05) {
+                                        target_beat += 0.0625;
+                                    }
+                                    if let Some(pt) =
+                                        ui_state.project.tempo_map.iter_mut().find(|p| p.id == point_id)
+                                    {
+                                        pt.beat = target_beat;
+                                        pt.bpm = new_bpm;
+                                    }
+                                    ui_state.project.tempo_map.sort_by(|a, b| {
+                                        a.beat
+                                            .partial_cmp(&b.beat)
+                                            .unwrap_or(std::cmp::Ordering::Equal)
+                                    });
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
                             }
                         }
                     }

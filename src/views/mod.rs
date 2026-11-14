@@ -280,28 +280,77 @@ fn handle_shortcuts(
 ) {
     let text_focused = ctx.wants_keyboard_input();
 
-    let (undo_pressed, redo_pressed, save_pressed, space_pressed, delete_pressed) =
-        ctx.input(|i| {
-            let cmd = i.modifiers.command || i.modifiers.ctrl;
-            let undo = cmd && !i.modifiers.shift && i.key_pressed(egui::Key::Z);
-            let redo = (cmd && i.key_pressed(egui::Key::Y))
-                || (cmd && i.modifiers.shift && i.key_pressed(egui::Key::Z));
-            let save = cmd && i.key_pressed(egui::Key::S);
-            let space = !text_focused && i.key_pressed(egui::Key::Space);
-            let del = !text_focused
-                && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
-            (undo, redo, save, space, del)
-        });
+    #[derive(Default)]
+    struct ShortcutKeys {
+        undo: bool,
+        redo: bool,
+        save: bool,
+        save_as: bool,
+        open: bool,
+        new_project: bool,
+        space: bool,
+        delete: bool,
+        record: bool,
+        home: bool,
+        escape: bool,
+        oct_down: bool,
+        oct_up: bool,
+        select_all: bool,
+        copy: bool,
+        cut: bool,
+        paste: bool,
+        duplicate: bool,
+        split: bool,
+    }
 
-    if !text_focused && ((undo_pressed && ui_state.undo()) || (redo_pressed && ui_state.redo())) {
+    let keys = ctx.input(|i| {
+        let cmd = i.modifiers.command || i.modifiers.ctrl;
+        let plain_cmd = cmd && !i.modifiers.shift && !i.modifiers.alt;
+        let no_mods = !cmd && !i.modifiers.alt;
+        ShortcutKeys {
+            undo: cmd && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
+            redo: (cmd && i.key_pressed(egui::Key::Y))
+                || (cmd && i.modifiers.shift && i.key_pressed(egui::Key::Z)),
+            save: cmd && !i.modifiers.shift && i.key_pressed(egui::Key::S),
+            save_as: cmd && i.modifiers.shift && i.key_pressed(egui::Key::S),
+            open: plain_cmd && i.key_pressed(egui::Key::O),
+            new_project: plain_cmd && i.key_pressed(egui::Key::N),
+            space: !text_focused && i.key_pressed(egui::Key::Space),
+            delete: !text_focused
+                && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)),
+            record: !text_focused && no_mods && i.key_pressed(egui::Key::R),
+            home: !text_focused && no_mods && i.key_pressed(egui::Key::Home),
+            escape: !text_focused && i.key_pressed(egui::Key::Escape),
+            oct_down: !text_focused && no_mods && i.key_pressed(egui::Key::Minus),
+            oct_up: !text_focused
+                && no_mods
+                && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
+            select_all: !text_focused && plain_cmd && i.key_pressed(egui::Key::A),
+            copy: !text_focused && plain_cmd && i.key_pressed(egui::Key::C),
+            cut: !text_focused && plain_cmd && i.key_pressed(egui::Key::X),
+            paste: !text_focused && plain_cmd && i.key_pressed(egui::Key::V),
+            duplicate: !text_focused && plain_cmd && i.key_pressed(egui::Key::D),
+            split: !text_focused && plain_cmd && i.key_pressed(egui::Key::E),
+        }
+    });
+
+    if !text_focused && ((keys.undo && ui_state.undo()) || (keys.redo && ui_state.redo())) {
         actions.push(UiAction::ProjectChanged);
     }
 
-    if save_pressed {
+    if keys.new_project {
+        actions.push(UiAction::New);
+    }
+    if keys.open {
+        actions.push(UiAction::Open);
+    }
+    if keys.save_as {
+        actions.push(UiAction::SaveAs);
+    } else if keys.save {
         actions.push(UiAction::Save);
     }
 
-    if space_pressed {
+    if keys.space {
         if audio.playing {
             actions.push(UiAction::Pause);
         } else {
@@ -309,35 +358,72 @@ fn handle_shortcuts(
         }
     }
 
-    if delete_pressed {
-        if ui_state.bottom_tab == BottomTab::Clip && !ui_state.selected_note_indices.is_empty() {
-            if let Some(clip_id) = ui_state.selected_clip
-                && let Some(clip) = ui_state.project.find_clip(clip_id)
-                && !clip.locked
-            {
-                let indices = ui_state.selected_note_indices.clone();
-                ui_state.checkpoint();
-                if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
-                    && let crate::model::ClipContent::Midi { notes } = &mut clip_mut.content
-                {
-                    for idx in indices.into_iter().rev() {
-                        if idx < notes.len() {
-                            notes.remove(idx);
-                        }
-                    }
-                    ui_state.selected_note_indices.clear();
-                    ui_state.project_changed();
-                    actions.push(UiAction::ProjectChanged);
-                }
-            }
-        } else if let Some(clip_id) = ui_state.selected_clip {
-            ui_state.checkpoint();
-            if ui_state.project.remove_clip(clip_id).is_ok() {
-                ui_state.selected_clip = None;
-                ui_state.project_changed();
-                actions.push(UiAction::ProjectChanged);
+    if keys.record {
+        if audio.recording {
+            actions.push(UiAction::StopRecording);
+        } else {
+            let target = ui_state
+                .selected_track
+                .or_else(|| ui_state.project.tracks.iter().find(|t| t.armed).map(|t| t.id))
+                .or_else(|| ui_state.project.tracks.first().map(|t| t.id));
+            if let Some(track) = target {
+                actions.push(UiAction::StartRecording { track });
             }
         }
+    }
+
+    if keys.home {
+        actions.push(UiAction::SetPlaybackStart(0.0));
+        actions.push(UiAction::Seek(0.0));
+    }
+
+    if keys.escape {
+        close_modals_and_panic(ui_state, actions);
+    }
+
+    if keys.oct_down {
+        ui_state.keyboard_octave = (ui_state.keyboard_octave - 1).clamp(1, 7);
+    }
+    if keys.oct_up {
+        ui_state.keyboard_octave = (ui_state.keyboard_octave + 1).clamp(1, 7);
+    }
+
+    if keys.select_all {
+        if ui_state.show_bottom_dock
+            && ui_state.bottom_tab == BottomTab::Clip
+            && let Some(clip_id) = ui_state.selected_clip
+            && let Some(clip) = ui_state.project.find_clip(clip_id)
+            && let crate::model::ClipContent::Midi { notes } = &clip.content
+        {
+            ui_state.selected_note_indices = (0..notes.len()).collect();
+        } else if ui_state.selected_clip.is_none()
+            && let Some(cid) = ui_state
+                .selected_track
+                .and_then(|tid| ui_state.project.find_track(tid))
+                .and_then(|t| t.clips.first().map(|c| c.id))
+        {
+            ui_state.select_clip(cid);
+        }
+    }
+
+    if (keys.copy || keys.cut) && copy_selected_notes_or_clip(ui_state) && keys.cut {
+        delete_selected_notes_or_clip(ui_state, actions);
+    }
+
+    if keys.paste {
+        paste_clipboard(ui_state, audio, actions);
+    }
+
+    if keys.duplicate {
+        duplicate_selected(ui_state, actions);
+    }
+
+    if keys.split {
+        split_selected_clip(ui_state, audio, actions);
+    }
+
+    if keys.delete {
+        delete_selected_notes_or_clip(ui_state, actions);
     }
 
     // Move selected MIDI notes in Piano Roll with arrow keys (Shift+Up/Down = +/- 1 octave)
@@ -551,6 +637,216 @@ fn handle_shortcuts(
                     }
                 }
             }
+        }
+    }
+}
+
+fn close_modals_and_panic(ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    ui_state.tuner_open = false;
+    ui_state.chord_map.open = false;
+    ui_state.help_open = false;
+    ui_state.cache_open = false;
+    ui_state.audio_settings_open = false;
+    ui_state.assistant_modal = crate::ui::AssistantModal::None;
+    ui_state.selected_note_indices.clear();
+    actions.push(UiAction::Panic);
+}
+
+fn delete_selected_notes_or_clip(ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    if ui_state.bottom_tab == BottomTab::Clip && !ui_state.selected_note_indices.is_empty() {
+        if let Some(clip_id) = ui_state.selected_clip
+            && let Some(clip) = ui_state.project.find_clip(clip_id)
+            && !clip.locked
+        {
+            let indices = ui_state.selected_note_indices.clone();
+            ui_state.checkpoint();
+            if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
+                && let crate::model::ClipContent::Midi { notes } = &mut clip_mut.content
+            {
+                for idx in indices.into_iter().rev() {
+                    if idx < notes.len() {
+                        notes.remove(idx);
+                    }
+                }
+                ui_state.selected_note_indices.clear();
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+        }
+    } else if let Some(clip_id) = ui_state.selected_clip {
+        ui_state.checkpoint();
+        if ui_state.project.remove_clip(clip_id).is_ok() {
+            ui_state.selected_clip = None;
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+    }
+}
+
+fn copy_selected_notes_or_clip(ui_state: &mut DawUi) -> bool {
+    if ui_state.bottom_tab == BottomTab::Clip
+        && !ui_state.selected_note_indices.is_empty()
+        && let Some(clip_id) = ui_state.selected_clip
+        && let Some(clip) = ui_state.project.find_clip(clip_id)
+        && let crate::model::ClipContent::Midi { notes } = &clip.content
+    {
+        let copied: Vec<_> = ui_state
+            .selected_note_indices
+            .iter()
+            .filter_map(|&idx| notes.get(idx).cloned())
+            .collect();
+        if !copied.is_empty() {
+            ui_state.note_clipboard = copied;
+            return true;
+        }
+    }
+    if let Some(clip_id) = ui_state.selected_clip
+        && let Some(clip) = ui_state.project.find_clip(clip_id)
+    {
+        ui_state.clip_clipboard = Some(clip.clone());
+        ui_state.note_clipboard.clear();
+        return true;
+    }
+    false
+}
+
+fn paste_clipboard(ui_state: &mut DawUi, audio: &AudioView, actions: &mut Vec<UiAction>) {
+    if ui_state.bottom_tab == BottomTab::Clip
+        && !ui_state.note_clipboard.is_empty()
+        && let Some(clip_id) = ui_state.selected_clip
+        && let Some(clip) = ui_state.project.find_clip(clip_id)
+        && !clip.locked
+        && matches!(clip.content, crate::model::ClipContent::Midi { .. })
+    {
+        let min_start = ui_state
+            .note_clipboard
+            .iter()
+            .map(|n| n.start_beat)
+            .fold(f64::INFINITY, f64::min);
+        let paste_rel = (audio.position_beats - clip.start_beat).max(0.0);
+        let to_paste = ui_state.note_clipboard.clone();
+        ui_state.checkpoint();
+        if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
+            && let crate::model::ClipContent::Midi { notes } = &mut clip_mut.content
+        {
+            let old_len = notes.len();
+            let mut max_end = clip_mut.length_beats;
+            for mut n in to_paste {
+                n.start_beat = (paste_rel + (n.start_beat - min_start)).max(0.0);
+                max_end = max_end.max(n.start_beat + n.length_beats);
+                notes.push(n);
+            }
+            clip_mut.length_beats = max_end;
+            ui_state.selected_note_indices = (old_len..notes.len()).collect();
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+        return;
+    }
+
+    if let Some(mut clip) = ui_state.clip_clipboard.clone() {
+        let wants_midi = matches!(clip.content, crate::model::ClipContent::Midi { .. });
+        let matches_kind = |t: &&crate::model::Track| {
+            if wants_midi {
+                t.kind == TrackKind::Midi || t.kind == TrackKind::Idea
+            } else {
+                t.kind == TrackKind::Audio || t.kind == TrackKind::Idea
+            }
+        };
+        let target_tid = ui_state
+            .selected_track
+            .and_then(|id| ui_state.project.find_track(id))
+            .filter(matches_kind)
+            .map(|t| t.id)
+            .or_else(|| {
+                ui_state
+                    .project
+                    .tracks
+                    .iter()
+                    .find(|t| matches_kind(t))
+                    .map(|t| t.id)
+            });
+        if let Some(tid) = target_tid {
+            let new_id = Uuid::new_v4();
+            clip.id = new_id;
+            clip.start_beat = audio.position_beats.max(0.0);
+            ui_state.checkpoint();
+            if let Some(track) = ui_state.project.find_track_mut(tid) {
+                track.clips.push(clip);
+            }
+            ui_state.select_clip(new_id);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+    }
+}
+
+fn duplicate_selected(ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    if ui_state.bottom_tab == BottomTab::Clip
+        && !ui_state.selected_note_indices.is_empty()
+        && let Some(clip_id) = ui_state.selected_clip
+        && let Some(clip) = ui_state.project.find_clip(clip_id)
+        && !clip.locked
+        && let crate::model::ClipContent::Midi { notes } = &clip.content
+    {
+        let selected: Vec<_> = ui_state
+            .selected_note_indices
+            .iter()
+            .filter_map(|&idx| notes.get(idx).cloned())
+            .collect();
+        if selected.is_empty() {
+            return;
+        }
+        let min_start = selected
+            .iter()
+            .map(|n| n.start_beat)
+            .fold(f64::INFINITY, f64::min);
+        let max_end = selected
+            .iter()
+            .map(|n| n.start_beat + n.length_beats)
+            .fold(0.0_f64, f64::max);
+        let span = (max_end - min_start).max(0.25);
+        ui_state.checkpoint();
+        if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
+            && let crate::model::ClipContent::Midi { notes } = &mut clip_mut.content
+        {
+            let old_len = notes.len();
+            for mut n in selected {
+                n.start_beat += span;
+                clip_mut.length_beats = clip_mut.length_beats.max(n.start_beat + n.length_beats);
+                notes.push(n);
+            }
+            ui_state.selected_note_indices = (old_len..notes.len()).collect();
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+        return;
+    }
+
+    if let Some(cid) = ui_state.selected_clip
+        && ui_state.project.find_clip(cid).is_some()
+    {
+        ui_state.checkpoint();
+        if let Ok(new_id) = ui_state.project.duplicate_clip(cid) {
+            ui_state.select_clip(new_id);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+    }
+}
+
+fn split_selected_clip(ui_state: &mut DawUi, audio: &AudioView, actions: &mut Vec<UiAction>) {
+    if let Some(cid) = ui_state.selected_clip
+        && let Some(clip) = ui_state.project.find_clip(cid)
+        && !clip.locked
+        && audio.position_beats > clip.start_beat + 1e-4
+        && audio.position_beats < clip.start_beat + clip.length_beats - 1e-4
+    {
+        ui_state.checkpoint();
+        if let Ok(new_id) = ui_state.project.split_clip(cid, audio.position_beats) {
+            ui_state.select_clip(new_id);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
         }
     }
 }
