@@ -44,7 +44,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
             if let Some(err) = &audio.audio_error {
                 egui::Frame::NONE
                     .fill(Color32::from_rgb(254, 242, 242))
-                    .stroke(egui::Stroke::new(1.0, theme::PLAYHEAD_RED))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::PLAYHEAD_RED))
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
@@ -72,7 +72,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
             if !ui_state.status_toast.is_empty() {
                 egui::Frame::NONE
                     .fill(theme::ACCENT_BLUE_SOFT)
-                    .stroke(egui::Stroke::new(1.0, theme::ACCENT_BLUE_BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER))
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
@@ -202,7 +202,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
                         ui.painter().rect_stroke(
                             dock_rect,
                             egui::CornerRadius::same(10),
-                            Stroke::new(2.0, theme::ACCENT_BLUE),
+                            Stroke::new(2.0_f32, theme::ACCENT_BLUE),
                             egui::StrokeKind::Inside,
                         );
                         if !ctx.input(|i| i.pointer.primary_down()) {
@@ -293,9 +293,7 @@ fn handle_shortcuts(
             (undo, redo, save, space, del)
         });
 
-    if undo_pressed && !text_focused && ui_state.undo() {
-        actions.push(UiAction::ProjectChanged);
-    } else if redo_pressed && !text_focused && ui_state.redo() {
+    if !text_focused && ((undo_pressed && ui_state.undo()) || (redo_pressed && ui_state.redo())) {
         actions.push(UiAction::ProjectChanged);
     }
 
@@ -810,7 +808,7 @@ pub fn meter_bar(ui: &mut egui::Ui, peak: f32, width: f32, height: f32) {
     p.rect_stroke(
         rect,
         3.0,
-        Stroke::new(0.8, theme::BORDER_SUBTLE),
+        Stroke::new(0.8_f32, theme::BORDER_SUBTLE),
         egui::StrokeKind::Inside,
     );
 }
@@ -1033,7 +1031,7 @@ fn draw_library_drag_ghost(ctx: &egui::Context, payload: &LibraryDragPayload) {
             p.rect_stroke(
                 rect,
                 egui::CornerRadius::same(9),
-                Stroke::new(1.5, theme::ACCENT_BLUE),
+                Stroke::new(1.5_f32, theme::ACCENT_BLUE),
                 egui::StrokeKind::Inside,
             );
             let badge_rect = egui::Rect::from_min_size(

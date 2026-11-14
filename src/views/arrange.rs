@@ -91,7 +91,7 @@ pub fn show(
             );
             ui.painter().line_segment(
                 [tb_rect.left_bottom(), tb_rect.right_bottom()],
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
             );
 
             ui.scope_builder(egui::UiBuilder::new().max_rect(tb_rect.shrink2(Vec2::new(10.0, 5.0))), |ui| {
@@ -102,7 +102,7 @@ pub fn show(
                     // Pointer / Pencil segmented switcher
                     egui::Frame::NONE
                         .fill(SURFACE_WHITE)
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                         .corner_radius(CornerRadius::same(7))
                         .inner_margin(Margin::same(2))
                         .show(ui, |ui| {
@@ -387,11 +387,11 @@ pub fn show(
                 // Strong bar line
                 p_hdr_tl.line_segment(
                     [Pos2::new(x0, ruler_top), Pos2::new(x0, tracks_top)],
-                    Stroke::new(1.0, BORDER_SUBTLE),
+                    Stroke::new(1.0_f32, BORDER_SUBTLE),
                 );
                 p_tracks_tl.line_segment(
                     [Pos2::new(x0, tracks_top), Pos2::new(x0, tracks_bot)],
-                    Stroke::new(1.0, BORDER_SUBTLE),
+                    Stroke::new(1.0_f32, BORDER_SUBTLE),
                 );
                 // Bar number
                 p_hdr_tl.text(
@@ -414,11 +414,11 @@ pub fn show(
                             Pos2::new(bx, ruler_top + ruler_h - 6.0),
                             Pos2::new(bx, ruler_top + ruler_h),
                         ],
-                        Stroke::new(1.0, BORDER_STRONG),
+                        Stroke::new(1.0_f32, BORDER_STRONG),
                     );
                     p_tracks_tl.line_segment(
                         [Pos2::new(bx, tracks_top), Pos2::new(bx, tracks_bot)],
-                        Stroke::new(1.0, Color32::from_rgb(241, 245, 249)),
+                        Stroke::new(1.0_f32, Color32::from_rgb(241, 245, 249)),
                     );
                 }
             }
@@ -479,20 +479,18 @@ pub fn show(
 
             if ruler_resp.drag_started() || ruler_resp.clicked() {
                 is_scrubbing = true;
-            } else if primary_pressed && active_drag.is_none() && active_track_resize.is_none() {
-                if let Some(pos) = pointer_pos {
-                    if timeline_rect.contains(pos) && (pos.x - playhead_x).abs() <= 7.0 {
+            } else if primary_pressed && active_drag.is_none() && active_track_resize.is_none()
+                && let Some(pos) = pointer_pos
+                    && timeline_rect.contains(pos) && (pos.x - playhead_x).abs() <= 7.0 {
                         is_scrubbing = true;
                     }
-                }
-            }
             if !primary_down && !ruler_resp.clicked() {
                 is_scrubbing = false;
             }
             ui.data_mut(|d| d.insert_temp(drag_state_id, is_scrubbing));
 
-            if is_scrubbing {
-                if let Some(pos) = pointer_pos {
+            if is_scrubbing
+                && let Some(pos) = pointer_pos {
                     if pos.x < timeline_left + 26.0 {
                         ui_state.timeline_scroll_beats =
                             (ui_state.timeline_scroll_beats - 0.35).max(0.0);
@@ -516,7 +514,6 @@ pub fn show(
                     actions.push(UiAction::SetPlaybackStart(target_beat));
                     actions.push(UiAction::Seek(target_beat));
                 }
-            }
 
             let pointer_tool = ui_state.timeline_tool == TimelineTool::Pointer;
             let snap_on = ui_state.snap_enabled && !ui.input(|i| i.modifiers.alt);
@@ -524,7 +521,7 @@ pub fn show(
             // ── Song Sections Lane (Pinned) ──
             p.line_segment(
                 [Pos2::new(grid_rect.left(), sec_top), Pos2::new(timeline_right, sec_top)],
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
             );
             p.text(
                 Pos2::new(grid_rect.left() + 12.0, sec_top + sec_h * 0.5),
@@ -550,7 +547,7 @@ pub fn show(
             p.rect_stroke(
                 add_sec_rect,
                 CornerRadius::same(5),
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
                 StrokeKind::Inside,
             );
             p.text(
@@ -604,7 +601,7 @@ pub fn show(
                 p_hdr_tl.rect_stroke(
                     sr,
                     CornerRadius::same(5),
-                    Stroke::new(1.0, if selected { ACCENT_BLUE } else { ACCENT_BLUE_BORDER }),
+                    Stroke::new(1.0_f32, if selected { ACCENT_BLUE } else { ACCENT_BLUE_BORDER }),
                     StrokeKind::Inside,
                 );
                 if !sec.locked && s_resp.hovered() && (near_left || near_right) {
@@ -612,7 +609,7 @@ pub fn show(
                     let ex = if near_left { sr.left() + 1.5 } else { sr.right() - 1.5 };
                     p_hdr_tl.line_segment(
                         [Pos2::new(ex, sr.top() + 3.0), Pos2::new(ex, sr.bottom() - 3.0)],
-                        Stroke::new(2.0, ACCENT_BLUE),
+                        Stroke::new(2.0_f32, ACCENT_BLUE),
                     );
                 }
                 p_hdr_tl.with_clip_rect(sr.shrink(3.0)).text(
@@ -704,7 +701,7 @@ pub fn show(
             // ── Harmony Lane (Pinned) ──
             p.line_segment(
                 [Pos2::new(grid_rect.left(), harm_top), Pos2::new(timeline_right, harm_top)],
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
             );
             p.text(
                 Pos2::new(grid_rect.left() + 12.0, harm_top + harm_h * 0.5),
@@ -730,7 +727,7 @@ pub fn show(
             p.rect_stroke(
                 map_rect,
                 CornerRadius::same(5),
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
                 StrokeKind::Inside,
             );
             p.text(
@@ -786,7 +783,7 @@ pub fn show(
                 p_hdr_tl.rect_stroke(
                     hr,
                     CornerRadius::same(5),
-                    Stroke::new(1.0, Color32::from_rgb(196, 181, 253)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(196, 181, 253)),
                     StrokeKind::Inside,
                 );
                 if !ev.locked && h_resp.hovered() && (near_left || near_right) {
@@ -794,7 +791,7 @@ pub fn show(
                     let ex = if near_left { hr.left() + 1.5 } else { hr.right() - 1.5 };
                     p_hdr_tl.line_segment(
                         [Pos2::new(ex, hr.top() + 3.0), Pos2::new(ex, hr.bottom() - 3.0)],
-                        Stroke::new(2.0, ACCENT_PURPLE),
+                        Stroke::new(2.0_f32, ACCENT_PURPLE),
                     );
                 }
                 let label = if !ev.name.trim().is_empty() {
@@ -893,7 +890,7 @@ pub fn show(
 
             p.line_segment(
                 [Pos2::new(grid_rect.left(), tracks_top), Pos2::new(timeline_right, tracks_top)],
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
             );
 
             // ── Track Rows Inside Clipped Track-Only Vertical Scroll Viewport ──
@@ -961,7 +958,7 @@ pub fn show(
                         // Row divider line
                         pt_vp.line_segment(
                             [Pos2::new(grid_rect.left(), y0), Pos2::new(timeline_right, y0)],
-                            Stroke::new(1.0, BORDER_SUBTLE),
+                            Stroke::new(1.0_f32, BORDER_SUBTLE),
                         );
 
                         let h_bg = if row_selected {
@@ -1231,7 +1228,7 @@ pub fn show(
                                 };
                                 pt_tl.line_segment(
                                     [Pos2::new(ex, vis_crect.top() + 3.0), Pos2::new(ex, vis_crect.bottom() - 3.0)],
-                                    Stroke::new(2.2, ACCENT_BLUE),
+                                    Stroke::new(2.2_f32, ACCENT_BLUE),
                                 );
                             }
 
@@ -1344,18 +1341,17 @@ pub fn show(
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                                 pt_vp.line_segment(
                                     [Pos2::new(grid_rect.left(), y1), Pos2::new(timeline_right, y1)],
-                                    Stroke::new(2.0, ACCENT_BLUE),
+                                    Stroke::new(2.0_f32, ACCENT_BLUE),
                                 );
                             }
-                            if seam_resp.drag_started() {
-                                if let Some(pt) = pointer_pos {
+                            if seam_resp.drag_started()
+                                && let Some(pt) = pointer_pos {
                                     active_track_resize = Some(TrackResizeDrag {
                                         track_id: track.id,
                                         start_h: th,
                                         start_y: pt.y,
                                     });
                                 }
-                            }
                             if seam_resp.double_clicked() {
                                 track_heights.insert(track.id, default_track_h);
                             }
@@ -1366,13 +1362,13 @@ pub fn show(
                     if cur_y >= tracks_viewport_rect.top() && cur_y <= tracks_viewport_rect.bottom() {
                         pt_vp.line_segment(
                             [Pos2::new(grid_rect.left(), cur_y), Pos2::new(timeline_right, cur_y)],
-                            Stroke::new(1.0, BORDER_SUBTLE),
+                            Stroke::new(1.0_f32, BORDER_SUBTLE),
                         );
                     }
 
                     // Highlight drop target when dragging an instrument or effect from the left sidebar
-                    if let Some(payload) = super::get_library_drag(ui.ctx()) {
-                        if let Some(pt) = pointer_pos.filter(|p| tracks_viewport_rect.contains(*p)) {
+                    if let Some(payload) = super::get_library_drag(ui.ctx())
+                        && let Some(pt) = pointer_pos.filter(|p| tracks_viewport_rect.contains(*p)) {
                             if let Some((tid, y0, y1)) = row_bounds
                                 .iter()
                                 .find(|(_, y0, y1)| pt.y >= *y0 && pt.y < *y1)
@@ -1391,7 +1387,7 @@ pub fn show(
                                     pt_vp.rect_stroke(
                                         drop_rect,
                                         0.0,
-                                        Stroke::new(2.0, ACCENT_BLUE),
+                                        Stroke::new(2.0_f32, ACCENT_BLUE),
                                         StrokeKind::Inside,
                                     );
                                 }
@@ -1416,7 +1412,7 @@ pub fn show(
                                     pt_vp.rect_stroke(
                                         drop_rect,
                                         0.0,
-                                        Stroke::new(1.5, ACCENT_BLUE),
+                                        Stroke::new(1.5_f32, ACCENT_BLUE),
                                         StrokeKind::Inside,
                                     );
                                     pt_vp.text(
@@ -1435,7 +1431,6 @@ pub fn show(
                                 }
                             }
                         }
-                    }
                 },
             );
 
@@ -1542,13 +1537,12 @@ pub fn show(
                                     snap_on,
                                     ui_state.snap_beats,
                                 );
-                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id) {
-                                    if !s.locked {
+                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
+                                    && !s.locked {
                                         s.start_beat = new_start;
                                         ui_state.project_changed();
                                         actions.push(UiAction::ProjectChanged);
                                     }
-                                }
                             }
                             TimelineDragKind::SectionResizeRight {
                                 sec_id,
@@ -1560,27 +1554,25 @@ pub fn show(
                                     ui_state.snap_beats,
                                 );
                                 let len = (end_b - anchor_start).max(0.5);
-                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id) {
-                                    if !s.locked {
+                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
+                                    && !s.locked {
                                         s.length_beats = len;
                                         ui_state.project_changed();
                                         actions.push(UiAction::ProjectChanged);
                                     }
-                                }
                             }
                             TimelineDragKind::SectionResizeLeft { sec_id, anchor_end } => {
                                 let max_start = (anchor_end - 0.5).max(0.0);
                                 let new_start = snap_round(raw_beat, snap_on, ui_state.snap_beats)
                                     .clamp(0.0, max_start);
                                 let new_len = (anchor_end - new_start).max(0.5);
-                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id) {
-                                    if !s.locked {
+                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
+                                    && !s.locked {
                                         s.start_beat = new_start;
                                         s.length_beats = new_len;
                                         ui_state.project_changed();
                                         actions.push(UiAction::ProjectChanged);
                                     }
-                                }
                             }
                             TimelineDragKind::HarmonyMove {
                                 ev_id,
@@ -1591,13 +1583,12 @@ pub fn show(
                                     snap_on,
                                     ui_state.snap_beats,
                                 );
-                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id) {
-                                    if !e.locked {
+                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id)
+                                    && !e.locked {
                                         e.start_beat = new_start;
                                         ui_state.project_changed();
                                         actions.push(UiAction::ProjectChanged);
                                     }
-                                }
                             }
                             TimelineDragKind::HarmonyResizeRight { ev_id, anchor_start } => {
                                 let end_b = snap_round(
@@ -1606,27 +1597,25 @@ pub fn show(
                                     ui_state.snap_beats,
                                 );
                                 let len = (end_b - anchor_start).max(0.25);
-                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id) {
-                                    if !e.locked {
+                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id)
+                                    && !e.locked {
                                         e.length_beats = len;
                                         ui_state.project_changed();
                                         actions.push(UiAction::ProjectChanged);
                                     }
-                                }
                             }
                             TimelineDragKind::HarmonyResizeLeft { ev_id, anchor_end } => {
                                 let max_start = (anchor_end - 0.25).max(0.0);
                                 let new_start = snap_round(raw_beat, snap_on, ui_state.snap_beats)
                                     .clamp(0.0, max_start);
                                 let new_len = (anchor_end - new_start).max(0.25);
-                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id) {
-                                    if !e.locked {
+                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id)
+                                    && !e.locked {
                                         e.start_beat = new_start;
                                         e.length_beats = new_len;
                                         ui_state.project_changed();
                                         actions.push(UiAction::ProjectChanged);
                                     }
-                                }
                             }
                         }
                     }
@@ -1639,11 +1628,11 @@ pub fn show(
             // ── Vertical Divider between Headers and Timeline ──
             p.line_segment(
                 [Pos2::new(timeline_left, grid_rect.top()), Pos2::new(timeline_left, tracks_bot)],
-                Stroke::new(1.0, BORDER_STRONG),
+                Stroke::new(1.0_f32, BORDER_STRONG),
             );
             p.line_segment(
                 [Pos2::new(grid_rect.left(), tracks_bot), Pos2::new(grid_rect.right(), tracks_bot)],
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
             );
 
             // ── Track-only Vertical Scrollbar (right edge of tracks viewport) ──
@@ -1671,14 +1660,13 @@ pub fn show(
                         BORDER_STRONG
                     },
                 );
-                if vsb_resp.clicked() || vsb_resp.dragged() {
-                    if let Some(pt) = vsb_resp.interact_pointer_pos() {
+                if (vsb_resp.clicked() || vsb_resp.dragged())
+                    && let Some(pt) = vsb_resp.interact_pointer_pos() {
                         let frac = ((pt.y - vsb_rect.top() - thumb_h * 0.5)
                             / (vsb_rect.height() - thumb_h).max(1.0))
                             .clamp(0.0, 1.0);
                         vscroll_y = frac * max_vscroll;
                     }
-                }
             }
             ui.data_mut(|d| d.insert_temp(vscroll_store_id, vscroll_y));
 
@@ -1691,7 +1679,7 @@ pub fn show(
                         Pos2::new(clamped_ph_x, grid_rect.top()),
                         Pos2::new(clamped_ph_x, tracks_bot),
                     ],
-                    Stroke::new(if is_scrubbing { 2.2 } else { 1.6 }, PLAYHEAD_RED),
+                    Stroke::new(if is_scrubbing { 2.2_f32 } else { 1.6_f32 }, PLAYHEAD_RED),
                 );
                 p.circle_filled(
                     Pos2::new(clamped_ph_x, grid_rect.top() + 5.0),
@@ -1729,14 +1717,13 @@ pub fn show(
                     BORDER_STRONG
                 },
             );
-            if (sb_resp.clicked() || sb_resp.dragged()) && max_scroll > 0.0 {
-                if let Some(pt) = sb_resp.interact_pointer_pos() {
+            if (sb_resp.clicked() || sb_resp.dragged()) && max_scroll > 0.0
+                && let Some(pt) = sb_resp.interact_pointer_pos() {
                     let frac = ((pt.x - sb_rect.left() - thumb_w * 0.5)
                         / (sb_rect.width() - thumb_w).max(1.0))
                         .clamp(0.0, 1.0);
                     ui_state.timeline_scroll_beats = frac * max_scroll;
                 }
-            }
         });
 }
 
@@ -2099,7 +2086,7 @@ fn mini_header_pill(
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(4),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -2154,7 +2141,7 @@ fn toolbar_pill(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response 
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(7),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter().text(

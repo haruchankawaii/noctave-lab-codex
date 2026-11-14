@@ -1776,12 +1776,16 @@ impl DawUi {
         }
     }
 
-    #[cfg(feature = "ui-screenshot")]
-    pub fn prepare_library_search_screenshot(&mut self) {
+    #[cfg(any(test, feature = "ui-screenshot"))]
+    pub fn prepare_library_search_screenshot(&mut self, query: &str) {
         self.workspace = WorkspaceTab::Arrange;
         self.show_library = true;
         self.library_filter = LibraryFilter::Semua;
-        self.library_search = "EQ".into();
+        self.library_search = if query.is_empty() {
+            "EQ".into()
+        } else {
+            query.into()
+        };
     }
 
     #[cfg(feature = "ui-screenshot")]

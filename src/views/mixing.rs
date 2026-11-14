@@ -38,7 +38,7 @@ pub fn show(
             );
             ui.painter().line_segment(
                 [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
             );
 
             let track_count = ui_state
@@ -62,7 +62,7 @@ pub fn show(
                         // "N channels" count badge
                         egui::Frame::NONE
                             .fill(SURFACE_SUBTLE)
-                            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .corner_radius(CornerRadius::same(7))
                             .inner_margin(Margin::symmetric(8, 3))
                             .show(ui, |ui| {
@@ -76,7 +76,7 @@ pub fn show(
                         // Segmented Filter Switcher: All | Track | Bus
                         egui::Frame::NONE
                             .fill(SURFACE_SUBTLE)
-                            .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                             .corner_radius(CornerRadius::same(8))
                             .inner_margin(Margin::same(2))
                             .show(ui, |ui| {
@@ -449,7 +449,7 @@ fn draw_strip_shell(
         card_rect,
         CornerRadius::same(10),
         Stroke::new(
-            if selected { 1.5 } else { 1.0 },
+            if selected { 1.5_f32 } else { 1.0_f32 },
             if selected { ACCENT_BLUE } else { BORDER_SUBTLE },
         ),
         StrokeKind::Inside,
@@ -479,7 +479,7 @@ fn draw_strip_shell(
             ui.painter().rect_stroke(
                 ico_rect,
                 CornerRadius::same(4),
-                Stroke::new(1.0, if selected { ACCENT_BLUE } else { BORDER_SUBTLE }),
+                Stroke::new(1.0_f32, if selected { ACCENT_BLUE } else { BORDER_SUBTLE }),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -545,7 +545,7 @@ fn draw_strip_shell(
                             slot_rect,
                             CornerRadius::same(6),
                             Stroke::new(
-                                1.0,
+                                1.0_f32,
                                 if slot_resp.hovered() {
                                     ACCENT_BLUE
                                 } else {
@@ -600,7 +600,7 @@ fn draw_strip_shell(
                     ui.painter().rect_stroke(
                         add_rect,
                         CornerRadius::same(6),
-                        Stroke::new(1.0, BORDER_SUBTLE),
+                        Stroke::new(1.0_f32, BORDER_SUBTLE),
                         StrokeKind::Inside,
                     );
                     ui.painter().text(
@@ -699,7 +699,7 @@ fn draw_strip_shell(
                     knob_pos,
                     5.0,
                     Stroke::new(
-                        1.4,
+                        1.4_f32,
                         if pan_resp.hovered() || pan_resp.dragged() {
                             ACCENT_BLUE
                         } else {
@@ -714,13 +714,12 @@ fn draw_strip_shell(
                     ui_state.checkpoint();
                     *pan = 0.0;
                     values_changed = true;
-                } else if pan_resp.dragged() || pan_resp.clicked() {
-                    if let Some(pt) = pan_resp.interact_pointer_pos() {
+                } else if (pan_resp.dragged() || pan_resp.clicked())
+                    && let Some(pt) = pan_resp.interact_pointer_pos() {
                         let norm = ((pt.x - slider_rect.left()) / slider_rect.width().max(1.0)) * 2.0 - 1.0;
                         *pan = norm.clamp(-1.0, 1.0);
                         values_changed = true;
                     }
-                }
 
                 // 5. Side-by-side M / S Buttons
                 let (ms_row, _) =
@@ -784,7 +783,7 @@ fn draw_strip_shell(
                 ui.painter().circle_stroke(
                     slider_rect.center(),
                     5.0,
-                    Stroke::new(1.4, Color32::from_rgb(56, 138, 214)),
+                    Stroke::new(1.4_f32, Color32::from_rgb(56, 138, 214)),
                 );
 
                 let (ms_row, _) =
@@ -868,7 +867,7 @@ fn draw_strip_shell(
                 thumb_rect,
                 CornerRadius::same(4),
                 Stroke::new(
-                    1.2,
+                    1.2_f32,
                     if fader_resp.hovered() || fader_resp.dragged() {
                         ACCENT_BLUE
                     } else {
@@ -882,7 +881,7 @@ fn draw_strip_shell(
                     Pos2::new(thumb_rect.left() + 4.0, thumb_rect.center().y),
                     Pos2::new(thumb_rect.right() - 4.0, thumb_rect.center().y),
                 ],
-                Stroke::new(1.5, ACCENT_BLUE),
+                Stroke::new(1.5_f32, ACCENT_BLUE),
             );
 
             if fader_resp.drag_started() {
@@ -892,13 +891,12 @@ fn draw_strip_shell(
                 ui_state.checkpoint();
                 *gain = 1.0;
                 values_changed = true;
-            } else if fader_resp.dragged() || fader_resp.clicked() {
-                if let Some(pt) = fader_resp.interact_pointer_pos() {
+            } else if (fader_resp.dragged() || fader_resp.clicked())
+                && let Some(pt) = fader_resp.interact_pointer_pos() {
                     let frac = ((bot_y - pt.y) / span_y).clamp(0.0, 1.0);
                     *gain = (frac * 2.0).clamp(0.0, 2.0);
                     values_changed = true;
                 }
-            }
 
             // Stereo Meter Bars on Right of Fader
             let (peak_l, peak_r) = if node == MixerNode::Master {
@@ -962,7 +960,7 @@ fn draw_strip_shell(
             ui.painter().rect_stroke(
                 db_pill,
                 CornerRadius::same(6),
-                Stroke::new(1.0, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, BORDER_SUBTLE),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -978,7 +976,7 @@ fn draw_strip_shell(
                 ui.allocate_exact_size(Vec2::new(inner.width(), 22.0), Sense::click());
             ui.painter().line_segment(
                 [Pos2::new(out_box.left(), out_box.top()), Pos2::new(out_box.right(), out_box.top())],
-                Stroke::new(1.0, Color32::from_rgb(241, 245, 249)),
+                Stroke::new(1.0_f32, Color32::from_rgb(241, 245, 249)),
             );
             let footer_txt = match output_info {
                 Some((_, lbl)) => format!("→ {lbl}"),
@@ -1056,7 +1054,7 @@ fn strip_pill_btn(
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(6),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -1081,7 +1079,7 @@ fn filter_segment(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Respons
         ui.painter().rect_stroke(
             rect,
             CornerRadius::same(6),
-            Stroke::new(1.0, BORDER_SUBTLE),
+            Stroke::new(1.0_f32, BORDER_SUBTLE),
             StrokeKind::Inside,
         );
     } else if resp.hovered() {

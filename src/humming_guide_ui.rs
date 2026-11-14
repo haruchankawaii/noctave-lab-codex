@@ -55,6 +55,6 @@ impl App {
         if stage == "07-applied-chords" {
             self.ui.prepare_arrangement_overview_screenshot();
         }
-        self.message = "Contoh panduan · humming sintetis · 120 BPM · tanpa perangkat audio".into();
+        self.message = "Guide example · synthetic humming · 120 BPM · no audio device".into();
     }
 }

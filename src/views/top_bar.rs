@@ -30,7 +30,7 @@ pub fn show(
         .frame(
             egui::Frame::NONE
                 .fill(SURFACE_WHITE)
-                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                 .inner_margin(Margin::symmetric(14, 0)),
         )
         .show(ctx, |ui| {
@@ -172,7 +172,7 @@ pub fn show(
                     ui.painter().rect_stroke(
                         seg_shell_rect,
                         CornerRadius::same(10),
-                        Stroke::new(1.0, BORDER_SUBTLE),
+                        Stroke::new(1.0_f32, BORDER_SUBTLE),
                         StrokeKind::Inside,
                     );
                     let mut sx = seg_shell_rect.left() + 3.0;
@@ -189,7 +189,7 @@ pub fn show(
                             ui.painter().rect_stroke(
                                 btn_rect,
                                 CornerRadius::same(7),
-                                Stroke::new(1.0, BORDER_SUBTLE),
+                                Stroke::new(1.0_f32, BORDER_SUBTLE),
                                 StrokeKind::Inside,
                             );
                         } else if resp.hovered() {
@@ -267,7 +267,7 @@ pub fn show(
                 ui.painter().circle_stroke(
                     stop_rect.center(),
                     14.5,
-                    Stroke::new(1.0, BORDER_STRONG),
+                    Stroke::new(1.0_f32, BORDER_STRONG),
                 );
                 ui.painter().text(
                     stop_rect.center(),
@@ -299,7 +299,7 @@ pub fn show(
                     rec_rect.center(),
                     14.5,
                     Stroke::new(
-                        1.0,
+                        1.0_f32,
                         if rec_active {
                             PLAYHEAD_RED
                         } else {
@@ -656,7 +656,7 @@ pub fn show(
                         ui.painter().rect_stroke(
                             perf_rect,
                             CornerRadius::same(8),
-                            Stroke::new(1.0, BORDER_SUBTLE),
+                            Stroke::new(1.0_f32, BORDER_SUBTLE),
                             StrokeKind::Inside,
                         );
                         ui.painter().text(
@@ -709,7 +709,7 @@ fn draw_lcd_transport_pill(
 
     egui::Frame::NONE
         .fill(SKY_BAR_BG)
-        .stroke(Stroke::new(1.0, SKY_BAR_BORDER))
+        .stroke(Stroke::new(1.0_f32, SKY_BAR_BORDER))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
@@ -737,7 +737,7 @@ fn draw_lcd_transport_pill(
                 let bpm_drag_ck_id = ui.make_persistent_id("top_bpm_drag_ck");
                 egui::Frame::NONE
                     .fill(SURFACE_WHITE)
-                    .stroke(Stroke::new(1.0, SKY_INNER_BORDER))
+                    .stroke(Stroke::new(1.0_f32, SKY_INNER_BORDER))
                     .corner_radius(CornerRadius::same(7))
                     .inner_margin(Margin::symmetric(7, 2))
                     .show(ui, |ui| {
@@ -747,9 +747,9 @@ fn draw_lcd_transport_pill(
                             v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
                             v.widgets.hovered.bg_fill = SKY_BAR_BG;
                             v.widgets.active.bg_fill = ACCENT_BLUE_SOFT;
-                            v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
-                            v.widgets.hovered.fg_stroke = Stroke::new(1.0, SKY_TEXT);
-                            v.widgets.active.fg_stroke = Stroke::new(1.0, ACCENT_BLUE);
+                            v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+                            v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, SKY_TEXT);
+                            v.widgets.active.fg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE);
                             let drag = ui
                                 .add(
                                     egui::DragValue::new(&mut bpm)
@@ -791,7 +791,7 @@ fn draw_lcd_transport_pill(
                 ui.painter().rect_stroke(
                     meter_rect,
                     CornerRadius::same(7),
-                    Stroke::new(1.0, if meter_resp.hovered() { SKY_SOLID } else { SKY_INNER_BORDER }),
+                    Stroke::new(1.0_f32, if meter_resp.hovered() { SKY_SOLID } else { SKY_INNER_BORDER }),
                     StrokeKind::Inside,
                 );
                 ui.painter().text(
@@ -835,15 +835,14 @@ fn draw_lcd_transport_pill(
                     });
                     ui.data_mut(|d| d.insert_temp(meter_draft_id, draft.clone()));
 
-                    if submit_text {
-                        if let Some(sig) = parse_time_signature(&draft) {
+                    if submit_text
+                        && let Some(sig) = parse_time_signature(&draft) {
                             apply_time_signature(ui_state, sig, actions);
                             ui.data_mut(|d| {
                                 d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
                             });
                             ui.close();
                         }
-                    }
 
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -925,7 +924,7 @@ fn draw_lcd_transport_pill(
                 ui.painter().rect_stroke(
                     key_rect,
                     CornerRadius::same(7),
-                    Stroke::new(1.0, if key_resp.hovered() { SKY_SOLID } else { SKY_INNER_BORDER }),
+                    Stroke::new(1.0_f32, if key_resp.hovered() { SKY_SOLID } else { SKY_INNER_BORDER }),
                     StrokeKind::Inside,
                 );
                 ui.painter().text(
@@ -1059,7 +1058,7 @@ fn small_icon_pill(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -1083,7 +1082,7 @@ fn magic_wand_pill(ui: &mut egui::Ui, active: bool) -> egui::Response {
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, ACCENT_BLUE_BORDER),
+        Stroke::new(1.0_f32, ACCENT_BLUE_BORDER),
         StrokeKind::Inside,
     );
     ui.painter().text(

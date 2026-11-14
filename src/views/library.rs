@@ -32,7 +32,7 @@ pub fn show(
         .frame(
             egui::Frame::NONE
                 .fill(SURFACE_WHITE)
-                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                 .inner_margin(Margin::symmetric(12, 12)),
         )
         .show(ctx, |ui| {
@@ -68,7 +68,7 @@ pub fn show(
             ui.painter().rect_stroke(
                 search_rect,
                 CornerRadius::same(8),
-                Stroke::new(1.0, BORDER_STRONG),
+                Stroke::new(1.0_f32, BORDER_STRONG),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -193,15 +193,14 @@ pub fn show(
                                 });
                             }
                             r.context_menu(|ui| {
-                                if let Some(tid) = selected_midi_track {
-                                    if ui.button("Load on Selected Track").clicked() {
+                                if let Some(tid) = selected_midi_track
+                                    && ui.button("Load on Selected Track").clicked() {
                                         actions.push(UiAction::LoadNativeSynth {
                                             track: Some(tid),
                                             settings: SynthSettings::default(),
                                         });
                                         ui.close();
                                     }
-                                }
                                 if ui.button("Create New Synth Track").clicked() {
                                     actions.push(UiAction::LoadNativeSynth {
                                         track: None,
@@ -248,15 +247,14 @@ pub fn show(
                                 });
                             }
                             r.context_menu(|ui| {
-                                if let Some(tid) = selected_midi_track {
-                                    if ui.button("Load on Selected Track").clicked() {
+                                if let Some(tid) = selected_midi_track
+                                    && ui.button("Load on Selected Track").clicked() {
                                         actions.push(UiAction::LoadNativeDrums {
                                             track: Some(tid),
                                             settings: Box::new(DrumPreset::NaturalStudio.settings()),
                                         });
                                         ui.close();
                                     }
-                                }
                                 if ui.button("Create New Drum Track").clicked() {
                                     actions.push(UiAction::LoadNativeDrums {
                                         track: None,
@@ -330,15 +328,14 @@ pub fn show(
                                 }
                             }
                             r.context_menu(|ui| {
-                                if let Some(tid) = selected_midi_track {
-                                    if ui.button("Load on Selected Track").clicked() {
+                                if let Some(tid) = selected_midi_track
+                                    && ui.button("Load on Selected Track").clicked() {
                                         actions.push(UiAction::LoadPlugin {
                                             track: tid,
                                             plugin: pref.clone(),
                                         });
                                         ui.close();
                                     }
-                                }
                                 if ui.button("Add New Instrument Track").clicked() {
                                     actions.push(UiAction::AddInstrumentTrack { plugin: pref });
                                     ui.close();
@@ -560,16 +557,15 @@ pub fn show(
                         Pos2::new(hrect.center().x, hrect.top()),
                         Pos2::new(hrect.center().x, hrect.bottom()),
                     ],
-                    Stroke::new(2.0, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, ACCENT_BLUE),
                 );
             }
-            if hresp.dragged() {
-                if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
+            if hresp.dragged()
+                && let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                     panel_w = (pos.x - panel_rect.left()).clamp(150.0, 420.0);
                     ctx.data_mut(|d| d.insert_temp(width_id, panel_w));
                     ctx.request_repaint();
                 }
-            }
             if hresp.double_clicked() {
                 ctx.data_mut(|d| d.insert_temp(width_id, 224.0_f32));
             }
@@ -615,7 +611,7 @@ fn filter_pill(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(7),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -644,7 +640,7 @@ fn draw_library_row(
         ui.painter().rect_stroke(
             rect,
             CornerRadius::same(8),
-            Stroke::new(1.5, ACCENT_BLUE),
+            Stroke::new(1.5_f32, ACCENT_BLUE),
             StrokeKind::Inside,
         );
     } else if resp.hovered() {
@@ -654,7 +650,7 @@ fn draw_library_row(
         ui.painter().rect_stroke(
             rect,
             CornerRadius::same(8),
-            Stroke::new(1.0, ACCENT_BLUE_BORDER),
+            Stroke::new(1.0_f32, ACCENT_BLUE_BORDER),
             StrokeKind::Inside,
         );
     }

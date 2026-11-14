@@ -193,28 +193,28 @@ pub fn setup_fonts_and_style(ctx: &egui::Context) {
     style.visuals.panel_fill = BG_CANVAS;
     style.visuals.window_fill = SURFACE_WHITE;
     style.visuals.window_corner_radius = CornerRadius::same(12);
-    style.visuals.window_stroke = Stroke::new(1.0, BORDER_SUBTLE);
+    style.visuals.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     style.visuals.window_shadow = card_shadow();
     style.visuals.menu_corner_radius = CornerRadius::same(10);
     style.visuals.extreme_bg_color = SURFACE_SUBTLE;
     style.visuals.faint_bg_color = SURFACE_MUTED;
     style.visuals.widgets.noninteractive.bg_fill = SURFACE_WHITE;
-    style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
-    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
+    style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     style.visuals.widgets.inactive.bg_fill = SURFACE_WHITE;
     style.visuals.widgets.inactive.weak_bg_fill = SURFACE_WHITE;
-    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     style.visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
     style.visuals.widgets.hovered.bg_fill = SURFACE_SUBTLE;
     style.visuals.widgets.hovered.weak_bg_fill = SURFACE_SUBTLE;
-    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
+    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
     style.visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
     style.visuals.widgets.active.bg_fill = ACCENT_BLUE_SOFT;
     style.visuals.widgets.active.weak_bg_fill = ACCENT_BLUE_SOFT;
-    style.visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT_BLUE_BORDER);
+    style.visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE_BORDER);
     style.visuals.widgets.active.corner_radius = CornerRadius::same(8);
     style.visuals.selection.bg_fill = ACCENT_BLUE_TINT;
-    style.visuals.selection.stroke = Stroke::new(1.0, ACCENT_BLUE);
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_BLUE);
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
     style.spacing.button_padding = Vec2::new(10.0, 5.0);
     ctx.set_style(style);
@@ -232,7 +232,7 @@ pub fn card_shadow() -> Shadow {
 pub fn main_card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(SURFACE_WHITE)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .corner_radius(CornerRadius::same(12))
         .shadow(card_shadow())
 }
@@ -240,7 +240,7 @@ pub fn main_card_frame() -> egui::Frame {
 pub fn inner_card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(SURFACE_WHITE)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(12))
 }
@@ -291,7 +291,7 @@ pub fn outline_button(ui: &mut Ui, label: &str, height: f32) -> Response {
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -335,7 +335,7 @@ pub fn active_pill_button(ui: &mut Ui, label: &str, active: bool, height: f32) -
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter()
@@ -355,7 +355,7 @@ pub fn muted_outline_button(ui: &mut Ui, label: &str, height: f32) -> Response {
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -380,7 +380,7 @@ pub fn dropdown_box(ui: &mut Ui, value: &str, width: f32, height: f32) -> Respon
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
         StrokeKind::Inside,
     );
     let text_rect = Rect::from_min_max(

@@ -48,7 +48,7 @@ pub fn show(
             );
             ui.painter().line_segment(
                 [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
-                Stroke::new(1.0, theme::BORDER_SUBTLE),
+                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
             );
 
             ui.scope_builder(
@@ -102,7 +102,7 @@ pub fn show(
                                 let clip_name = &ui_state.project.tracks[ti].clips[ci].name;
                                 egui::Frame::NONE
                                     .fill(theme::ACCENT_BLUE_SOFT)
-                                    .stroke(Stroke::new(1.0, theme::ACCENT_BLUE_BORDER))
+                                    .stroke(Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER))
                                     .corner_radius(egui::CornerRadius::same(7))
                                     .inner_margin(Margin::symmetric(8, 3))
                                     .show(ui, |ui| {
@@ -163,7 +163,7 @@ fn dock_underline_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Res
                 Pos2::new(rect.left(), rect.bottom() - 1.0),
                 Pos2::new(rect.right(), rect.bottom() - 1.0),
             ],
-            Stroke::new(2.0, ACCENT_BLUE),
+            Stroke::new(2.0_f32, ACCENT_BLUE),
         );
     }
     resp
@@ -507,7 +507,7 @@ fn draw_piano_roll_canvas(
                 p.rect_filled(row_rect, 0.0, bg);
                 p.line_segment(
                     [row_rect.left_bottom(), row_rect.right_bottom()],
-                    Stroke::new(0.5, theme::BORDER_SUBTLE),
+                    Stroke::new(0.5_f32, theme::BORDER_SUBTLE),
                 );
 
                 // Piano key on left
@@ -534,10 +534,10 @@ fn draw_piano_roll_canvas(
                 p.rect_stroke(
                     key_rect,
                     0.0,
-                    Stroke::new(0.5, theme::BORDER_STRONG),
+                    Stroke::new(0.5_f32, theme::BORDER_STRONG),
                     StrokeKind::Inside,
                 );
-                if pitch % 12 == 0 || row_h >= 14.0 {
+                if pitch.is_multiple_of(12) || row_h >= 14.0 {
                     p.text(
                         Pos2::new(key_rect.left() + 4.0, key_rect.center().y),
                         Align2::LEFT_CENTER,
@@ -572,7 +572,7 @@ fn draw_piano_roll_canvas(
                 };
                 p.line_segment(
                     [Pos2::new(x, canvas_rect.top()), Pos2::new(x, canvas_rect.bottom())],
-                    Stroke::new(if is_bar { 1.0 } else { 0.6 }, col),
+                    Stroke::new(if is_bar { 1.0_f32 } else { 0.6_f32 }, col),
                 );
             }
 
@@ -595,7 +595,7 @@ fn draw_piano_roll_canvas(
                     rect,
                     3.0,
                     Stroke::new(
-                        if selected { 1.5 } else { 0.8 },
+                        if selected { 1.5_f32 } else { 0.8_f32 },
                         if selected { Color32::WHITE } else { fill },
                     ),
                     StrokeKind::Inside,
@@ -618,7 +618,7 @@ fn draw_piano_roll_canvas(
                 let px = canvas_rect.left() + key_col_w + rel_play as f32 * ppb;
                 p.line_segment(
                     [Pos2::new(px, canvas_rect.top()), Pos2::new(px, canvas_rect.bottom())],
-                    Stroke::new(1.5, theme::PLAYHEAD_RED),
+                    Stroke::new(1.5_f32, theme::PLAYHEAD_RED),
                 );
             }
 
@@ -667,10 +667,9 @@ fn draw_piano_roll_canvas(
                 && marquee.is_none()
                 && ui_state.piano_tool != PianoTool::Eraser
                 && resp.hovered()
-            {
-                if let Some(pos) = pointer_pos {
-                    if pos.x >= grid_clip_rect.left() {
-                        if let Some((_, rect)) = find_note_near(pos) {
+                && let Some(pos) = pointer_pos
+                    && pos.x >= grid_clip_rect.left()
+                        && let Some((_, rect)) = find_note_near(pos) {
                             let (near_left, near_right) = hit_note_edge(rect, pos);
                             if near_left || near_right {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -681,20 +680,17 @@ fn draw_piano_roll_canvas(
                                 };
                                 p.line_segment(
                                     [Pos2::new(ex, rect.top() + 1.0), Pos2::new(ex, rect.bottom() - 1.0)],
-                                    Stroke::new(2.0, Color32::WHITE),
+                                    Stroke::new(2.0_f32, Color32::WHITE),
                                 );
                             } else if ui_state.piano_tool == PianoTool::Pointer {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                             }
                         }
-                    }
-                }
-            }
 
             if note_drag.is_none() && marquee.is_none() && ui_state.piano_tool != PianoTool::Eraser {
                 if resp.drag_started() {
-                    if let Some(pos) = press_pos {
-                        if pos.x >= grid_clip_rect.left() {
+                    if let Some(pos) = press_pos
+                        && pos.x >= grid_clip_rect.left() {
                             if let Some((idx, rect)) = find_note_near(pos) {
                                 let (near_left, near_right) = hit_note_edge(rect, pos);
                                 if near_right || near_left {
@@ -759,15 +755,12 @@ fn draw_piano_roll_canvas(
                                 armed = None;
                             }
                         }
-                    }
                 } else if ui_state.piano_tool == PianoTool::Pointer && resp.is_pointer_button_down_on() {
-                    if armed.is_none() {
-                        if let Some(p0) = press_pos {
-                            if grid_clip_rect.contains(p0) && find_note_near(p0).is_none() {
+                    if armed.is_none()
+                        && let Some(p0) = press_pos
+                            && grid_clip_rect.contains(p0) && find_note_near(p0).is_none() {
                                 armed = Some((p0, ui.input(|i| i.time)));
                             }
-                        }
-                    }
                     if let Some((p0, t0)) = armed {
                         let now = ui.input(|i| i.time);
                         let dist = pointer_pos.map_or(0.0, |cur| cur.distance(p0));
@@ -912,7 +905,7 @@ fn draw_piano_roll_canvas(
                     p.rect_stroke(
                         sel_rect,
                         2.0,
-                        Stroke::new(1.2, ACCENT_BLUE),
+                        Stroke::new(1.2_f32, ACCENT_BLUE),
                         StrokeKind::Inside,
                     );
                     ui_state.selected_note_indices = mq.base_selection.clone();
@@ -930,8 +923,8 @@ fn draw_piano_roll_canvas(
             ui.data_mut(|d| d.insert_temp(marquee_id, marquee));
 
             // Piano key audition & single-click actions
-            if resp.clicked() && !marquee_just_released {
-                if let Some(pos) = resp.interact_pointer_pos() {
+            if resp.clicked() && !marquee_just_released
+                && let Some(pos) = resp.interact_pointer_pos() {
                     if pos.x < canvas_rect.left() + key_col_w {
                         let r = ((pos.y - canvas_rect.top()) / row_h).floor() as i32;
                         if r >= 0 && (r as usize) < num_rows {
@@ -1035,10 +1028,9 @@ fn draw_piano_roll_canvas(
                         }
                     }
                 }
-            }
-            if resp.secondary_clicked() {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    if let Some(idx) = hit_note_rects
+            if resp.secondary_clicked()
+                && let Some(pos) = resp.interact_pointer_pos()
+                    && let Some(idx) = hit_note_rects
                         .iter()
                         .rev()
                         .find(|(_, r)| r.contains(pos))
@@ -1061,8 +1053,6 @@ fn draw_piano_roll_canvas(
                             .collect();
                         notes_modified = true;
                     }
-                }
-            }
         });
 
     if notes_modified {
@@ -1162,7 +1152,7 @@ fn draw_string_roll_canvas(
                 p.rect_stroke(
                     hdr_rect,
                     0.0,
-                    Stroke::new(0.8, theme::BORDER_SUBTLE),
+                    Stroke::new(0.8_f32, theme::BORDER_SUBTLE),
                     StrokeKind::Inside,
                 );
                 p.text(
@@ -1209,9 +1199,9 @@ fn draw_string_roll_canvas(
                 );
             }
 
-            if resp.clicked() {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    if pos.x >= canvas_rect.left() + label_w && ui_state.piano_tool != PianoTool::Eraser {
+            if resp.clicked()
+                && let Some(pos) = resp.interact_pointer_pos()
+                    && pos.x >= canvas_rect.left() + label_w && ui_state.piano_tool != PianoTool::Eraser {
                         let display_row = ((pos.y - canvas_rect.top()) / row_h).floor() as usize;
                         if display_row < num_strings {
                             let phys_idx = num_strings - 1 - display_row;
@@ -1233,8 +1223,6 @@ fn draw_string_roll_canvas(
                             modified = true;
                         }
                     }
-                }
-            }
         });
 
     if modified {
@@ -1352,7 +1340,7 @@ fn show_audio_clip_editor(
     ui.painter().rect_stroke(
         wave_rect,
         8.0,
-        Stroke::new(1.0, theme::BORDER_SUBTLE),
+        Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
         StrokeKind::Inside,
     );
     widgets::draw_waveform_peaks_preview(
@@ -1389,7 +1377,7 @@ fn show_idea_clip_editor(
 
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} Idea Clip: {}", phosphor::regular::SPARKLE, clip.name),
+            format!("{} Idea Clip: {}", phosphor::regular::SPARKLE, clip.name),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -1595,7 +1583,7 @@ fn show_instrument_tab(
                 ui.vertical_centered(|ui| {
                     ui.add_space(24.0);
                     ui.label(theme::text_bold(
-                        &format!("MIDI track '{}' has no instrument loaded.", track.name),
+                        format!("MIDI track '{}' has no instrument loaded.", track.name),
                         13.0,
                         theme::TEXT_PRIMARY,
                     ));
@@ -1630,7 +1618,7 @@ fn show_synth_editor(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} Noctave Synth — {}", phosphor::regular::PIANO_KEYS, track.name),
+            format!("{} Noctave Synth — {}", phosphor::regular::PIANO_KEYS, track.name),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -1895,7 +1883,7 @@ fn show_drums_editor(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} Noctave Drums — {}", phosphor::regular::METRONOME, track.name),
+            format!("{} Noctave Drums — {}", phosphor::regular::METRONOME, track.name),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -1960,7 +1948,7 @@ fn show_drums_editor(
         theme::inner_card_frame().show(&mut cols[1], |ui| {
             let piece_def = DrumPiece::ALL[sel_idx];
             ui.label(theme::text_bold(
-                &format!("{} — PAD & ROOM DETAILS", piece_def.name()),
+                format!("{} — PAD & ROOM DETAILS", piece_def.name()),
                 11.5,
                 ACCENT_BLUE,
             ));
@@ -2113,7 +2101,7 @@ fn show_vst_instrument_editor(
 
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} {} — {}", phosphor::regular::SLIDERS, plugin_name, track.name),
+            format!("{} {} — {}", phosphor::regular::SLIDERS, plugin_name, track.name),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -2133,14 +2121,13 @@ fn show_vst_instrument_editor(
         if ui.checkbox(&mut hr.enabled, "Host Hold").changed() {
             hr_changed = true;
         }
-        if hr.enabled {
-            if ui
+        if hr.enabled
+            && ui
                 .add(egui::DragValue::new(&mut hr.hold_ms).speed(10.0).range(0.0..=5000.0).suffix(" ms"))
                 .changed()
             {
                 hr_changed = true;
             }
-        }
         if hr_changed {
             actions.push(UiAction::SetHostRelease {
                 track: track.id,
@@ -2324,11 +2311,10 @@ fn show_effect_tab(
         .map(|t| t.effect)
         .or_else(|| effects_snapshot.first().map(|e| e.id));
 
-    if let Some(eid) = selected_id {
-        if ui_state.selected_effect.map(|t| t.effect) != Some(eid) {
+    if let Some(eid) = selected_id
+        && ui_state.selected_effect.map(|t| t.effect) != Some(eid) {
             ui_state.selected_effect = Some(crate::routing::EffectTarget { node, effect: eid });
         }
-    }
 
     // Signal Chain Header Bar (Image 5 layout: SIGNAL CHAIN + channel selector + Add + Guitar tone + flow)
     ui.horizontal(|ui| {
@@ -2468,7 +2454,7 @@ fn show_effect_tab(
                     egui::Frame::NONE
                         .fill(theme::SURFACE_WHITE)
                         .stroke(Stroke::new(
-                            if is_selected { 1.5 } else { 1.0 },
+                            if is_selected { 1.5_f32 } else { 1.0_f32 },
                             if is_selected {
                                 ACCENT_BLUE
                             } else {
@@ -2754,11 +2740,10 @@ fn show_effect_tab(
             false
         };
         if swapped {
-            if let MixerNode::Track(id) = node {
-                if let Some(t) = ui_state.project.find_track_mut(id) {
+            if let MixerNode::Track(id) = node
+                && let Some(t) = ui_state.project.find_track_mut(id) {
                     t.render_cache = None;
                 }
-            }
             ui_state.project_changed();
             actions.push(UiAction::ProjectChanged);
         }
@@ -2772,11 +2757,10 @@ fn show_effect_tab(
                 }
             }
         }
-        if let MixerNode::Track(id) = node {
-            if let Some(t) = ui_state.project.find_track_mut(id) {
+        if let MixerNode::Track(id) = node
+            && let Some(t) = ui_state.project.find_track_mut(id) {
                 t.render_cache = None;
             }
-        }
         ui_state.project_changed();
         actions.push(UiAction::ProjectChanged);
     }
@@ -2805,11 +2789,10 @@ fn apply_effect_chain(
         false
     };
     if added {
-        if let MixerNode::Track(id) = node {
-            if let Some(t) = ui_state.project.find_track_mut(id) {
+        if let MixerNode::Track(id) = node
+            && let Some(t) = ui_state.project.find_track_mut(id) {
                 t.render_cache = None;
             }
-        }
         if let Some(eid) = first_added {
             ui_state.selected_effect = Some(crate::routing::EffectTarget { node, effect: eid });
         }
@@ -2868,7 +2851,7 @@ fn draw_fx_viz_box(
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(8),
-        Stroke::new(1.0, theme::BORDER_SUBTLE),
+        Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
         StrokeKind::Inside,
     );
     let inner = rect.shrink2(Vec2::new(8.0, 7.0));
@@ -2905,7 +2888,7 @@ fn draw_fx_curve(
             Stroke::NONE,
         ));
     }
-    p.add(egui::Shape::line(top_pts, Stroke::new(2.0, ACCENT_BLUE)));
+    p.add(egui::Shape::line(top_pts, Stroke::new(2.0_f32, ACCENT_BLUE)));
 }
 
 fn show_native_effect_editor(
@@ -2934,9 +2917,9 @@ fn show_native_effect_editor(
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
-                for i in 0..bands.len() {
+                for (i, band) in bands.iter().enumerate() {
                     let active = active_band == i;
-                    let enabled = bands[i].enabled;
+                    let enabled = band.enabled;
                     let (prect, presp) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
                     let bg = if active {
                         ACCENT_BLUE
@@ -3077,15 +3060,13 @@ fn show_native_effect_editor(
                             damping: pd,
                             predelay_ms: pp,
                         } = pr.settings
-                        {
-                            if ui.selectable_label(active_preset == pr.name, pr.name).clicked() {
+                            && ui.selectable_label(active_preset == pr.name, pr.name).clicked() {
                                 *mix = pm;
                                 *size = ps;
                                 *damping = pd;
                                 *predelay_ms = pp;
                                 changed = true;
                             }
-                        }
                     }
                 });
             ui.add_space(6.0);
@@ -3156,7 +3137,7 @@ fn show_native_effect_editor(
                     let top_y = plot.bottom() - plot.height() * amp.clamp(0.06, 0.92);
                     p.line_segment(
                         [Pos2::new(x, plot.bottom()), Pos2::new(x, top_y)],
-                        Stroke::new(3.0, if i == 0 { theme::TEXT_MUTED } else { ACCENT_BLUE }),
+                        Stroke::new(3.0_f32, if i == 0 { theme::TEXT_MUTED } else { ACCENT_BLUE }),
                     );
                 }
                 p.text(
@@ -3194,8 +3175,8 @@ fn show_native_effect_editor(
                     pts1.push(Pos2::new(x, cy - a.sin() * amp * (0.4 + 0.6 * mx)));
                     pts2.push(Pos2::new(x, cy - (a + phase).sin() * amp * 0.72));
                 }
-                p.add(egui::Shape::line(pts2, Stroke::new(1.5, theme::ACCENT_BLUE_BORDER)));
-                p.add(egui::Shape::line(pts1, Stroke::new(2.0, ACCENT_BLUE)));
+                p.add(egui::Shape::line(pts2, Stroke::new(1.5_f32, theme::ACCENT_BLUE_BORDER)));
+                p.add(egui::Shape::line(pts1, Stroke::new(2.0_f32, ACCENT_BLUE)));
                 p.text(
                     Pos2::new(plot.left() + 2.0, plot.bottom() - 2.0),
                     Align2::LEFT_BOTTOM,
@@ -3219,7 +3200,7 @@ fn show_native_effect_editor(
             draw_fx_viz_box(ui, inner_w, 82.0, |p, plot| {
                 p.line_segment(
                     [Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.top())],
-                    Stroke::new(1.0, theme::BORDER_STRONG),
+                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
                 );
                 let gain = 1.0 + (dr / 12.0).clamp(0.0, 3.5);
                 draw_fx_curve(p, plot, 40, |tx| {
@@ -3415,7 +3396,7 @@ fn show_native_effect_editor(
             draw_fx_viz_box(ui, inner_w, 82.0, |p, plot| {
                 p.line_segment(
                     [Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.top())],
-                    Stroke::new(1.0, theme::BORDER_STRONG),
+                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
                 );
                 let ceil_norm = ((cl + 24.0) / 24.0).clamp(0.12, 0.94);
                 draw_fx_curve(p, plot, 32, |tx| tx.min(ceil_norm));
@@ -3478,7 +3459,7 @@ fn show_native_effect_editor(
                         Pos2::new(c.x - hw, c.y),
                     ],
                     Color32::from_rgba_unmultiplied(22, 132, 230, 32),
-                    Stroke::new(2.0, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, ACCENT_BLUE),
                 ));
                 p.text(
                     Pos2::new(plot.left() + 2.0, plot.bottom() - 2.0),
@@ -3609,15 +3590,15 @@ fn show_native_effect_editor(
                 let dest_x = plot.left() + plot.width() * shift_t;
                 p.line_segment(
                     [Pos2::new(orig_x, plot.bottom()), Pos2::new(orig_x, plot.top() + 12.0)],
-                    Stroke::new(2.0, theme::BORDER_STRONG),
+                    Stroke::new(2.0_f32, theme::BORDER_STRONG),
                 );
                 p.line_segment(
                     [Pos2::new(orig_x, plot.center().y), Pos2::new(dest_x, plot.center().y)],
-                    Stroke::new(1.5, ACCENT_BLUE),
+                    Stroke::new(1.5_f32, ACCENT_BLUE),
                 );
                 p.line_segment(
                     [Pos2::new(dest_x, plot.bottom()), Pos2::new(dest_x, plot.top() + 8.0)],
-                    Stroke::new(3.0, ACCENT_BLUE),
+                    Stroke::new(3.0_f32, ACCENT_BLUE),
                 );
                 p.text(
                     Pos2::new(plot.left() + 2.0, plot.top() + 2.0),
@@ -3671,7 +3652,7 @@ fn show_harmony_tab(
 
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} Harmony Generator", phosphor::regular::MUSIC_NOTES),
+            format!("{} Harmony Generator", phosphor::regular::MUSIC_NOTES),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -3763,7 +3744,7 @@ fn show_harmony_tab(
                 theme::inner_card_frame().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(theme::text_bold(
-                            &format!("Candidate #{} — {}", idx + 1, cand.name),
+                            format!("Candidate #{} — {}", idx + 1, cand.name),
                             12.0,
                             theme::TEXT_PRIMARY,
                         ));
@@ -3808,7 +3789,7 @@ fn show_bass_tab(
 
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} Bass Generator", phosphor::regular::GUITAR),
+            format!("{} Bass Generator", phosphor::regular::GUITAR),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -3889,7 +3870,7 @@ fn show_bass_tab(
                 theme::inner_card_frame().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(theme::text_bold(
-                            &format!("Bass #{} — {} ({} notes)", idx + 1, cand.name, cand.notes.len()),
+                            format!("Bass #{} — {} ({} notes)", idx + 1, cand.name, cand.notes.len()),
                             12.0,
                             theme::TEXT_PRIMARY,
                         ));
@@ -3926,7 +3907,7 @@ fn show_song_tab(
 ) {
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} Song Structure & Accompaniment", phosphor::regular::LIST),
+            format!("{} Song Structure & Accompaniment", phosphor::regular::LIST),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -4000,8 +3981,8 @@ fn show_song_tab(
         });
 
         // Right: Selected section editor
-        if let Some(sec_id) = ui_state.selected_section {
-            if let Some(idx) = ui_state.project.sections.iter().position(|s| s.id == sec_id) {
+        if let Some(sec_id) = ui_state.selected_section
+            && let Some(idx) = ui_state.project.sections.iter().position(|s| s.id == sec_id) {
                 let mut sec = ui_state.project.sections[idx].clone();
                 let mut changed = false;
                 theme::inner_card_frame().show(&mut cols[1], |ui| {
@@ -4071,7 +4052,6 @@ fn show_song_tab(
                     actions.push(UiAction::ProjectChanged);
                 }
             }
-        }
     });
 }
 
@@ -4090,7 +4070,7 @@ fn show_rhythm_tab(
 
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
-            &format!("{} Rhythm & Drum Capture", phosphor::regular::METRONOME),
+            format!("{} Rhythm & Drum Capture", phosphor::regular::METRONOME),
             13.0,
             theme::TEXT_PRIMARY,
         ));
@@ -4178,7 +4158,7 @@ fn show_rhythm_tab(
                 theme::inner_card_frame().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(theme::text_bold(
-                            &format!("Rhythm #{} — {} ({} hit)", idx + 1, cand.name, cand.notes.len()),
+                            format!("Rhythm #{} — {} ({} hit)", idx + 1, cand.name, cand.notes.len()),
                             12.0,
                             theme::TEXT_PRIMARY,
                         ));

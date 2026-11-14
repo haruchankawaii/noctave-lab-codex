@@ -26,7 +26,7 @@ pub fn draw_brand_logo(painter: &Painter, rect: Rect) {
         Pos2::new(c.x + w * 0.32, c.y + h * 0.14),
         Pos2::new(c.x + w * 0.50, c.y + h * 0.04),
     ];
-    painter.add(Shape::line(pts, Stroke::new(1.9, Color32::WHITE)));
+    painter.add(Shape::line(pts, Stroke::new(1.9_f32, Color32::WHITE)));
 }
 
 pub fn draw_arc(
@@ -51,6 +51,7 @@ pub fn draw_arc(
     painter.add(Shape::line(pts, stroke));
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_interactive_param_card(
     ui: &mut Ui,
     id: Id,
@@ -121,7 +122,7 @@ pub fn draw_interactive_param_card(
     p.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
 
@@ -162,7 +163,7 @@ pub fn draw_interactive_param_card(
         gauge_r,
         start_a,
         start_a + total_sweep,
-        Stroke::new(2.2, BORDER_SUBTLE),
+        Stroke::new(2.2_f32, BORDER_SUBTLE),
         20,
     );
     let display_progress = updated.unwrap_or(progress).clamp(0.0, 1.0);
@@ -173,7 +174,7 @@ pub fn draw_interactive_param_card(
             gauge_r,
             start_a,
             start_a + total_sweep * display_progress,
-            Stroke::new(2.3, ACCENT_BLUE),
+            Stroke::new(2.3_f32, ACCENT_BLUE),
             20,
         );
     }
@@ -199,6 +200,7 @@ pub fn draw_interactive_param_card(
     (updated, resp)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_interactive_knob(
     ui: &mut Ui,
     id: Id,
@@ -250,7 +252,7 @@ pub fn draw_interactive_knob(
         knob_radius + 3.0,
         start_a,
         start_a + sweep,
-        Stroke::new(2.2, BORDER_SUBTLE),
+        Stroke::new(2.2_f32, BORDER_SUBTLE),
         24,
     );
     if val > 0.01 {
@@ -260,7 +262,7 @@ pub fn draw_interactive_knob(
             knob_radius + 3.0,
             start_a,
             active_end,
-            Stroke::new(2.4, ACCENT_BLUE),
+            Stroke::new(2.4_f32, ACCENT_BLUE),
             24,
         );
     }
@@ -270,7 +272,7 @@ pub fn draw_interactive_knob(
         center,
         knob_radius - 1.5,
         Stroke::new(
-            1.1,
+            1.1_f32,
             if resp.hovered() || resp.dragged() {
                 ACCENT_BLUE
             } else {
@@ -288,7 +290,7 @@ pub fn draw_interactive_knob(
         center.x + (knob_radius - 3.5) * angle.cos(),
         center.y + (knob_radius - 3.5) * angle.sin(),
     );
-    p.line_segment([p0, p1], Stroke::new(1.8, TEXT_PRIMARY));
+    p.line_segment([p0, p1], Stroke::new(1.8_f32, TEXT_PRIMARY));
 
     let pill_w = (col_width - 2.0).clamp(42.0, 68.0);
     let pill_rect = Rect::from_center_size(
@@ -299,7 +301,7 @@ pub fn draw_interactive_knob(
     p.rect_stroke(
         pill_rect,
         CornerRadius::same(5),
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
         StrokeKind::Inside,
     );
     p.text(
@@ -312,6 +314,7 @@ pub fn draw_interactive_knob(
     (updated, resp)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn knob_f32(
     ui: &mut Ui,
     id: Id,
@@ -336,6 +339,7 @@ pub fn knob_f32(
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn knob_log_hz(
     ui: &mut Ui,
     id: Id,
@@ -470,7 +474,7 @@ pub fn draw_interactive_eq_graph(
     p.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
         StrokeKind::Inside,
     );
 
@@ -478,14 +482,14 @@ pub fn draw_interactive_eq_graph(
         let x = freq_to_x(f);
         p.line_segment(
             [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
-            Stroke::new(0.8, Color32::from_rgb(235, 240, 246)),
+            Stroke::new(0.8_f32, Color32::from_rgb(235, 240, 246)),
         );
     }
 
     let mid_y = plot.center().y;
     p.line_segment(
         [Pos2::new(plot.left(), mid_y), Pos2::new(plot.right(), mid_y)],
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
     );
 
     let samples = 64;
@@ -510,7 +514,7 @@ pub fn draw_interactive_eq_graph(
         ];
         p.add(Shape::convex_polygon(poly, fill_color, Stroke::NONE));
     }
-    p.add(Shape::line(curve_pts, Stroke::new(2.0, ACCENT_BLUE)));
+    p.add(Shape::line(curve_pts, Stroke::new(2.0_f32, ACCENT_BLUE)));
 
     for (i, b) in bands.iter().enumerate() {
         let bx = freq_to_x(b.frequency_hz);
@@ -525,7 +529,7 @@ pub fn draw_interactive_eq_graph(
             p.circle_filled(pos, 4.0, ACCENT_BLUE);
         } else if b.enabled {
             p.circle_filled(pos, 3.4, SURFACE_WHITE);
-            p.circle_stroke(pos, 3.4, Stroke::new(1.5, ACCENT_BLUE));
+            p.circle_stroke(pos, 3.4, Stroke::new(1.5_f32, ACCENT_BLUE));
         } else {
             p.circle_filled(pos, 2.8, TEXT_FAINT);
         }
@@ -549,7 +553,7 @@ pub fn draw_reverb_waveform_params(
     p.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
         StrokeKind::Inside,
     );
 
@@ -579,7 +583,7 @@ pub fn draw_reverb_waveform_params(
         };
         p.line_segment(
             [Pos2::new(x, cy - half_h), Pos2::new(x, cy + half_h)],
-            Stroke::new(1.6, color),
+            Stroke::new(1.6_f32, color),
         );
     }
 }
@@ -599,14 +603,14 @@ pub fn draw_compressor_graph_params(
     p.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
         StrokeKind::Inside,
     );
 
     let plot = rect.shrink2(Vec2::new(10.0, 10.0));
     let start_pt = Pos2::new(plot.left(), plot.bottom());
     let tr = Pos2::new(plot.right(), plot.top());
-    p.line_segment([start_pt, tr], Stroke::new(1.0, BORDER_SUBTLE));
+    p.line_segment([start_pt, tr], Stroke::new(1.0_f32, BORDER_SUBTLE));
 
     let thresh_norm = ((threshold_db + 48.0) / 48.0).clamp(0.12, 0.88);
     let ratio_clamped = ratio.clamp(1.0, 20.0);
@@ -650,7 +654,7 @@ pub fn draw_compressor_graph_params(
         Stroke::NONE,
     ));
 
-    p.add(Shape::line(vec![p0, knee_pt, end_pt], Stroke::new(2.0, ACCENT_BLUE)));
+    p.add(Shape::line(vec![p0, knee_pt, end_pt], Stroke::new(2.0_f32, ACCENT_BLUE)));
     p.circle_filled(knee_pt, 3.2, ACCENT_BLUE);
 
     p.text(
@@ -662,6 +666,7 @@ pub fn draw_compressor_graph_params(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_clip_card(
     painter: &Painter,
     rect: Rect,
@@ -697,7 +702,7 @@ pub fn draw_clip_card(
     painter.rect_stroke(
         rect,
         CornerRadius::same(6),
-        Stroke::new(if active { 1.5 } else { 1.1 }, border),
+        Stroke::new(if active { 1.5_f32 } else { 1.1_f32 }, border),
         StrokeKind::Inside,
     );
 
@@ -782,7 +787,7 @@ pub fn draw_waveform_peaks_preview(
     if peaks.is_empty() {
         p_clip.line_segment(
             [Pos2::new(body.left(), cy), Pos2::new(body.right(), cy)],
-            Stroke::new(1.0, color.gamma_multiply(0.5)),
+            Stroke::new(1.0_f32, color.gamma_multiply(0.5)),
         );
         return;
     }
@@ -793,11 +798,12 @@ pub fn draw_waveform_peaks_preview(
         let h = (body.height() * 0.46 * amp).max(1.5);
         p_clip.line_segment(
             [Pos2::new(x, cy - h), Pos2::new(x, cy + h)],
-            Stroke::new(1.4, color),
+            Stroke::new(1.4_f32, color),
         );
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn icon_badge(
     painter: &Painter,
     rect: Rect,
@@ -813,7 +819,7 @@ pub fn icon_badge(
         painter.rect_stroke(
             rect,
             CornerRadius::same(radius),
-            Stroke::new(1.0, b),
+            Stroke::new(1.0_f32, b),
             StrokeKind::Inside,
         );
     }

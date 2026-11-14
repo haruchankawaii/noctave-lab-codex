@@ -31,7 +31,7 @@ pub fn show(
         .frame(
             egui::Frame::NONE
                 .fill(SURFACE_WHITE)
-                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                 .inner_margin(Margin::symmetric(12, 12)),
         )
         .show(ctx, |ui| {
@@ -153,16 +153,15 @@ pub fn show(
                         Pos2::new(hrect.center().x, hrect.top()),
                         Pos2::new(hrect.center().x, hrect.bottom()),
                     ],
-                    Stroke::new(2.0, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, ACCENT_BLUE),
                 );
             }
-            if hresp.dragged() {
-                if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
+            if hresp.dragged()
+                && let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                     panel_w = (panel_rect.right() - pos.x).clamp(180.0, 450.0);
                     ctx.data_mut(|d| d.insert_temp(width_id, panel_w));
                     ctx.request_repaint();
                 }
-            }
             if hresp.double_clicked() {
                 ctx.data_mut(|d| d.insert_temp(width_id, 252.0_f32));
             }
@@ -388,7 +387,7 @@ fn show_channel_tab(
     let send_count = ui_state.project.routing.sends(node).len();
     egui::Frame::NONE
         .fill(SURFACE_SUBTLE)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
@@ -672,7 +671,7 @@ fn show_routing_tab(
                     .unwrap_or_else(|| "Bus".into());
                 egui::Frame::NONE
                     .fill(SURFACE_SUBTLE)
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
@@ -749,7 +748,7 @@ fn insert_effect_row(
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
 
@@ -887,7 +886,7 @@ fn underline_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response
                 Pos2::new(rect.left(), rect.bottom() - 1.0),
                 Pos2::new(rect.right(), rect.bottom() - 1.0),
             ],
-            Stroke::new(2.0, ACCENT_BLUE),
+            Stroke::new(2.0_f32, ACCENT_BLUE),
         );
     }
     resp
@@ -912,7 +911,7 @@ fn state_pill(ui: &mut egui::Ui, label: &str, active: bool, active_bg: Color32) 
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(6),
-        Stroke::new(1.0, border),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     ui.painter().text(
@@ -928,7 +927,7 @@ fn state_pill(ui: &mut egui::Ui, label: &str, active: bool, active_bg: Color32) 
 fn path_badge(ui: &mut egui::Ui, text: &str) {
     egui::Frame::NONE
         .fill(SURFACE_WHITE)
-        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(6, 2))
         .show(ui, |ui| {
@@ -979,18 +978,16 @@ fn apply_output(
 fn toggle_effect_enabled(project: &mut crate::model::Project, node: MixerNode, effect_id: Uuid) {
     match node {
         MixerNode::Track(id) => {
-            if let Some(t) = project.find_track_mut(id) {
-                if let Some(fx) = t.effects.iter_mut().find(|e| e.id == effect_id) {
+            if let Some(t) = project.find_track_mut(id)
+                && let Some(fx) = t.effects.iter_mut().find(|e| e.id == effect_id) {
                     fx.enabled = !fx.enabled;
                 }
-            }
         }
         MixerNode::Bus(id) => {
-            if let Some(b) = project.routing.find_bus_mut(id) {
-                if let Some(fx) = b.effects.iter_mut().find(|e| e.id == effect_id) {
+            if let Some(b) = project.routing.find_bus_mut(id)
+                && let Some(fx) = b.effects.iter_mut().find(|e| e.id == effect_id) {
                     fx.enabled = !fx.enabled;
                 }
-            }
         }
         MixerNode::Master => {
             if let Some(fx) = project.master_effects.iter_mut().find(|e| e.id == effect_id) {
@@ -1014,11 +1011,10 @@ fn set_send_gain(project: &mut crate::model::Project, node: MixerNode, send_id: 
             }
         }
         MixerNode::Bus(id) => {
-            if let Some(b) = project.routing.find_bus_mut(id) {
-                if let Some(s) = b.sends.iter_mut().find(|s| s.id == send_id) {
+            if let Some(b) = project.routing.find_bus_mut(id)
+                && let Some(s) = b.sends.iter_mut().find(|s| s.id == send_id) {
                     s.gain = gain;
                 }
-            }
         }
         MixerNode::Master => {}
     }
@@ -1044,11 +1040,10 @@ fn toggle_send_tap(project: &mut crate::model::Project, node: MixerNode, send_id
             }
         }
         MixerNode::Bus(id) => {
-            if let Some(b) = project.routing.find_bus_mut(id) {
-                if let Some(s) = b.sends.iter_mut().find(|s| s.id == send_id) {
+            if let Some(b) = project.routing.find_bus_mut(id)
+                && let Some(s) = b.sends.iter_mut().find(|s| s.id == send_id) {
                     toggle(s);
                 }
-            }
         }
         MixerNode::Master => {}
     }

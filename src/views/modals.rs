@@ -79,11 +79,10 @@ fn show_audio_settings_modal(
                         actions.push(UiAction::BrowseAudioBackend(b));
                     }
                 }
-                if ui_state.audio_draft.backend == AudioBackend::Asio {
-                    if theme::outline_button(ui, "ASIO Panel", 28.0).clicked() {
+                if ui_state.audio_draft.backend == AudioBackend::Asio
+                    && theme::outline_button(ui, "ASIO Panel", 28.0).clicked() {
                         actions.push(UiAction::OpenAudioControlPanel);
                     }
-                }
             });
 
             ui.add_space(8.0);
@@ -365,7 +364,7 @@ fn show_tuner_modal(
             p.rect_filled(rect, 6.0, theme::SURFACE_MUTED);
             p.line_segment(
                 [Pos2::new(rect.center().x, rect.top()), Pos2::new(rect.center().x, rect.bottom())],
-                Stroke::new(2.0, ACCENT_GREEN),
+                Stroke::new(2.0_f32, ACCENT_GREEN),
             );
             if tracking {
                 let norm = (cents as f32 / 50.0_f32).clamp(-1.0, 1.0);
@@ -482,7 +481,7 @@ fn show_chord_map_modal(
                 .filter_map(|id| graph.node(*id).map(|n| n.label.clone()))
                 .collect();
             ui.label(theme::text_bold(
-                &format!(
+                format!(
                     "Progression ({} chords): {}",
                     ui_state.chord_map.progression.len(),
                     if prog_labels.is_empty() {
@@ -563,9 +562,8 @@ fn show_chord_map_modal(
 
                 if theme::outline_button(ui, "Insert into MIDI Track", 28.0).clicked()
                     && !ui_state.chord_map.progression.is_empty()
-                {
-                    if let Some(tid) = ui_state.selected_track {
-                        if ui_state
+                    && let Some(tid) = ui_state.selected_track
+                        && ui_state
                             .project
                             .find_track(tid)
                             .is_some_and(|t| t.kind == TrackKind::Midi)
@@ -614,8 +612,6 @@ fn show_chord_map_modal(
                                 actions.push(UiAction::ProjectChanged);
                             }
                         }
-                    }
-                }
             });
             let _ = (ChordFunction::Tonic, ChordFamily::Major);
         });
@@ -697,7 +693,7 @@ fn show_separation_modal(
                             .separation_dialog
                             .stems
                             .iter()
-                            .filter_map(|(k, v)| (*v).then(|| k.clone()))
+                            .filter_map(|(k, &v)| v.then_some(k.clone()))
                             .collect();
                         actions.push(UiAction::StartSeparation {
                             source_clip: ui_state.separation_dialog.source_clip,
@@ -708,13 +704,12 @@ fn show_separation_modal(
                     if audio.separation.can_resume && theme::outline_button(ui, "Resume", 28.0).clicked() {
                         actions.push(UiAction::ResumeSeparation);
                     }
-                    if audio.separation.status == UiSeparationStatus::Completed {
-                        if theme::primary_button(ui, "Apply to Timeline", 28.0).clicked() {
+                    if audio.separation.status == UiSeparationStatus::Completed
+                        && theme::primary_button(ui, "Apply to Timeline", 28.0).clicked() {
                             actions.push(UiAction::ApplySeparationResults {
                                 mute_source: ui_state.separation_dialog.mute_source,
                             });
                         }
-                    }
                 }
             });
         });
@@ -800,11 +795,10 @@ fn show_transcription_modal(
                     if audio.transcription.can_resume && theme::outline_button(ui, "Resume", 28.0).clicked() {
                         actions.push(UiAction::ResumeTranscription);
                     }
-                    if audio.transcription.status == UiTranscriptionStatus::Completed {
-                        if theme::primary_button(ui, "Apply MIDI Track", 28.0).clicked() {
+                    if audio.transcription.status == UiTranscriptionStatus::Completed
+                        && theme::primary_button(ui, "Apply MIDI Track", 28.0).clicked() {
                             actions.push(UiAction::ApplyTranscription);
                         }
-                    }
                 }
             });
         });
@@ -919,7 +913,7 @@ fn show_assistant_modal(
                         for (idx, cand) in preview.candidates.iter().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.label(theme::text_bold(
-                                    &format!("{} (Score {:.0})", cand.style.label(), cand.score.total),
+                                    format!("{} (Score {:.0})", cand.style.label(), cand.score.total),
                                     12.0,
                                     theme::TEXT_PRIMARY,
                                 ));
@@ -972,7 +966,7 @@ fn show_assistant_modal(
                         for (idx, cand) in preview.candidates.iter().enumerate() {
                             ui.horizontal(|ui| {
                                 ui.label(theme::text_bold(
-                                    &format!("{} (Score {:.0})", cand.target.label(), cand.score),
+                                    format!("{} (Score {:.0})", cand.target.label(), cand.score),
                                     12.0,
                                     theme::TEXT_PRIMARY,
                                 ));
