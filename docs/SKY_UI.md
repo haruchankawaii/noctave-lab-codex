@@ -31,14 +31,10 @@
 | `ACCENT_GREEN` | `rgb(22, 163, 74)` (`#16A34A`) | Active monitor/routing and positive indicators |
 | `PLAYHEAD_RED` | `rgb(239, 68, 68)` (`#EF4444`) | Unbroken timeline playhead, record arm, errors |
 
-#### Sky-Blue Header Capsule (`src/views/top_bar.rs`)
+#### Export Accent & Header Pill Tokens (`src/views/top_bar.rs`)
 
-Instead of a heavy dark LCD block, the transport header capsule uses sky-blue tokens to harmonize with the light workspace canvas:
+Instead of a heavy dark LCD block or nested sky-blue box, the center readouts (`bar.beat.sixteenth`, `BPM`, `Time Signature`, `Key Signature`) match the uniform neutral `SURFACE_WHITE` / `SURFACE_MUTED` + `1px BORDER_SUBTLE` header pill language (`30.0px` height, `8px` radius), while the primary Export CTA uses sky-blue tokens:
 
-- `SKY_BAR_BG`: `rgb(224, 242, 254)` (`#E0F2FE`)
-- `SKY_BAR_BORDER`: `rgb(125, 211, 252)` (`#7DD3FC`)
-- `SKY_INNER_BORDER`: `rgb(186, 230, 253)` (`#BAE6FD`)
-- `SKY_TEXT`: `rgb(3, 105, 161)` (`#0369A1`)
 - `SKY_SOLID`: `rgb(14, 165, 233)` (`#0EA5E9`), Hover `SKY_SOLID_HOVER`: `rgb(2, 132, 199)` (`#0284C7`)
 
 ### Typography, Icons, Geometry & Elevation
@@ -60,7 +56,7 @@ The root shell (`views::show`) renders five coordinated zones cleanly without ov
 
 1. **Top Header & Transport (`src/views/top_bar.rs`):** Fixed `56.0px` height (`34.0px` centered content band with balanced top/bottom margin).
    - **Left:** Custom brand glyph (`widgets::draw_brand_logo`), session menu (`New Project`, `Open Project`, `Save`, `Save As`, `Import Audio/MIDI`, `Export MIDI`, `Rescan VST3 Plugins`), and `Arrange | Ideas | Mixing` workspace segmented control.
-   - **Center:** Play/Pause, Stop, and Record circular buttons; Sky-Blue LCD transport capsule displaying `bar.beat.tick`, inline-editable BPM control, editable Time Signature popup (e.g. `4/4`, `3/4`, `6/8` synced to Arrangement and Piano Roll grids), Key/Scale selector, Loop/Metronome/Follow toggles, live `COUNT-IN` / `LL REC` recording badges, and an explicit `Panic` (All Notes Off) button.
+   - **Center:** Uniform `32.0px` circular vector Play/Pause, Stop, and Record buttons; aligned `30.0px` `SURFACE_WHITE`/`BORDER_SUBTLE` readout pills for Playhead (`bar.beat.sixteenth`), inline-editable BPM, editable Time Signature popup (e.g. `4/4`, `3/4`, `6/8` synced to Arrangement and Piano Roll grids), and Key/Scale selector; matching `30.0px` Loop/Metronome/Follow toggles, live `COUNT-IN` / `LL REC` recording badges, and an explicit `Panic` (All Notes Off) button.
    - **Right:** CPU/RAM telemetry badge, Chromatic Tuner trigger, Undo/Redo, independent panel toggles (`Library`, `Bottom Dock`, `Inspector`), Help (`?`), Audio Settings, and `Export` button.
 2. **Left Library Browser (`src/views/library.rs`):** Default `224.0px` width, user-resizable via the right border handle across `150.0..=420.0px`.
    - Compact `search...` box with low-opacity subtle surface styling.

@@ -12,10 +12,6 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 
-const SKY_BAR_BG: Color32 = Color32::from_rgb(224, 242, 254);
-const SKY_BAR_BORDER: Color32 = Color32::from_rgb(125, 211, 252);
-const SKY_INNER_BORDER: Color32 = Color32::from_rgb(186, 230, 253);
-const SKY_TEXT: Color32 = Color32::from_rgb(3, 105, 161);
 const SKY_SOLID: Color32 = Color32::from_rgb(14, 165, 233);
 const SKY_SOLID_HOVER: Color32 = Color32::from_rgb(2, 132, 199);
 
@@ -214,36 +210,55 @@ pub fn show(
 
                     ui.add_space(4.0);
 
-                    // ── CENTER: Transport Buttons + Sky Blue LCD Pill + Loop/Metronome/Snap ──
+                    // ── CENTER: Uniform Transport Controls (Play/Pause, Stop, Record) + Readout Pills ──
                     let show_full_transport = avail_mid > 760.0;
 
-                // Circular Play/Pause (34px)
+                // Circular Play / Pause (32x32 vector)
                 let (play_rect, play_resp) =
-                    ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                let play_bg = if audio.playing {
-                    if play_resp.hovered() {
-                        ACCENT_BLUE_HOVER
-                    } else {
-                        ACCENT_BLUE
-                    }
-                } else if play_resp.hovered() {
+                    ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+                let play_bg = if play_resp.hovered() {
                     ACCENT_BLUE_HOVER
                 } else {
                     ACCENT_BLUE
                 };
-                ui.painter()
-                    .circle_filled(play_rect.center(), 17.0, play_bg);
-                ui.painter().text(
-                    play_rect.center() + Vec2::new(if audio.playing { 0.0 } else { 1.0 }, 0.0),
-                    Align2::CENTER_CENTER,
-                    if audio.playing {
-                        icons::PAUSE
-                    } else {
-                        icons::PLAY
-                    },
-                    theme::font_regular(14.5),
-                    Color32::WHITE,
-                );
+                let play_center = play_rect.center();
+                ui.painter().circle_filled(play_center, 16.0, play_bg);
+                if audio.playing || play_resp.hovered() {
+                    ui.painter().circle_stroke(
+                        play_center,
+                        15.25,
+                        Stroke::new(1.5_f32, ACCENT_BLUE_BORDER),
+                    );
+                }
+                if audio.playing {
+                    let bar_h = 10.5_f32;
+                    let bar_w = 3.2_f32;
+                    let gap = 3.2_f32;
+                    let left_bar = Rect::from_center_size(
+                        play_center + Vec2::new(-(bar_w * 0.5 + gap * 0.5), 0.0),
+                        Vec2::new(bar_w, bar_h),
+                    );
+                    let right_bar = Rect::from_center_size(
+                        play_center + Vec2::new(bar_w * 0.5 + gap * 0.5, 0.0),
+                        Vec2::new(bar_w, bar_h),
+                    );
+                    ui.painter()
+                        .rect_filled(left_bar, CornerRadius::same(1), Color32::WHITE);
+                    ui.painter()
+                        .rect_filled(right_bar, CornerRadius::same(1), Color32::WHITE);
+                } else {
+                    let c = play_center + Vec2::new(1.2, 0.0);
+                    let tri = vec![
+                        Pos2::new(c.x - 4.5, c.y - 5.2),
+                        Pos2::new(c.x + 5.2, c.y),
+                        Pos2::new(c.x - 4.5, c.y + 5.2),
+                    ];
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        tri,
+                        Color32::WHITE,
+                        Stroke::new(1.0_f32, Color32::WHITE),
+                    ));
+                }
                 if play_resp
                     .on_hover_text("Play / Pause (Space)")
                     .clicked()
@@ -255,26 +270,35 @@ pub fn show(
                     }
                 }
 
-                // Circular Stop (30px)
+                // Circular Stop (32x32 vector)
                 let (stop_rect, stop_resp) =
-                    ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
                 let stop_bg = if stop_resp.hovered() {
                     SURFACE_MUTED
                 } else {
                     SURFACE_WHITE
                 };
-                ui.painter().circle_filled(stop_rect.center(), 15.0, stop_bg);
+                let stop_border = if stop_resp.hovered() {
+                    BORDER_STRONG
+                } else {
+                    BORDER_SUBTLE
+                };
+                ui.painter()
+                    .circle_filled(stop_rect.center(), 16.0, stop_bg);
                 ui.painter().circle_stroke(
                     stop_rect.center(),
-                    14.5,
-                    Stroke::new(1.0_f32, BORDER_STRONG),
+                    15.5,
+                    Stroke::new(1.0_f32, stop_border),
                 );
-                ui.painter().text(
-                    stop_rect.center(),
-                    Align2::CENTER_CENTER,
-                    icons::STOP,
-                    theme::font_regular(13.0),
-                    TEXT_PRIMARY,
+                let stop_sq = Rect::from_center_size(stop_rect.center(), Vec2::splat(9.5));
+                ui.painter().rect_filled(
+                    stop_sq,
+                    CornerRadius::same(2),
+                    if stop_resp.hovered() {
+                        TEXT_PRIMARY
+                    } else {
+                        TEXT_SECONDARY
+                    },
                 );
                 if stop_resp.on_hover_text("Stop & Return to Start").clicked() {
                     if audio.recording {
@@ -283,9 +307,9 @@ pub fn show(
                     actions.push(UiAction::Stop);
                 }
 
-                // Circular Record (30px)
+                // Circular Record (32x32 vector)
                 let (rec_rect, rec_resp) =
-                    ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
                 let rec_active = audio.recording;
                 let rec_bg = if rec_active {
                     PLAYHEAD_RED
@@ -294,30 +318,32 @@ pub fn show(
                 } else {
                     SURFACE_WHITE
                 };
-                ui.painter().circle_filled(rec_rect.center(), 15.0, rec_bg);
-                ui.painter().circle_stroke(
-                    rec_rect.center(),
-                    14.5,
-                    Stroke::new(
-                        1.0_f32,
-                        if rec_active {
-                            PLAYHEAD_RED
-                        } else {
-                            BORDER_STRONG
-                        },
-                    ),
-                );
-                ui.painter().text(
-                    rec_rect.center(),
-                    Align2::CENTER_CENTER,
-                    icons::RECORD,
-                    theme::font_regular(13.5),
-                    if rec_active {
-                        Color32::WHITE
-                    } else {
-                        PLAYHEAD_RED
-                    },
-                );
+                let rec_border = if rec_active {
+                    Color32::from_rgb(220, 38, 38)
+                } else if rec_resp.hovered() {
+                    Color32::from_rgb(252, 165, 165)
+                } else {
+                    BORDER_SUBTLE
+                };
+                let rec_center = rec_rect.center();
+                ui.painter().circle_filled(rec_center, 16.0, rec_bg);
+                ui.painter()
+                    .circle_stroke(rec_center, 15.5, Stroke::new(1.0_f32, rec_border));
+                if rec_active {
+                    ui.painter().circle_stroke(
+                        rec_center,
+                        8.2,
+                        Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
+                    );
+                    ui.painter().circle_filled(rec_center, 4.6, Color32::WHITE);
+                } else {
+                    ui.painter().circle_filled(
+                        rec_center,
+                        8.2,
+                        Color32::from_rgba_unmultiplied(239, 68, 68, 28),
+                    );
+                    ui.painter().circle_filled(rec_center, 4.8, PLAYHEAD_RED);
+                }
                 if rec_resp
                     .on_hover_text("Record on Selected / Armed Track")
                     .clicked()
@@ -336,9 +362,10 @@ pub fn show(
                     }
                 }
 
-                // Dark Digital LCD Pill (bars.beats.sixteenths | BPM | Time Sig | Key)
+                // Playhead | BPM | Time Signature | Key Signature Pills (matching header style)
                 if show_full_transport {
-                    draw_lcd_transport_pill(ui_state, ui, audio, actions);
+                    ui.add_space(2.0);
+                    draw_transport_pills(ui_state, ui, audio, actions);
                 }
 
                 if audio.count_in_beats_remaining > 0.0 {
@@ -488,8 +515,9 @@ pub fn show(
                 }
 
                 // ── RIGHT CLUSTER: Export | Settings | Help | Layout Toggles | Undo/Redo | AI Tools | CPU/RAM ──
+                let avail_right_w = (full.right() - ui.min_rect().right()).max(0.0);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = 5.0;
 
                     // Sky Blue Export Button
                     let export_label = if audio.export_pending {
@@ -687,8 +715,8 @@ pub fn show(
                         }
                     });
 
-                    // CPU / RAM Status Pill (strict 30px height, shown when space allows)
-                    if full.width() > 960.0 {
+                    // CPU / RAM Status Pill (strict 30px height, shown when space allows without overlap)
+                    if full.width() > 960.0 && avail_right_w > 495.0 {
                         let cpu_str = audio
                             .performance
                             .cpu_percent
@@ -735,7 +763,57 @@ pub fn show(
         });
 }
 
-fn draw_lcd_transport_pill(
+fn header_readout_pill(
+    ui: &mut egui::Ui,
+    text: &str,
+    min_w: f32,
+    font: egui::FontId,
+    tooltip: &str,
+) -> egui::Response {
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), TEXT_PRIMARY)
+        .size()
+        .x;
+    let w = (text_w + 18.0).max(min_w);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::same(8),
+        if resp.hovered() {
+            SURFACE_MUTED
+        } else {
+            SURFACE_WHITE
+        },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(
+            1.0_f32,
+            if resp.hovered() {
+                BORDER_STRONG
+            } else {
+                BORDER_SUBTLE
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        font,
+        if resp.hovered() {
+            ACCENT_BLUE
+        } else {
+            TEXT_PRIMARY
+        },
+    );
+    resp.on_hover_text(tooltip)
+}
+
+fn draw_transport_pills(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
     audio: &AudioView,
@@ -764,277 +842,269 @@ fn draw_lcd_transport_pill(
         ui_state.project.time_signature[0], ui_state.project.time_signature[1]
     );
 
-    egui::Frame::NONE
-        .fill(SKY_BAR_BG)
-        .stroke(Stroke::new(1.0_f32, SKY_BAR_BORDER))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.set_height(26.0);
+    let pill_h = 30.0_f32;
+    let prev_gap = ui.spacing().item_spacing.x;
+    ui.spacing_mut().item_spacing.x = 5.0;
+
+    // 1. Playhead Readout Pill (strict 30px, matches header button background)
+    if header_readout_pill(
+        ui,
+        &clock_str,
+        76.0,
+        theme::font_mono(12.0),
+        "Playhead position (Click to return to start)",
+    )
+    .clicked()
+    {
+        actions.push(UiAction::SetPlaybackStart(0.0));
+        actions.push(UiAction::Seek(0.0));
+    }
+
+    // 2. BPM Editable Pill (strict 30px, single clean border with transparent DragValue)
+    let mut bpm = ui_state.project.bpm;
+    let bpm_drag_ck_id = ui.make_persistent_id("top_bpm_drag_ck");
+    let (bpm_rect, _) = ui.allocate_exact_size(Vec2::new(76.0, pill_h), Sense::hover());
+    let bpm_hovered = ui.rect_contains_pointer(bpm_rect);
+    ui.painter().rect_filled(
+        bpm_rect,
+        CornerRadius::same(8),
+        if bpm_hovered {
+            SURFACE_MUTED
+        } else {
+            SURFACE_WHITE
+        },
+    );
+    ui.painter().rect_stroke(
+        bpm_rect,
+        CornerRadius::same(8),
+        Stroke::new(
+            1.0_f32,
+            if bpm_hovered {
+                BORDER_STRONG
+            } else {
+                BORDER_SUBTLE
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    let bpm_inner = bpm_rect.shrink2(Vec2::new(4.0, 2.0));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(bpm_inner)
+            .layout(egui::Layout::centered_and_justified(
+                egui::Direction::LeftToRight,
+            )),
+        |ui| {
+            ui.spacing_mut().interact_size.y = 24.0;
+            ui.spacing_mut().button_padding = Vec2::new(2.0, 1.0);
+            ui.style_mut().override_font_id = Some(theme::font_mono(11.5));
+            let v = ui.visuals_mut();
+            v.extreme_bg_color = Color32::TRANSPARENT;
+            v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+            v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            v.widgets.inactive.bg_stroke = Stroke::NONE;
+            v.widgets.hovered.bg_fill = Color32::TRANSPARENT;
+            v.widgets.hovered.weak_bg_fill = Color32::TRANSPARENT;
+            v.widgets.hovered.bg_stroke = Stroke::NONE;
+            v.widgets.active.bg_fill = Color32::TRANSPARENT;
+            v.widgets.active.weak_bg_fill = Color32::TRANSPARENT;
+            v.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE_BORDER);
+            v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+            v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE);
+            v.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+            let drag = ui
+                .add(
+                    egui::DragValue::new(&mut bpm)
+                        .range(40.0..=260.0)
+                        .speed(0.25)
+                        .fixed_decimals(0)
+                        .suffix(" BPM"),
+                )
+                .on_hover_text("Drag vertically or double-click to edit BPM");
+            if drag.drag_started()
+                || (drag.gained_focus()
+                    && !ui.data(|d| d.get_temp::<bool>(bpm_drag_ck_id).unwrap_or(false)))
+            {
+                ui_state.checkpoint();
+                ui.data_mut(|d| d.insert_temp(bpm_drag_ck_id, true));
+            }
+            if drag.changed() {
+                if !ui.data(|d| d.get_temp::<bool>(bpm_drag_ck_id).unwrap_or(false)) {
+                    ui_state.checkpoint();
+                    ui.data_mut(|d| d.insert_temp(bpm_drag_ck_id, true));
+                }
+                let _ = ui_state.project.set_bpm(bpm.clamp(40.0, 260.0));
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+            if drag.drag_stopped() || drag.lost_focus() {
+                ui.data_mut(|d| d.insert_temp(bpm_drag_ck_id, false));
+            }
+        },
+    );
+
+    // 3. Editable Time Signature Pill ("4/4 ▾", strict 30px)
+    let meter_display = format!("{meter_str} ▾");
+    let meter_resp = header_readout_pill(
+        ui,
+        &meter_display,
+        52.0,
+        theme::font_mono(11.5),
+        "Click to edit time signature (e.g. 1/4, 4/4, 6/8)",
+    );
+    let meter_id = ui.make_persistent_id("top_meter_menu");
+    let meter_draft_id = ui.make_persistent_id("top_meter_draft");
+    if meter_resp.clicked() {
+        ui.data_mut(|d| d.insert_temp(meter_draft_id, meter_str.clone()));
+    }
+    egui::Popup::menu(&meter_resp)
+        .id(meter_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(220.0);
+            ui.label(theme::text_semibold("Time Signature", 11.5, TEXT_PRIMARY));
+            ui.add_space(4.0);
+
+            let mut draft = ui.data(|d| {
+                d.get_temp::<String>(meter_draft_id)
+                    .unwrap_or_else(|| meter_str.clone())
+            });
+            let mut submit_text = false;
             ui.horizontal(|ui| {
-                ui.set_height(26.0);
-                ui.spacing_mut().item_spacing.x = 6.0;
-
-                // Clock readout (clickable to seek to 0 / playback start)
-                let clk_resp = ui
-                    .add(
-                        egui::Label::new(theme::text_mono(clock_str, 13.0, SKY_TEXT))
-                            .sense(Sense::click()),
-                    )
-                    .on_hover_text("Playhead position (Click to return to start)");
-                if clk_resp.clicked() {
-                    actions.push(UiAction::SetPlaybackStart(0.0));
-                    actions.push(UiAction::Seek(0.0));
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut draft)
+                        .desired_width(82.0)
+                        .hint_text("e.g. 6/8"),
+                );
+                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit_text = true;
                 }
+                if theme::primary_button(ui, "Apply", 24.0).clicked() {
+                    submit_text = true;
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(meter_draft_id, draft.clone()));
 
-                lcd_divider(ui);
+            if submit_text
+                && let Some(sig) = parse_time_signature(&draft)
+            {
+                apply_time_signature(ui_state, sig, actions);
+                ui.data_mut(|d| {
+                    d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
+                });
+                ui.close();
+            }
 
-                // BPM White Rounded Pill with DragValue (checkpoint only once on drag_started)
-                let mut bpm = ui_state.project.bpm;
-                let bpm_drag_ck_id = ui.make_persistent_id("top_bpm_drag_ck");
-                egui::Frame::NONE
-                    .fill(SURFACE_WHITE)
-                    .stroke(Stroke::new(1.0_f32, SKY_INNER_BORDER))
-                    .corner_radius(CornerRadius::same(7))
-                    .inner_margin(Margin::symmetric(7, 2))
-                    .show(ui, |ui| {
-                        ui.set_height(20.0);
-                        ui.scope(|ui| {
-                            let v = ui.visuals_mut();
-                            v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
-                            v.widgets.hovered.bg_fill = SKY_BAR_BG;
-                            v.widgets.active.bg_fill = ACCENT_BLUE_SOFT;
-                            v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-                            v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, SKY_TEXT);
-                            v.widgets.active.fg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE);
-                            let drag = ui
-                                .add(
-                                    egui::DragValue::new(&mut bpm)
-                                        .range(40.0..=260.0)
-                                        .speed(0.25)
-                                        .fixed_decimals(0)
-                                        .suffix(" BPM"),
-                                )
-                                .on_hover_text("Drag vertically or double-click to edit BPM");
-                            if drag.drag_started() || (drag.gained_focus() && !ui.data(|d| d.get_temp::<bool>(bpm_drag_ck_id).unwrap_or(false))) {
-                                ui_state.checkpoint();
-                                ui.data_mut(|d| d.insert_temp(bpm_drag_ck_id, true));
-                            }
-                            if drag.changed() {
-                                if !ui.data(|d| d.get_temp::<bool>(bpm_drag_ck_id).unwrap_or(false)) {
-                                    ui_state.checkpoint();
-                                    ui.data_mut(|d| d.insert_temp(bpm_drag_ck_id, true));
-                                }
-                                let _ = ui_state.project.set_bpm(bpm.clamp(40.0, 260.0));
-                                ui_state.project_changed();
-                                actions.push(UiAction::ProjectChanged);
-                            }
-                            if drag.drag_stopped() || drag.lost_focus() {
-                                ui.data_mut(|d| d.insert_temp(bpm_drag_ck_id, false));
-                            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(theme::text_regular("Beats:", 11.0, TEXT_MUTED));
+                let mut num = ui_state.project.time_signature[0];
+                if ui
+                    .add(egui::DragValue::new(&mut num).range(1..=32).speed(0.1))
+                    .changed()
+                {
+                    let sig = [num, ui_state.project.time_signature[1]];
+                    apply_time_signature(ui_state, sig, actions);
+                    ui.data_mut(|d| {
+                        d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
+                    });
+                }
+                ui.label(theme::text_regular("/", 12.0, TEXT_MUTED));
+                let cur_den = ui_state.project.time_signature[1];
+                for den in [1u8, 2, 4, 8, 16] {
+                    if ui
+                        .selectable_label(cur_den == den, format!("{den}"))
+                        .clicked()
+                    {
+                        let sig = [ui_state.project.time_signature[0], den];
+                        apply_time_signature(ui_state, sig, actions);
+                        ui.data_mut(|d| {
+                            d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
                         });
-                    });
-
-                // Editable Time Signature Pill ("4/4", "1/4", "6/8", etc.)
-                let meter_display = format!("{meter_str} ▾");
-                let meter_w = (meter_display.len() as f32 * 6.8 + 14.0).max(46.0);
-                let (meter_rect, meter_resp) =
-                    ui.allocate_exact_size(Vec2::new(meter_w, 24.0), Sense::click());
-                ui.painter().rect_filled(
-                    meter_rect,
-                    CornerRadius::same(7),
-                    if meter_resp.hovered() { SURFACE_SUBTLE } else { SURFACE_WHITE },
-                );
-                ui.painter().rect_stroke(
-                    meter_rect,
-                    CornerRadius::same(7),
-                    Stroke::new(1.0_f32, if meter_resp.hovered() { SKY_SOLID } else { SKY_INNER_BORDER }),
-                    StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    meter_rect.center(),
-                    Align2::CENTER_CENTER,
-                    &meter_display,
-                    theme::font_mono(11.5),
-                    SKY_TEXT,
-                );
-                let meter_resp = meter_resp.on_hover_text("Click to edit time signature (e.g. 1/4, 4/4, 6/8)");
-                let meter_id = ui.make_persistent_id("top_meter_menu");
-                let meter_draft_id = ui.make_persistent_id("top_meter_draft");
-                if meter_resp.clicked() {
-                    ui.data_mut(|d| d.insert_temp(meter_draft_id, meter_str.clone()));
-                }
-                egui::Popup::menu(&meter_resp)
-                    .id(meter_id)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                    ui.set_min_width(220.0);
-                    ui.label(theme::text_semibold("Time Signature", 11.5, TEXT_PRIMARY));
-                    ui.add_space(4.0);
-
-                    let mut draft = ui.data(|d| {
-                        d.get_temp::<String>(meter_draft_id)
-                            .unwrap_or_else(|| meter_str.clone())
-                    });
-                    let mut submit_text = false;
-                    ui.horizontal(|ui| {
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(&mut draft)
-                                .desired_width(82.0)
-                                .hint_text("e.g. 6/8"),
-                        );
-                        if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            submit_text = true;
-                        }
-                        if theme::primary_button(ui, "Apply", 24.0).clicked() {
-                            submit_text = true;
-                        }
-                    });
-                    ui.data_mut(|d| d.insert_temp(meter_draft_id, draft.clone()));
-
-                    if submit_text
-                        && let Some(sig) = parse_time_signature(&draft) {
-                            apply_time_signature(ui_state, sig, actions);
-                            ui.data_mut(|d| {
-                                d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
-                            });
-                            ui.close();
-                        }
-
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label(theme::text_regular("Beats:", 11.0, TEXT_MUTED));
-                        let mut num = ui_state.project.time_signature[0];
-                        if ui
-                            .add(egui::DragValue::new(&mut num).range(1..=32).speed(0.1))
-                            .changed()
-                        {
-                            let sig = [num, ui_state.project.time_signature[1]];
-                            apply_time_signature(ui_state, sig, actions);
-                            ui.data_mut(|d| {
-                                d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
-                            });
-                        }
-                        ui.label(theme::text_regular("/", 12.0, TEXT_MUTED));
-                        let cur_den = ui_state.project.time_signature[1];
-                        for den in [1u8, 2, 4, 8, 16] {
-                            if ui
-                                .selectable_label(cur_den == den, format!("{den}"))
-                                .clicked()
-                            {
-                                let sig = [ui_state.project.time_signature[0], den];
-                                apply_time_signature(ui_state, sig, actions);
-                                ui.data_mut(|d| {
-                                    d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
-                                });
-                            }
-                        }
-                    });
-
-                    ui.separator();
-                    ui.label(theme::text_semibold("Presets", 10.5, TEXT_MUTED));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(210.0);
-                        for sig in [
-                            [1, 4],
-                            [2, 4],
-                            [3, 4],
-                            [4, 4],
-                            [5, 4],
-                            [6, 4],
-                            [3, 8],
-                            [5, 8],
-                            [6, 8],
-                            [7, 8],
-                            [9, 8],
-                            [12, 8],
-                        ] {
-                            let lbl = format!("{}/{}", sig[0], sig[1]);
-                            if ui
-                                .selectable_label(ui_state.project.time_signature == sig, lbl)
-                                .clicked()
-                            {
-                                apply_time_signature(ui_state, sig, actions);
-                                ui.data_mut(|d| {
-                                    d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
-                                });
-                                ui.close();
-                            }
-                        }
-                    });
-                });
-
-                // Musical Key Pill
-                let key_w = ui
-                    .painter()
-                    .layout_no_wrap(key_str.clone(), theme::font_mono(11.5), ACCENT_BLUE)
-                    .size()
-                    .x
-                    + 14.0;
-                let (key_rect, key_resp) =
-                    ui.allocate_exact_size(Vec2::new(key_w, 24.0), Sense::click());
-                ui.painter().rect_filled(
-                    key_rect,
-                    CornerRadius::same(7),
-                    if key_resp.hovered() { SURFACE_SUBTLE } else { SURFACE_WHITE },
-                );
-                ui.painter().rect_stroke(
-                    key_rect,
-                    CornerRadius::same(7),
-                    Stroke::new(1.0_f32, if key_resp.hovered() { SKY_SOLID } else { SKY_INNER_BORDER }),
-                    StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    key_rect.center(),
-                    Align2::CENTER_CENTER,
-                    &key_str,
-                    theme::font_mono(11.5),
-                    ACCENT_BLUE,
-                );
-                let key_resp = key_resp.on_hover_text("Click to change project key signature");
-                let key_id = ui.make_persistent_id("top_key_menu");
-                egui::Popup::menu(&key_resp)
-                    .id(key_id)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                    ui.label(theme::text_semibold("Root Note", 10.5, TEXT_MUTED));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(190.0);
-                        for pc in 0..12u8 {
-                            let active = ui_state.project.harmony_generation.root == pc;
-                            if ui
-                                .selectable_label(active, pitch_class_name(pc))
-                                .clicked()
-                            {
-                                ui_state.checkpoint();
-                                ui_state.project.harmony_generation.root = pc;
-                                ui_state.project.harmony_generation.auto_key = false;
-                                ui_state.project_changed();
-                                actions.push(UiAction::ProjectChanged);
-                            }
-                        }
-                    });
-                    ui.separator();
-                    ui.label(theme::text_semibold("Scale / Mode", 10.5, TEXT_MUTED));
-                    for m in TonalMode::ALL {
-                        let active = ui_state.project.harmony_generation.tonal_mode == *m;
-                        if ui.selectable_label(active, m.name()).clicked() {
-                            ui_state.checkpoint();
-                            ui_state.project.harmony_generation.tonal_mode = *m;
-                            ui_state.project.harmony_generation.auto_key = false;
-                            ui_state.project_changed();
-                            actions.push(UiAction::ProjectChanged);
-                            ui.close();
-                        }
                     }
-                });
+                }
+            });
+
+            ui.separator();
+            ui.label(theme::text_semibold("Presets", 10.5, TEXT_MUTED));
+            ui.horizontal_wrapped(|ui| {
+                ui.set_max_width(210.0);
+                for sig in [
+                    [1, 4],
+                    [2, 4],
+                    [3, 4],
+                    [4, 4],
+                    [5, 4],
+                    [6, 4],
+                    [3, 8],
+                    [5, 8],
+                    [6, 8],
+                    [7, 8],
+                    [9, 8],
+                    [12, 8],
+                ] {
+                    let lbl = format!("{}/{}", sig[0], sig[1]);
+                    if ui
+                        .selectable_label(ui_state.project.time_signature == sig, lbl)
+                        .clicked()
+                    {
+                        apply_time_signature(ui_state, sig, actions);
+                        ui.data_mut(|d| {
+                            d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
+                        });
+                        ui.close();
+                    }
+                }
             });
         });
-}
 
-fn lcd_divider(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 16.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, SKY_BAR_BORDER);
+    // 4. Musical Key Pill (strict 30px, matches header button background)
+    let key_resp = header_readout_pill(
+        ui,
+        &key_str,
+        52.0,
+        theme::font_mono(11.5),
+        "Click to change project key signature",
+    );
+    let key_id = ui.make_persistent_id("top_key_menu");
+    egui::Popup::menu(&key_resp)
+        .id(key_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.label(theme::text_semibold("Root Note", 10.5, TEXT_MUTED));
+            ui.horizontal_wrapped(|ui| {
+                ui.set_max_width(190.0);
+                for pc in 0..12u8 {
+                    let active = ui_state.project.harmony_generation.root == pc;
+                    if ui
+                        .selectable_label(active, pitch_class_name(pc))
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        ui_state.project.harmony_generation.root = pc;
+                        ui_state.project.harmony_generation.auto_key = false;
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                    }
+                }
+            });
+            ui.separator();
+            ui.label(theme::text_semibold("Scale / Mode", 10.5, TEXT_MUTED));
+            for m in TonalMode::ALL {
+                let active = ui_state.project.harmony_generation.tonal_mode == *m;
+                if ui.selectable_label(active, m.name()).clicked() {
+                    ui_state.checkpoint();
+                    ui_state.project.harmony_generation.tonal_mode = *m;
+                    ui_state.project.harmony_generation.auto_key = false;
+                    ui_state.project_changed();
+                    actions.push(UiAction::ProjectChanged);
+                    ui.close();
+                }
+            }
+        });
+
+    ui.spacing_mut().item_spacing.x = prev_gap;
+    ui.add_space(2.0);
 }
 
 fn parse_time_signature(input: &str) -> Option<[u8; 2]> {
@@ -1097,7 +1167,7 @@ fn apply_time_signature(ui_state: &mut DawUi, sig: [u8; 2], actions: &mut Vec<Ui
 }
 
 fn small_icon_pill(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
     let bg = if active {
         ACCENT_BLUE_SOFT
     } else if resp.hovered() {
@@ -1129,7 +1199,7 @@ fn small_icon_pill(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -
 }
 
 fn magic_wand_pill(ui: &mut egui::Ui, active: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(42.0, 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(42.0, 30.0), Sense::click());
     let bg = if active || resp.hovered() {
         theme::ACCENT_BLUE_TINT
     } else {
