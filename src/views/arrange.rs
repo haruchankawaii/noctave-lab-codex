@@ -472,6 +472,7 @@ pub fn show(
             let drag_state_id = ui.make_persistent_id("arrange_playhead_dragging");
             let playhead_x = beat_to_x(playhead_beat);
             let pointer_pos = ui.input(|i| i.pointer.latest_pos());
+            let press_pos = ui.input(|i| i.pointer.press_origin()).or(pointer_pos);
             let primary_down = ui.input(|i| i.pointer.primary_down());
             let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
             let mut is_scrubbing = ui.data(|d| d.get_temp::<bool>(drag_state_id).unwrap_or(false));
@@ -581,10 +582,10 @@ pub fn show(
                 );
                 let selected = ui_state.selected_section == Some(sec.id);
                 let s_resp = ui.interact(sr, ui.id().with(("arr_sec", sec.id)), Sense::click_and_drag());
-                let edge_w = (sr.width() * 0.25).clamp(4.0, 9.0);
+                let edge_w = (sr.width() * 0.30).clamp(6.0, 12.0);
                 let left_edge_vis = x0 >= timeline_left - 2.0;
                 let right_edge_vis = x1 <= timeline_right + 2.0;
-                let hover_pos = pointer_pos.filter(|pt| sr.contains(*pt));
+                let hover_pos = pointer_pos.filter(|pt| sr.expand2(Vec2::new(4.0, 0.0)).contains(*pt));
                 let near_right = right_edge_vis
                     && hover_pos.is_some_and(|pt| (sr.right() - pt.x).abs() <= edge_w);
                 let near_left = !near_right
@@ -625,12 +626,19 @@ pub fn show(
                 if s_resp.drag_started() && !sec.locked {
                     ui_state.selected_section = Some(sec.id);
                     ui_state.checkpoint();
-                    if near_right {
+                    let press_in_sec =
+                        press_pos.filter(|pt| sr.expand2(Vec2::new(6.0, 3.0)).contains(*pt));
+                    let drag_near_right = right_edge_vis
+                        && press_in_sec.is_some_and(|pt| (sr.right() - pt.x).abs() <= edge_w);
+                    let drag_near_left = !drag_near_right
+                        && left_edge_vis
+                        && press_in_sec.is_some_and(|pt| (pt.x - sr.left()).abs() <= edge_w);
+                    if drag_near_right {
                         active_drag = Some(TimelineDragKind::SectionResizeRight {
                             sec_id: sec.id,
                             anchor_start: sec.start_beat,
                         });
-                    } else if near_left {
+                    } else if drag_near_left {
                         active_drag = Some(TimelineDragKind::SectionResizeLeft {
                             sec_id: sec.id,
                             anchor_end: sec.start_beat + sec.length_beats,
@@ -764,10 +772,10 @@ pub fn show(
                 if h_resp.hovered() {
                     any_harm_hovered = true;
                 }
-                let edge_w = (hr.width() * 0.25).clamp(4.0, 9.0);
+                let edge_w = (hr.width() * 0.30).clamp(6.0, 12.0);
                 let left_edge_vis = x0 >= timeline_left - 2.0;
                 let right_edge_vis = x1 <= timeline_right + 2.0;
-                let hover_pos = pointer_pos.filter(|pt| hr.contains(*pt));
+                let hover_pos = pointer_pos.filter(|pt| hr.expand2(Vec2::new(4.0, 0.0)).contains(*pt));
                 let near_right = right_edge_vis
                     && hover_pos.is_some_and(|pt| (hr.right() - pt.x).abs() <= edge_w);
                 let near_left = !near_right
@@ -807,12 +815,19 @@ pub fn show(
 
                 if h_resp.drag_started() && !ev.locked {
                     ui_state.checkpoint();
-                    if near_right {
+                    let press_in_ev =
+                        press_pos.filter(|pt| hr.expand2(Vec2::new(6.0, 3.0)).contains(*pt));
+                    let drag_near_right = right_edge_vis
+                        && press_in_ev.is_some_and(|pt| (hr.right() - pt.x).abs() <= edge_w);
+                    let drag_near_left = !drag_near_right
+                        && left_edge_vis
+                        && press_in_ev.is_some_and(|pt| (pt.x - hr.left()).abs() <= edge_w);
+                    if drag_near_right {
                         active_drag = Some(TimelineDragKind::HarmonyResizeRight {
                             ev_id: ev.id,
                             anchor_start: ev.start_beat,
                         });
-                    } else if near_left {
+                    } else if drag_near_left {
                         active_drag = Some(TimelineDragKind::HarmonyResizeLeft {
                             ev_id: ev.id,
                             anchor_end: ev.start_beat + ev.length_beats,
@@ -1195,17 +1210,18 @@ pub fn show(
                                 any_clip_hovered = true;
                             }
 
-                            let edge_w = (vis_crect.width() * 0.25).clamp(4.0, 9.0);
+                            let edge_w = (vis_crect.width() * 0.30).clamp(8.0, 14.0);
                             let left_edge_vis = cx0 >= timeline_left - 2.0;
                             let right_edge_vis = cx1 <= timeline_right + 2.0;
-                            let hover_pos = pointer_pos.filter(|pt| vis_crect.contains(*pt));
+                            let hover_pos =
+                                pointer_pos.filter(|pt| vis_crect.expand2(Vec2::new(4.0, 0.0)).contains(*pt));
                             let near_right = right_edge_vis
                                 && hover_pos.is_some_and(|pt| (vis_crect.right() - pt.x).abs() <= edge_w);
                             let near_left = !near_right
                                 && left_edge_vis
                                 && hover_pos.is_some_and(|pt| (pt.x - vis_crect.left()).abs() <= edge_w);
 
-                            if !clip.locked && pointer_tool && clip_resp.hovered() && (near_left || near_right)
+                            if !clip.locked && (pointer_tool || near_left || near_right) && clip_resp.hovered() && (near_left || near_right)
                             {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                                 let ex = if near_left {
@@ -1222,12 +1238,21 @@ pub fn show(
                             if clip_resp.drag_started() && !clip.locked {
                                 ui_state.select_clip(clip.id);
                                 ui_state.checkpoint();
-                                if near_right {
+                                let press_in_clip = press_pos
+                                    .filter(|pt| vis_crect.expand2(Vec2::new(6.0, 3.0)).contains(*pt));
+                                let drag_near_right = right_edge_vis
+                                    && press_in_clip
+                                        .is_some_and(|pt| (vis_crect.right() - pt.x).abs() <= edge_w);
+                                let drag_near_left = !drag_near_right
+                                    && left_edge_vis
+                                    && press_in_clip
+                                        .is_some_and(|pt| (pt.x - vis_crect.left()).abs() <= edge_w);
+                                if drag_near_right {
                                     active_drag = Some(TimelineDragKind::ClipResizeRight {
                                         clip_id: clip.id,
                                         anchor_start: clip.start_beat,
                                     });
-                                } else if near_left {
+                                } else if drag_near_left {
                                     active_drag = Some(TimelineDragKind::ClipResizeLeft {
                                         clip_id: clip.id,
                                         anchor_end: clip.end_beat(),
@@ -1366,6 +1391,21 @@ pub fn show(
             // Process active timeline move / resize drag (clips, sections, harmony blocks)
             if let Some(drag) = active_drag.clone() {
                 if ui.input(|i| i.pointer.primary_down()) {
+                    match drag {
+                        TimelineDragKind::ClipMove { .. }
+                        | TimelineDragKind::SectionMove { .. }
+                        | TimelineDragKind::HarmonyMove { .. } => {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        }
+                        TimelineDragKind::ClipResizeLeft { .. }
+                        | TimelineDragKind::ClipResizeRight { .. }
+                        | TimelineDragKind::SectionResizeLeft { .. }
+                        | TimelineDragKind::SectionResizeRight { .. }
+                        | TimelineDragKind::HarmonyResizeLeft { .. }
+                        | TimelineDragKind::HarmonyResizeRight { .. } => {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        }
+                    }
                     if let Some(pt) = pointer_pos {
                         let raw_beat = x_to_beat(pt.x);
                         match drag {
