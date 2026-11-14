@@ -190,6 +190,35 @@ fn show_audio_settings_modal(
                         });
                     ui.end_row();
 
+                    ui.label(theme::text_regular("Playback Safety Buffer:", 12.0, theme::TEXT_SECONDARY));
+                    let pb_label = |periods: u32| -> &'static str {
+                        match periods {
+                            0 => "Auto (Driver Default)",
+                            1 => "1 Period (Tightest)",
+                            2 => "2 Periods (Balanced)",
+                            3 => "3 Periods (Safe)",
+                            4 => "4 Periods (Max Stability)",
+                            _ => "Custom",
+                        }
+                    };
+                    egui::ComboBox::from_id_salt("audio_pb_periods_cb")
+                        .width(175.0)
+                        .selected_text(pb_label(ui_state.audio_draft.playback_buffer_periods))
+                        .show_ui(ui, |ui| {
+                            for p in [0u32, 1, 2, 3, 4] {
+                                if ui
+                                    .selectable_label(
+                                        ui_state.audio_draft.playback_buffer_periods == p,
+                                        pb_label(p),
+                                    )
+                                    .clicked()
+                                {
+                                    ui_state.audio_draft.playback_buffer_periods = p;
+                                }
+                            }
+                        });
+                    ui.end_row();
+
                     ui.label(theme::text_regular("MIDI Input:", 12.0, theme::TEXT_SECONDARY));
                     let midi_lbl = audio
                         .midi_selected
@@ -252,13 +281,22 @@ fn show_audio_settings_modal(
             }
 
             let mut offset = audio.recording_offset_ms;
+            let max_off = crate::recording_timing::MAX_OFFSET_MS;
             ui.horizontal(|ui| {
                 ui.label(theme::text_regular("Record Compensation Offset (ms):", 11.5, theme::TEXT_SECONDARY));
-                if ui
-                    .add(egui::DragValue::new(&mut offset).speed(0.5).range(-200.0..=200.0))
-                    .changed()
-                {
-                    actions.push(UiAction::SetRecordingOffset(offset));
+                ui.add_enabled_ui(!audio.recording, |ui| {
+                    if ui
+                        .add(egui::DragValue::new(&mut offset).speed(0.5).range(-max_off..=max_off))
+                        .changed()
+                    {
+                        actions.push(UiAction::SetRecordingOffset(offset));
+                    }
+                    if theme::outline_button(ui, "Reset", 22.0).clicked() {
+                        actions.push(UiAction::SetRecordingOffset(0.0));
+                    }
+                });
+                if audio.recording {
+                    ui.label(theme::text_regular("(Locked while recording)", 10.5, ACCENT_AMBER));
                 }
                 ui.label(theme::text_mono(
                     format!(
@@ -907,7 +945,20 @@ fn show_assistant_modal(
                         } else if theme::primary_button(ui, "Generate Auto-Mix", 28.0).clicked() {
                             actions.push(UiAction::GenerateAutoMix);
                         }
+                        if ui_state.auto_mix_previewing_flag
+                            && theme::outline_button(ui, "Stop Preview", 28.0).clicked()
+                        {
+                            actions.push(UiAction::StopAutoMixPreview);
+                        }
                     });
+                    if !ui_state.auto_mix_message_text.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(theme::text_regular(
+                            &ui_state.auto_mix_message_text,
+                            11.5,
+                            theme::TEXT_MUTED,
+                        ));
+                    }
                     if let Some(preview) = &ui_state.auto_mix_preview_state {
                         ui.add_space(6.0);
                         for (idx, cand) in preview.candidates.iter().enumerate() {
@@ -917,7 +968,13 @@ fn show_assistant_modal(
                                     12.0,
                                     theme::TEXT_PRIMARY,
                                 ));
-                                if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                let is_previewing_this = ui_state.auto_mix_previewing_flag
+                                    && ui_state.auto_mix_preview_candidate == Some(idx);
+                                if is_previewing_this {
+                                    if theme::active_pill_button(ui, "Stop Preview", true, 24.0).clicked() {
+                                        actions.push(UiAction::StopAutoMixPreview);
+                                    }
+                                } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
                                     actions.push(UiAction::PreviewAutoMix { candidate: Some(idx) });
                                 }
                                 if theme::primary_button(ui, "Apply", 24.0).clicked() {
@@ -957,6 +1014,16 @@ fn show_assistant_modal(
                                 actions.push(UiAction::GenerateAutoMaster);
                             }
                         }
+                        if ui_state.master_previewing
+                            && theme::outline_button(ui, "Stop Preview", 28.0).clicked()
+                        {
+                            actions.push(UiAction::StopMasterPreview);
+                        }
+                        if ui_state.master_applied_flag
+                            && theme::outline_button(ui, "Reset Master", 28.0).clicked()
+                        {
+                            actions.push(UiAction::ResetMaster);
+                        }
                         if !ui_state.master_message_text.is_empty() {
                             ui.label(theme::text_regular(&ui_state.master_message_text, 11.5, theme::TEXT_MUTED));
                         }
@@ -970,19 +1037,51 @@ fn show_assistant_modal(
                                     12.0,
                                     theme::TEXT_PRIMARY,
                                 ));
-                                if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                if ui_state.master_previewing
+                                    && ui_state.master_selected_candidate == idx
+                                {
+                                    if theme::active_pill_button(ui, "Stop Preview", true, 24.0).clicked() {
+                                        actions.push(UiAction::StopMasterPreview);
+                                    }
+                                } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                    ui_state.master_selected_candidate = idx;
                                     actions.push(UiAction::PreviewMaster {
                                         candidate: Some(idx),
                                         selected: ui_state.master_selected_changes.iter().copied().collect(),
                                     });
                                 }
-                                if theme::primary_button(ui, "Apply Master", 24.0).clicked() {
+                                if theme::primary_button(ui, "Apply Selected", 24.0).clicked() {
+                                    ui_state.master_selected_candidate = idx;
                                     actions.push(UiAction::ApplyMaster {
                                         candidate: idx,
                                         selected: ui_state.master_selected_changes.iter().copied().collect(),
                                     });
                                 }
+                                if theme::outline_button(ui, "Auto-Apply All", 24.0).clicked() {
+                                    actions.push(UiAction::ApplyAutoMaster { candidate: idx });
+                                }
                             });
+                            if ui_state.master_selected_candidate == idx && !cand.changes.is_empty() {
+                                ui.indent(("master_cand_changes", idx), |ui| {
+                                    for (change_idx, ch) in cand.changes.iter().enumerate() {
+                                        let mut checked =
+                                            ui_state.master_selected_changes.contains(&change_idx);
+                                        if ui
+                                            .checkbox(
+                                                &mut checked,
+                                                format!("{} — {}", ch.title, ch.reason),
+                                            )
+                                            .changed()
+                                        {
+                                            if checked {
+                                                ui_state.master_selected_changes.insert(change_idx);
+                                            } else {
+                                                ui_state.master_selected_changes.remove(&change_idx);
+                                            }
+                                        }
+                                    }
+                                });
+                            }
                         }
                     }
                 }

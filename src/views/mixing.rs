@@ -217,6 +217,57 @@ fn track_subtitle(t: &Track) -> String {
     }
 }
 
+pub(crate) fn mixer_channel_meter(
+    node: MixerNode,
+    project: &crate::model::Project,
+    audio: &AudioView,
+) -> (f32, f32, bool) {
+    match node {
+        MixerNode::Master => (
+            audio.peak_left.clamp(0.0, 1.0),
+            audio.peak_right.clamp(0.0, 1.0),
+            true,
+        ),
+        MixerNode::Track(tid) => {
+            if let Some(t) = project.find_track(tid)
+                && matches!(t.kind, TrackKind::Audio | TrackKind::Idea)
+                && (t.armed || t.monitor)
+            {
+                let ch_max = audio.input_peak_channels[0].max(audio.input_peak_channels[1]);
+                let (l, r) = match t.audio_input {
+                    Some(AudioInputSource::Mono1) => {
+                        let p = if ch_max > 0.0 {
+                            audio.input_peak_channels[0]
+                        } else {
+                            audio.input_peak
+                        };
+                        (p, p)
+                    }
+                    Some(AudioInputSource::Mono2) => {
+                        let p = if ch_max > 0.0 {
+                            audio.input_peak_channels[1]
+                        } else {
+                            audio.input_peak
+                        };
+                        (p, p)
+                    }
+                    Some(AudioInputSource::Stereo) | None => {
+                        if ch_max > 0.0 {
+                            (audio.input_peak_channels[0], audio.input_peak_channels[1])
+                        } else {
+                            (audio.input_peak, audio.input_peak)
+                        }
+                    }
+                };
+                (l.clamp(0.0, 1.0), r.clamp(0.0, 1.0), true)
+            } else {
+                (0.0, 0.0, false)
+            }
+        }
+        MixerNode::Bus(_) => (0.0, 0.0, false),
+    }
+}
+
 struct StripEffectView {
     id: Uuid,
     label: String,
@@ -899,13 +950,13 @@ fn draw_strip_shell(
                 }
 
             // Stereo Meter Bars on Right of Fader
-            let (peak_l, peak_r) = if node == MixerNode::Master {
-                (audio.peak_left, audio.peak_right)
-            } else {
-                let scaled = ((*gain) * 0.45 * audio.peak_left.max(audio.peak_right)).clamp(0.0, 1.0);
-                (scaled, scaled)
-            };
+            let (peak_l, peak_r, has_telemetry) =
+                mixer_channel_meter(node, &ui_state.project, audio);
             let m_x = fader_area.right() - 18.0;
+            let meter_bounds = Rect::from_min_max(
+                Pos2::new(m_x, top_y),
+                Pos2::new(m_x + 10.0, bot_y),
+            );
             for (idx, pk) in [peak_l, peak_r].into_iter().enumerate() {
                 let bar_x = m_x + idx as f32 * 6.0;
                 let bar_r = Rect::from_min_max(
@@ -914,21 +965,40 @@ fn draw_strip_shell(
                 );
                 ui.painter()
                     .rect_filled(bar_r, CornerRadius::same(2), SURFACE_SUBTLE);
-                let h = pk.clamp(0.0, 1.0) * span_y;
-                if h > 1.0 {
-                    let fill = Rect::from_min_max(
-                        Pos2::new(bar_x, bot_y - h),
-                        Pos2::new(bar_x + 4.0, bot_y),
-                    );
-                    let col = if pk > 0.9 {
-                        Color32::from_rgb(239, 68, 68)
-                    } else if pk > 0.72 {
-                        Color32::from_rgb(245, 158, 11)
-                    } else {
-                        ACCENT_GREEN
-                    };
-                    ui.painter().rect_filled(fill, CornerRadius::same(2), col);
+                if has_telemetry {
+                    let h = pk.clamp(0.0, 1.0) * span_y;
+                    if h > 1.0 {
+                        let fill = Rect::from_min_max(
+                            Pos2::new(bar_x, bot_y - h),
+                            Pos2::new(bar_x + 4.0, bot_y),
+                        );
+                        let col = if pk > 0.9 {
+                            Color32::from_rgb(239, 68, 68)
+                        } else if pk > 0.72 {
+                            Color32::from_rgb(245, 158, 11)
+                        } else {
+                            ACCENT_GREEN
+                        };
+                        ui.painter().rect_filled(fill, CornerRadius::same(2), col);
+                    }
                 }
+            }
+            if !has_telemetry {
+                ui.painter().text(
+                    meter_bounds.center(),
+                    Align2::CENTER_CENTER,
+                    "—",
+                    theme::font_mono(8.5),
+                    TEXT_FAINT,
+                );
+                ui.interact(
+                    meter_bounds,
+                    ui.id().with(("mix_meter_hint", node)),
+                    Sense::hover(),
+                )
+                .on_hover_text(
+                    "Master shows live stereo output peak. Arm or Monitor an Audio/Idea track to meter live input peak; per-channel playback telemetry is inactive.",
+                );
             }
 
             // 7. GAIN + Numeric dB Readout Pill (Image 2 style)
