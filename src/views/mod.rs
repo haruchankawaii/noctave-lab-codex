@@ -292,6 +292,145 @@ fn handle_shortcuts(
         }
     }
 
+    // Move selected MIDI notes in Piano Roll with arrow keys (Shift+Up/Down = +/- 1 octave)
+    if !text_focused
+        && ui_state.show_bottom_dock
+        && ui_state.bottom_tab == BottomTab::Clip
+        && !ui_state.selected_note_indices.is_empty()
+    {
+        let (up, down, left, right, shift, ctrl) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+                i.modifiers.shift,
+                i.modifiers.ctrl || i.modifiers.command,
+            )
+        });
+        if !ctrl && (up || down || left || right) {
+            ctx.input_mut(|i| {
+                for key in [
+                    egui::Key::ArrowUp,
+                    egui::Key::ArrowDown,
+                    egui::Key::ArrowLeft,
+                    egui::Key::ArrowRight,
+                ] {
+                    i.consume_key(egui::Modifiers::NONE, key);
+                    i.consume_key(egui::Modifiers::SHIFT, key);
+                }
+            });
+            if let Some(clip_id) = ui_state.selected_clip {
+                let is_unlocked = ui_state
+                    .project
+                    .find_clip(clip_id)
+                    .is_some_and(|c| !c.locked);
+                if is_unlocked {
+                    let dp_raw = if up {
+                        if shift { 12 } else { 1 }
+                    } else if down {
+                        if shift { -12 } else { -1 }
+                    } else {
+                        0
+                    };
+                    let step = ui_state.quantize_grid.max(0.0625);
+                    let db_raw = if right {
+                        step
+                    } else if left {
+                        -step
+                    } else {
+                        0.0
+                    };
+                    let mut audition: Option<(Uuid, u8, f32)> = None;
+                    let mut moved = false;
+                    let selected_snapshot = ui_state.selected_note_indices.clone();
+                    if let Some(track) = ui_state
+                        .project
+                        .tracks
+                        .iter()
+                        .find(|t| t.clips.iter().any(|c| c.id == clip_id))
+                    {
+                        let track_id = track.id;
+                        if let Some(clip) = track.clips.iter().find(|c| c.id == clip_id)
+                            && let crate::model::ClipContent::Midi { notes } = &clip.content
+                        {
+                            let sel_notes: Vec<&crate::model::Note> = selected_snapshot
+                                .iter()
+                                .filter_map(|&idx| notes.get(idx))
+                                .collect();
+                            if !sel_notes.is_empty() {
+                                let min_p = sel_notes
+                                    .iter()
+                                    .map(|n| i32::from(n.pitch))
+                                    .min()
+                                    .unwrap_or(0);
+                                let max_p = sel_notes
+                                    .iter()
+                                    .map(|n| i32::from(n.pitch))
+                                    .max()
+                                    .unwrap_or(127);
+                                let dp = dp_raw.clamp(-min_p, 127 - max_p);
+                                let min_b = sel_notes
+                                    .iter()
+                                    .map(|n| n.start_beat)
+                                    .fold(f64::INFINITY, f64::min);
+                                let db = if min_b.is_finite() {
+                                    db_raw.max(-min_b)
+                                } else {
+                                    db_raw
+                                };
+                                if dp != 0 || db.abs() > 1e-9 {
+                                    ui_state.checkpoint();
+                                    if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
+                                        && let crate::model::ClipContent::Midi { notes } =
+                                            &mut clip_mut.content
+                                    {
+                                        for &idx in &selected_snapshot {
+                                            if let Some(n) = notes.get_mut(idx) {
+                                                n.pitch = (i32::from(n.pitch) + dp) as u8;
+                                                n.start_beat = (n.start_beat + db).max(0.0);
+                                                moved = true;
+                                            }
+                                        }
+                                        if moved {
+                                            bottom_dock::sort_notes_preserving_selection(
+                                                notes,
+                                                &mut ui_state.selected_note_indices,
+                                            );
+                                            if dp != 0
+                                                && ui_state.selected_note_indices.len() == 1
+                                                && let Some(&idx) =
+                                                    ui_state.selected_note_indices.iter().next()
+                                                && let Some(n) = notes.get(idx)
+                                            {
+                                                audition = Some((track_id, n.pitch, n.velocity));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if moved {
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                    }
+                    if let Some((tid, pitch, vel)) = audition {
+                        actions.push(UiAction::NoteOn {
+                            track: tid,
+                            note: pitch,
+                            velocity: vel,
+                        });
+                        actions.push(UiAction::NoteOff {
+                            track: tid,
+                            note: pitch,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     // Computer QWERTY musical keyboard when no text box has focus and a MIDI track is selected/armed
     if !text_focused {
         let target_track = ui_state
