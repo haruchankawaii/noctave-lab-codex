@@ -1,225 +1,127 @@
-# Sky UI — native integration and PDF design revision
+# Sky Blue UI Design & Implementation Guide (`noctave-lab-gemini`)
 
-> **Status di `noctave-lab-gemini`:** Berbeda dari modul `noctave_lab/src/ui/*` pada dokumen historis 0.30.0 di bawah, repository `noctave-lab-gemini` mengimplementasikan **Sky UI baru di `src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, dan `src/phosphor_codepoints.rs`** di atas 80 modul engine/backend `noctave_lab` 0.30.0. Catatan tambahan dan perbedaan implementasi aktual ditandai per bagian di bawah; rincian audit lengkap ada di [Status implementasi](IMPLEMENTATION_STATUS.md).
+> **Scope:** This document specifies the Sky Blue UI implemented in `noctave-lab-gemini` across `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, `src/phosphor_codepoints.rs`, and `src/views/*`.
 
-Versi 0.30.0 (upstream `noctave_lab`) membawa komposisi Sky yang ringkas dari studi HTML/CSS ke aplikasi
-native Rust/egui. Revisi berikutnya mengikuti desain PDF untuk header, Mixing,
-dan editor Instrument, dengan font Manrope serta angka JetBrains Mono.
-Native Ideas mempertahankan alur Raw Ideas yang sudah terhubung. Rack efek berada
-di tab Effects pada editor bawah. Header, Library, inspector, Mixing, dan rack
-efek menggunakan state
-proyek serta aksi aplikasi yang sama dengan fitur sebelumnya.
-Kontrol native bekerja melalui jalur rekaman, routing, instrumen, dan efek yang
-sesungguhnya. Prototype browser tetap tersedia untuk meninjau desain; prototype
-itu bukan engine audio aplikasi.
+## 1. Visual Language & Design Tokens (`src/theme.rs`)
 
-## Header dan panel samping
+`noctave-lab-gemini` uses a high-clarity light desktop DAW aesthetic ("Sky Blue UI") built on crisp white cards floating over a cool neutral canvas, accented by azure/sky-blue active controls, semantic badges, and minimal hairline borders.
 
-Header satu baris memuat logo/proyek, navigasi **Arrange / Ideas / Mixing**,
-kontrol playback bulat, panel posisi transport biru gelap, loop, snap,
-CPU/RAM, alat musik, dan Export. Pada jendela sempit kontrol membungkus agar
-tetap dapat dijangkau. **Guitar tuner** dan **Chord Map** berada tepat di
-sebelah meter RAM.
+### Color Palette
 
-Klik logo untuk menampilkan atau menyembunyikan Library. Tombol inspector
-berada setelah **Export**. Keduanya menyembunyikan atau menampilkan panel secara
-independen. Menutup panel tidak menghapus track, mengosongkan rack, atau
-mengubah parameter proyek.
+| Token | RGB / Hex | Usage |
+|---|---|---|
+| `BG_CANVAS` | `rgb(245, 247, 250)` (`#F5F7FA`) | Application & workspace canvas background |
+| `SURFACE_WHITE` | `rgb(255, 255, 255)` (`#FFFFFF`) | Primary cards, top bar, sidebars, strips, modals |
+| `SURFACE_SUBTLE` | `rgb(248, 250, 252)` (`#F8FAFC`) | Hover controls, headers, subtle panels |
+| `SURFACE_MUTED` | `rgb(241, 245, 249)` (`#F1F5F9`) | Faint fills, dividers, recessed tracks |
+| `BORDER_SUBTLE` | `rgb(226, 232, 240)` (`#E2E8F0`) | Hairline card/control strokes |
+| `BORDER_STRONG` | `rgb(203, 213, 225)` (`#CBD5E1`) | Panel splitters, focused/hovered borders |
+| `TEXT_PRIMARY` | `rgb(15, 23, 42)` (`#0F172A`) | Headlines, labels, active values |
+| `TEXT_SECONDARY` | `rgb(71, 85, 105)` (`#475569`) | Secondary metadata and body labels |
+| `TEXT_MUTED` | `rgb(100, 116, 139)` (`#64748B`) | Lane titles, helper captions |
+| `TEXT_FAINT` | `rgb(148, 163, 184)` (`#94A3B8`) | Disabled hints, base grid annotations |
+| `ACCENT_BLUE` | `rgb(22, 132, 230)` (`#1684E6`) | Primary buttons, active pills, knobs, EQ curve, playhead indicator |
+| `ACCENT_BLUE_HOVER` | `rgb(18, 118, 209)` (`#1276D1`) | Primary button hover state |
+| `ACCENT_BLUE_SOFT` | `rgb(235, 244, 255)` (`#EBF4FF`) | Selected pill / active item fill |
+| `ACCENT_BLUE_TINT` | `rgb(219, 234, 254)` (`#DBEAFE`) | Selection rectangles & MIDI clip tint |
+| `ACCENT_BLUE_BORDER` | `rgb(147, 197, 253)` (`#93C5FD`) | Active control border |
+| `ACCENT_CYAN` | `rgb(14, 165, 233)` (`#0EA5E9`) | Audio track badge & effect glyph accents |
+| `ACCENT_PURPLE` | `rgb(124, 58, 237)` (`#7C3AED`) | MIDI/Harmony blocks and `Map` badge |
+| `ACCENT_AMBER` | `rgb(217, 119, 6)` (`#D97706`) | Section markers, Idea/Step states, warnings |
+| `ACCENT_GREEN` | `rgb(22, 163, 74)` (`#16A34A`) | Active monitor/routing and positive indicators |
+| `PLAYHEAD_RED` | `rgb(239, 68, 68)` (`#EF4444`) | Unbroken timeline playhead, record arm, errors |
 
-Klik nama **Noctave Lab** untuk membuka menu **File / Edit / View**. Klik
-panel posisi transport biru gelap untuk mengatur **BPM**, meter, key, rentang
-loop, dan metronome. Popover tersebut juga menampilkan meter Master serta
-akses **Song structure**. Nilai CPU/RAM berasal dari proses DAW dan plugin
-yang dimuat, bukan penggunaan seluruh sistem.
+#### Sky-Blue Header Capsule (`src/views/top_bar.rs`)
 
-Inspector kanan menyesuaikan workspace:
+Instead of a heavy dark LCD block, the transport header capsule uses sky-blue tokens to harmonize with the light workspace canvas:
 
-- **Arrange / Ideas:** sidebar track/layer berisi nama dan tipe, sumber
-  input/instrumen, output routing, serta daftar insert dengan bypass. Klik nama
-  insert atau **Open effects** untuk membuka tab Effects di editor bawah;
-  **Add effect** membuka Library Effects.
-- **Mixing:** tab **Channel / Effects / Routing** mengikuti track, bus/return,
-  atau Master yang dipilih untuk pengaturan channel, insert, output, dan send.
+- `SKY_BAR_BG`: `rgb(224, 242, 254)` (`#E0F2FE`)
+- `SKY_BAR_BORDER`: `rgb(125, 211, 252)` (`#7DD3FC`)
+- `SKY_INNER_BORDER`: `rgb(186, 230, 253)` (`#BAE6FD`)
+- `SKY_TEXT`: `rgb(3, 105, 161)` (`#0369A1`)
+- `SKY_SOLID`: `rgb(14, 165, 233)` (`#0EA5E9`), Hover `SKY_SOLID_HOVER`: `rgb(2, 132, 199)` (`#0284C7`)
 
-**Song structure** pada popover transport membuka editor Song yang terhubung
-ke proyek. Kontrol key memilih key/mode untuk alat harmony; nada yang sudah direkam
-tetap memakai pitch aslinya.
-**Add track** pada `noctave_lab` berada setelah lane terakhir di Arrange, sedangkan di **`noctave-lab-gemini` (`src/views/arrange.rs`)** toolbar Arrange menyediakan **+ MIDI** dan **+ Audio** (tombol pembuatan layer **+ Idea** belum tersedia). Kontrol dan menu aplikasi tambahan tersedia di menu **Noctave Lab**, dan nilai **time signature** (`4/4`, `6/8`, dll.) pada transport popup header dapat diedit langsung dan menyinkronkan grid Arrange/Piano Roll.
+### Typography, Icons, Geometry & Elevation
 
-> **Belum terporting ke `src/views/*`:** **Overview dan lane tempo automation**, indikator status **count-in** (`count_in_beats_remaining`) dan bypass efek latensi rendah saat recording (`low_latency_recording_active`), serta sebagian besar shortcut keyboard lanjutan (lihat [SHORTCUTS.md](SHORTCUTS.md)).
+- **Proportional Fonts (`src/theme.rs`):** `Segoe UI` (`segoeui.ttf` / `seguisb.ttf` / `segoeuib.ttf`) on Windows, falling back to bundled `assets/fonts/Manrope-Regular.ttf`. Exposed via `font_regular(size)`, `font_semibold(size)`, and `font_bold(size)`.
+- **Monospace Fonts (`src/theme.rs`):** `Consolas` (`consola.ttf`) with fallback to bundled `assets/fonts/JetBrainsMono-Regular.ttf`. Used for transport time/BPM/CPU/RAM counters and knob/meter readouts (`font_mono(size)`).
+- **Icons (`src/phosphor.rs`, `src/phosphor_codepoints.rs`):** Bundled `assets/fonts/Phosphor.ttf` embedded into the `Proportional` and `"phosphor"` font families so glyphs render inline across buttons, track controls, and library categories (with distinct per-effect icons in the browser and rack).
+- **Radius & Elevation:**
+  - `main_card_frame()`: `12px` corner radius, `1px BORDER_SUBTLE` stroke, shadow `offset: [0, 2]`, `blur: 10`, `rgba(15, 23, 42, 12/255)`.
+  - `inner_card_frame()`: `10px` corner radius, `1px BORDER_SUBTLE` stroke, `Margin::same(12)`.
+  - Interactive widgets / pills / dropdowns: `8px` corner radius, `8x8px` item spacing, `10x5px` button padding.
+- **Language Policy:** 100% English labels, tooltips, menus, and status notifications across all `src/views/*` modules.
 
-## Editor clip MIDI
+---
 
-Pada **`noctave-lab-gemini` (`src/views/bottom_dock.rs` dan `src/views/mod.rs`)**, mode **Pointer** pada piano roll mendukung klik untuk menggambar not, resize tepi kiri/kanan not, *marquee box selection* saat menahan & menyeret kursor pada area kosong, serta pemindahan not terpilih dengan drag mouse maupun tombol arah (`Arrow Up/Down/Left/Right`). **Ctrl + Scroll** melakukan zoom horizontal pada grid piano roll dan timeline Arrange.
+## 2. Application Shell & 5-Zone Dockable Layout (`src/views/mod.rs`)
 
-Catatan perilaku baseline `noctave_lab` 0.30.0:
+The root shell (`views::show`) renders five coordinated zones cleanly without overlap:
 
-Piano roll memakai satu canvas selebar editor. **Properties** dan **Tools**
-berada di menu **…**, sehingga panel pengaturan tidak memotong area not.
-Inspector track dan clip terbuka memiliki konteks independen: memilih track
-gitar dapat tetap memperlihatkan clip piano yang sedang diedit. Saat idle,
-label instrumen dan highlight MIDI mengikuti track pemilik clip tanpa mengubah
-pilihan Inspector. Klik key/note, menggambar, atau menyeret not memfokuskan
-track pemilik clip sebelum audisi dan membersihkan target bus/Master sebelumnya.
-Preview rekaman MIDI yang masih berjalan juga menggunakan track pemilik take.
+1. **Top Header & Transport (`src/views/top_bar.rs`):** Fixed `56.0px` height (`34.0px` centered content band with balanced top/bottom margin).
+   - **Left:** Custom brand glyph (`widgets::draw_brand_logo`), session menu (`New Project`, `Open Project`, `Save`, `Save As`, `Import Audio/MIDI`, `Export MIDI`, `Rescan VST3 Plugins`), and `Arrange | Ideas | Mixing` workspace segmented control.
+   - **Center:** Play/Pause, Stop, and Record circular buttons; Sky-Blue LCD transport capsule displaying `bar.beat.tick`, inline-editable BPM control, editable Time Signature popup (e.g. `4/4`, `3/4`, `6/8` synced to Arrangement and Piano Roll grids), Key/Scale selector, Loop/Metronome/Follow toggles, live `COUNT-IN` / `LL REC` recording badges, and an explicit `Panic` (All Notes Off) button.
+   - **Right:** CPU/RAM telemetry badge, Chromatic Tuner trigger, Undo/Redo, independent panel toggles (`Library`, `Bottom Dock`, `Inspector`), Help (`?`), Audio Settings, and `Export` button.
+2. **Left Library Browser (`src/views/library.rs`):** Default `224.0px` width, user-resizable via the right border handle across `150.0..=420.0px`.
+   - Compact `search...` box with low-opacity subtle surface styling.
+   - Filter pills: `All`, `Instruments`, `Effects`, `Media`.
+   - Categorized list with unique per-effect Phosphor icons and live cursor drag-and-drop (`216x42px` floating card ghost `draw_library_drag_ghost` showing target label, subtitle, and colored badge) dropping onto existing tracks, Idea preview slots, or empty track lane area to create a new track.
+3. **Right Inspector (`src/views/inspector.rs`):** Default `252.0px` width, user-resizable via the left border handle across `180.0..=450.0px`.
+   - **Channel:** Selected track/bus volume, pan, Mute/Solo/Arm/Monitor, and capture input selector.
+   - **Effects:** Selected node insert list with bypass and quick selection.
+   - **Routing:** Bus send toggles and **Sidechain Routes** list with one-click removal.
+4. **Central Workspace Card (`BG_CANVAS` with `12.0px` outer margin):** Houses optional dismissible `Audio Engine` error banner / `status_toast`, stacked above the active workspace card (`Arrange`, `Ideas`, or `Mixing`).
+5. **Bottom Dock (`src/views/bottom_dock.rs`):** Collapsible card (`285.0px` default height, `140.0px` min), separated from the workspace card by a `10.0px` draggable horizontal splitter.
+   - Seven tabs: `Clip`, `Instrument`, `Effects`, `Harmony`, `Bass`, `Song`, `Rhythm`, plus the active context badge, `Cache` manager button, and close (`×`) button.
 
-## Library
+---
 
-Library kiri menggunakan daftar ringkas tanpa mewajibkan pembukaan folder
-vendor atau kategori. Tab **All / Instruments / Effects / Media** membatasi
-hasil. Pencarian mencocokkan semua kata terhadap nama, vendor, kategori, dan
-tipe resource; mengganti tab mempertahankan teks pencarian.
+## 3. Core Workspace Behaviors
 
-- **Noctave Synth / Drums:** klik untuk memuat, atau drag ke track MIDI maupun
-  area tambah track. Pelepasan pada target valid mengirim satu aksi pemuatan
-  engine. Penggantian dan checkpoint Undo tetap dimiliki aplikasi. Track audio,
-  Raw Idea, target yang tidak lagi ada, dan lane di balik popup tidak menerima
-  drop native. Dari Ideas, pemuatan native membuka track MIDI di Arrange;
-  sumber Raw Idea dipertahankan.
-- **Instrumen VST3:** drag atau double-click tetap memakai pemuatan instrumen
-  yang ada. Track MIDI menerima instrumen; area kosong dapat membuat track
-  baru. Drop VST3 pada Raw Idea di Ideas tetap memilih instrumen preview MIDI.
-- **Efek native / VST3:** drag ke track, bus, Master, atau posisi dalam rack.
-  Double-click menambahkan efek ke rack terpilih. Menu konteks efek native
-  menyediakan target rack/track/Master secara eksplisit.
-- **Media:** memilih clip audio/MIDI yang sudah berada dalam proyek membuka
-  editor clip tersebut. Library tidak menjadi browser untuk folder filesystem
-  yang tidak terkait proyek.
+### Arrange & Ideas Timeline (`src/views/arrange.rs`)
 
-Menu ikon di header Library mempertahankan impor audio/MIDI, scan VST3,
-scan folder lain, akses Media, serta efek Master. Binary plugin tetap
-menggunakan instalasi pengguna.
+- **Toolbar:** Tool switch (`Pointer` / `Pencil`), `Harmony` & `Chord map` launchers, `Tempo` lane visibility toggle, `Import` menu, `+ MIDI`, `+ Audio`, `+ Idea`, `Fuse Ideas` (`AnalyzeIdeaStack`), `+ Section`, timeline horizontal zoom controls, and `Snap` grid selector.
+- **Sticky Top Header & Pinned Lanes (`212.0px` left column):**
+  - `RULER` (`22.0px` height): Interactive beat/bar ruler; dragging across the ruler scrubs and highlights the range continuously.
+  - `SECTIONS` (`23.0px` height): Draggable, edge-resizable, lockable song sections with `+ Sec` creation and right-click context menu.
+  - `HARMONY` (`26.0px` height): Chord block timeline synced with `Chord Map` and double-click creation.
+  - `TEMPO` (`34.0px` height when `show_tempo_lane` is enabled): Piecewise `Linear` / `Step` tempo curve evaluated against `Project::tempo_timeline()`, `+ Pt` header insertion at playhead, double-click point creation, draggable `(beat, BPM)` handles with automatic beat de-collision, and right-click curve switching / base-BPM reset / deletion.
+- **Track Area Isolation & Scroll:** Track rows render flush (zero gap separation) inside an independent vertically scrolled viewport (`46.0px` default height, individually resizable `44.0..=220.0px` per track), keeping the ruler/sections/harmony/tempo header pinned at all times.
+- **Continuous Playhead & Interactions:** Unbroken vertical `PLAYHEAD_RED` line spans from the ruler top to the bottom of the tracks viewport. Supports `Ctrl + Mouse Wheel` cursor-anchored zoom, double-click empty MIDI lane to create a 1-bar clip, right-click lane context menu (including `Add New Idea Track`), clip body move + left/right edge trim, Idea stack `Fuse Ideas`, and `PAD` badges on external drum rack child sub-lanes.
 
-## Instrument
+### Mixing Console (`src/views/mixing.rs`)
 
-Tab **Instrument** memakai judul instrumen yang lebih besar, akses jendela
-plugin, **More**, **All notes off**, serta Freeze/Unfreeze. **DAW note hold**
-berada di **More**; memindahkan kontrol tersebut tidak mengubah nilai yang
-tersimpan atau Release asli plugin.
+- **Layout:** Horizontal scroll of vertical `144.0px` channel strips (`All` / `Tracks` / `Buses` filter), with the `Master` strip remaining accessible alongside `+ Bus` and `Mix Assistant`.
+- **Meter Truth Policy (`mixer_channel_meter`):**
+  - `Master`: Displays real stereo output peaks (`audio.peak_left`, `audio.peak_right`).
+  - `Audio` & `Idea` tracks with `armed` or `monitor` active: Display live input peak channels (`audio.input_peak_channels` / `audio.input_peak`) matching mono/stereo capture routing.
+  - Unarmed/unmonitored `Audio`/`Idea` tracks, `MIDI` tracks, and `Bus` strips: Intentionally render empty meter rails and `"—"` (no synthetic master-scaled peak faking).
 
-Kontrol generik VST3 disusun dalam kelompok **Performance**, **Space & stereo**,
-dan **Instrument & tone**. Performance memakai dua kolom pada ruang yang cukup;
-kelompok lain menyesuaikan jumlah kolom dengan lebar panel. Setiap kartu
-menampilkan nama, reset, kenop, nilai asli plugin, dan bar nilai. Pencarian,
-**Technical values**, dan parameter lanjutan yang divirtualisasi tetap tersedia.
-Instrumen native mempertahankan editor khususnya dengan tema yang sama.
+### Bottom Dock Editors (`src/views/bottom_dock.rs`)
 
-## Mixing
+- **Clip (Piano Roll & String Roll):**
+  - Default pitch span `C2..C6` (`piano_low_note = 36` to `piano_high_note = 84`, expandable up to `108`) with `16.0px` default row height (`11.0..=24.0px`) and `Ctrl + Mouse Wheel` cursor-anchored horizontal zoom (`20.0..=220.0 px/beat`).
+  - **Tools & Marquee Selection:** `Pointer` mode supports note draw/move, reliable left/right edge duration trim, click-and-hold **marquee selection box** for multi-note selection, arrow keys (and `Shift + Up/Down` octaves) to nudge selected notes, `Ctrl+A` / `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D`, and `String Roll` mode for mapped bass/guitar tracks.
+  - **Audio & Idea Clips:** Inspect gain/offset/trim for Audio clips, and assign/launch `Idea` preview instruments (`+ VST Preview`) on `Idea` clips.
+- **Instrument:** Hosts `Noctave Synth` / `Noctave Drums` controls, searchable VST3 parameter groups, native editor window toggle, Freeze/Cache status, Drum Pad sub-lane banner (`Select Parent Drum Rack` + `Panic`), and External Drum Rack kit builder (`+ Add Pad` from `MAIN_PADS` + per-pad `Lane` navigation).
+- **Effects (Compact Stacked Cards):** Horizontal scroll of compact vertical effect cards (`304.0px` width, `216.0px` minimum height) stacked cleanly top-to-bottom:
+  1. Card header: bypass checkbox, slot index, track/effect title, presets, remove (`×`).
+  2. Status/routing bar: `LL BYPASS` indicator during low-latency recording and **Sidechain** source selector with `Pre`/`Post` tap toggle for compatible compressor/VST3 inserts.
+  3. Dedicated interactive effect visualizer (`draw_interactive_eq_graph`, `draw_reverb_waveform_params`, `draw_compressor_graph_params`, saturation/drive/delay/chorus curves).
+  4. Compact parameter knobs arranged below the plot.
+- **Composition Tabs (`Harmony`, `Bass`, `Song`, `Rhythm`):** Full generator/variation panels, `SectionDesign` sliders (`Tension`, `Complexity`, `Familiarity`, `Bass Act.`, `Drum Act.`, `Seed`) in `Song`, and `Reset Rhythm Edits` in `Rhythm`.
 
-Track dan bus/return memakai strip vertikal dalam area yang dapat digeser
-horizontal. **Master tetap di sisi kanan area console**, sehingga tidak ikut
-hilang ketika jumlah channel melebihi lebar viewport. Pemilihan channel
-mengarahkan inspector ke channel tersebut; rack track, bus, dan Master tetap
-memiliki identitas masing-masing. Tab **Channel / Effects / Routing** hanya
-digunakan oleh inspector workspace Mixing.
+---
 
-Console mengikuti desain PDF: strip putih berbingkai biru, cap channel,
-insert, pan ringkas, mute/solo, fader dengan skala dB, nilai gain, dan output.
-Chip **Track / Bus / Return** memilih channel pertama dari kelompok tersebut;
-chip ini merupakan navigasi pemilihan, bukan filter yang menyembunyikan strip.
-Signal path pada inspector menampilkan jumlah insert dan tujuan output
-sebagai pill, lalu kontrol Output serta Sends.
+## 4. Modal Dialogs (`src/views/modals.rs`)
 
-Fader dB, pan, mute/solo, insert, output, send pre/post, group, dan return
-mengubah state yang dipakai routing/DSP aplikasi. Mix Assistant, Auto Mix,
-dan mastering dibuka sebagai panel review sesuai permintaan dan tetap memakai
-analisis/render yang sudah ada. Detail semantik routing dan batasnya ada di
-[Mixer routing](MIXER_ROUTING.md).
+Eight themed floating `egui::Window` dialogs share `theme::main_card_frame()`:
 
-Meter native pada engine saat ini menyediakan **output Master dan input audio live yang tersedia**.
-Pada desain baseline `noctave_lab` 0.30.0, channel strip non-Master menampilkan tanda `—` karena telemetry playback per track/bus belum tersedia.
-**Catatan audit `noctave-lab-gemini` (`src/views/mixing.rs`):** strip non-Master saat ini menampilkan bar meter sintetis hasil penskalaan peak Master dengan gain fader (`gain * 0.45 * master_peak`), bukan telemetry playback per channel dan bukan tanda `—`. Meter pada prototype HTML tetap hanya ilustrasi desain.
-
-Mixer pada `noctave-lab-gemini` belum menautkan tombol **StopAutoMixPreview**, **StopMasterPreview**, **ApplyAutoMaster**, maupun **ResetMaster** pada panel review Auto-Mix / Master Assistant.
-
-## Effects dan efek gitar
-
-Tab **Effects** pada editor bawah menampilkan efek rack dalam kartu berurutan
-yang dapat digeser horizontal. Di **`noctave-lab-gemini` (`src/views/bottom_dock.rs`)**, setiap kartu efek memakai susunan vertikal ringkas (header di atas → visualisasi efek di tengah → knob kontrol di bawah) sesuai revisi PDF/user, dengan bypass, menu opsi/preset, hapus, dan pindah urutan kiri/kanan. Setiap efek pada Library juga memiliki ikon kategori/tipe masing-masing, serta mendukung drag-and-drop instrumen/efek ke track.
-
-Parameter generik VST3 hanya dibaca untuk satu efek terpilih pada satu waktu (hingga 16 parameter dalam grid 2 kolom di kartu VST3, plus tombol **Open Plug-in Window**). Namun, kontrol **sidechain routing** (`effect_sidechain_supported`) **belum ditautkan ke UI `src/views/`** pada `noctave-lab-gemini`.
-
-Guitar Denoise, Guitar Focus, drive/distortion, EQ, Pitch Shift, reverb, dan
-efek native lainnya tetap mengendalikan DSP nyata. Perintah Guitar tone yang
-sudah ada mempertahankan tindakan insert Denoise, Clear Octave, dan penggantian
-rack Shoegaze Clarity beserta Undo-nya.
-
-Grafik efek merupakan visualisasi konfigurasi/kontrol, bukan spectrum analyzer
-live atau pengukuran kualitas suara. Lihat [Audio effects](AUDIO_EFFECTS.md),
-[Guitar effects](GUITAR_EFFECTS.md), dan [Instrument controls](INSTRUMENT_CONTROLS.md).
-
-## Prototype, cakupan native, dan batas validasi
-
-**Status verifikasi `noctave-lab-gemini` saat ini (perbedaan terhadap upstream 0.30.0):**
-
-- Suite UI baru `src/views/*.rs` saat ini memiliki **0 unit test UI** (seluruh 34 file modul UI lama di `noctave_lab/src/ui/*` beserta unit test-nya telah diganti oleh `src/views/*`, `theme.rs`, `widgets.rs`, dan `phosphor*.rs`).
-- `cargo clippy --bin noctave-lab` menghasilkan **216 warning** pada target `lib` (target bin bersih tanpa warning), serta warning *future-incompat* `f32: From<f64>`.
-- `cargo clippy --all-targets --all-features` dan build `--features ui-screenshot` **gagal kompilasi** karena mismatch aritas pada `src/humming_guide_ui.rs:53` yang memanggil `self.ui.prepare_library_search_screenshot("BBC")`, sedangkan `src/ui.rs:1780` mendefinisikannya tanpa parameter (`&mut self`).
-- Hasil re-run unit test backend & core app di repo ini dicatat langsung pada [Status implementasi](IMPLEMENTATION_STATUS.md).
-
-**Catatan historis pemeriksaan kode upstream `noctave_lab` 0.30.0 (sebelum port `noctave-lab-gemini`):**
-
-Revisi desain PDF pada repository asal (`noctave_lab`) telah diperiksa melalui **362 tes UI library**, lalu
-**14 tes Mixing** dijalankan kembali setelah perataan label strip. Semuanya
-lulus. Clippy seluruh target/fitur bersih dengan `-D warnings`.
-Preview native terbaru tersedia di
-[header/Arrange](design/pdf-revision/arrange.png),
-[Mixing](design/pdf-revision/mixing.png), dan
-[Instrument](design/pdf-revision/instrument.png).
-Gambar memakai fixture QA offline; daftar kontrol BBC berasal dari snapshot
-parameter, tanpa membuka perangkat audio atau mengklaim suara plugin diuji.
-
-Sebelum revisi PDF, pada revisi rack Effects, 39 tes efek dan 357 tes UI library lulus dengan dua
-thread. Preview revisi menggunakan fixture sintetis dan audio offline;
-perangkat fisik serta seluruh plugin pihak ketiga belum diuji ulang.
-Angka historis ini tidak menjadi hasil pengujian revisi PDF terbaru.
-
-`docs/design/sky-v2/index.html` tetap merupakan prototype interaksi offline.
-Take, waveform, meter, dan analisisnya bersifat ilustratif. Prototype masih
-memuat layar Sound, sedangkan native menggunakan tab Effects bawah. Alur tiga langkah Ideas di
-prototype adalah studi interaksi; native Ideas mempertahankan rekaman,
-analisis Raw Ideas, preview, dan Apply yang sudah terhubung ke proyek.
-File Figma belum diselaraskan ke revisi native.
-
-Pemeriksaan historis kode 0.30.0 sebelum revisi UI ini lulus: **1.263 tes** pada suite lengkap seluruh target/
-fitur, dengan **39 tes khusus tetap diabaikan**. Setelah penyesuaian terakhir
-pada pane Sound saat itu, **349 regresi UI** dijalankan kembali dan lulus. Clippy seluruh
-target/fitur bersih dengan `-D warnings`. Suite memakai dua thread agar tes
-worker dengan batas waktu tidak berebut CPU dengan render audio yang berat.
-Angka tersebut adalah hasil versi sebelumnya, bukan bukti bahwa revisi UI
-terbaru atau semua perangkat dan plugin telah diuji.
-
-Ekspor fixture native pada Draft 48 kHz menghasilkan WAV identik byte demi
-byte dengan versi 0.29.0 (SHA-256
-`85dc4697e75979c8825b20fd5eb35c447a4f9c411841961a5df177a878b44a39`).
-Ini memeriksa fixture tersebut; pengujian perangkat dan plugin fisik khusus
-belum diulang.
-
-Preview historis berikut ditangkap dari aplikasi Rust sebelum revisi Effects
-dengan fixture QA sintetis dan
-audio device dinonaktifkan:
-[Arrange](design/sky-v2/native-previews/arrange.png),
-[Mixing](design/sky-v2/native-previews/mixing.png), dan
-[efek gitar](design/sky-v2/native-previews/guitar-effects.png).
-UI memakai state dan widget native; gambar ini terpisah dari preview HTML.
-
-Jalankan `dist/Open DAW.cmd` agar direktori kerja memakai profil dan runtime
-paket. Bukti ekspor fixture di atas berasal dari executable 0.30.0 sebelumnya;
-hasil itu tidak otomatis memverifikasi binary yang dibangun setelah revisi UI.
-
-Perintah pemeriksaan rilis dari root repository, setelah environment ASIO
-disiapkan, adalah:
-
-```powershell
-. ./scripts/asio-build-env.ps1
-cargo test --offline --all-targets --all-features -- --test-threads=2
-cargo clippy --offline --all-targets --all-features -- -D warnings
-cargo build --offline --release
-```
-
-Keberhasilan pemeriksaan software tidak menyatakan seluruh plugin atau
-perangkat audio telah terkualifikasi. **AUDIO-001, AUDIO-002, dan MIDI-001 tetap
-terbuka dan ditunda** sesuai catatan masing-masing. Integrasi UI ini tidak
-menutup pemisahan input DS-ORCA, BBC multi-instance, atau validasi musikal
-ketelitian transkripsi. Batas engine lainnya tetap mengikuti
-[Status implementasi](IMPLEMENTATION_STATUS.md).
+1. **Audio & MIDI Settings:** Driver/device/sample-rate/buffer configuration, `Playback Safety Buffer` (`0..=4`), recording-locked `Record Compensation Offset (ms)` (`-MAX_OFFSET_MS..=MAX_OFFSET_MS` + `Reset`), input channel calibration, and MIDI input device selection.
+2. **Chromatic Tuner:** Live pitch/cents dial, reference calibration (`A4`), and detected note display.
+3. **Interactive Chord Map:** Diatonic/borrowed harmony palette, progression builder, and preview controls.
+4. **AI Stem Separation:** Stem job launcher, progress bar, and **Import Results to Project** (`ImportSeparationResults`).
+5. **Audio -> MIDI Transcription:** Monophonic/polyphonic transcription launcher and confidence summary.
+6. **Mix & Master Assistant:** Target analysis, `Auto-Mix` and `Master` candidate previews, `Stop Preview`, `Apply`, `Reset`, and per-change checkboxes (`master_selected_changes`).
+7. **Cache Manager:** Render cache audit, size stats, and safe stale cache reclamation.
+8. **Keyboard Shortcuts & Help:** Two-column quick reference table synchronized with `src/views/mod.rs::handle_shortcuts`.

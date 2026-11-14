@@ -6,46 +6,39 @@ Repository ini (`noctave-lab-gemini`) memadukan **engine audio, DSP, VST3, dan m
 
 ### 1. Posisi Tahap Pengembangan Saat Ini
 
-Mengacu pada kerangka [Design Plan](design/DESIGN_PLAN.md) dan baseline [Sky UI](SKY_UI.md):
+Mengacu pada spesifikasi antarmuka [Sky UI](SKY_UI.md) dan backend engine 0.30.0:
 
-- **Backend / Engine (Fase 1–24 `noctave_lab`):** **Sudah lengkap dan terbawa utuh.** Sebanyak **80 file backend** di `src/` identik byte-for-byte dengan `noctave_lab` (WASAPI/ASIO, hosting VST3, `Noctave Synth`, `Noctave Drums`, 16 efek native, Auto-Freeze/Cache, Raw Ideas, Harmony, Chord Map, Song/Accompaniment, Bass, Rhythm/Rapid Kick, Guitar Focus/Denoise, Pitch Shift, Mixer Routing, Mix/Auto-Mix/Master Assistant, Export, Separation, dan Transcription). Hanya **4 file penghubung** yang disesuaikan (`src/lib.rs`, `src/audio.rs`, `src/main.rs`, `src/ui.rs`).
-- **Frontend UI (`src/views/*`):** Berada pada **Tahap Integrasi UI Baru (Sky UI Port Phase)** — menggantikan 34 modul `noctave_lab/src/ui/*.rs` dengan 12 modul UI bertema Sky Blue. Workflow utama DAW sudah berjalan dan dapat dikompilasi (`Arrange`, filter `Ideas`, console `Mixing`, panel `Instrument`, `Effects` stacked cards, `Harmony`/`Bass`/`Song`/`Rhythm` tab bawah, editor Piano Roll dengan draw/trim/marquee/arrow-keys, `Ctrl+scroll` zoom, `time signature` editable, drag-and-drop Library ke track, modal `Chord Map`/`Tuner`/`Export`/`Settings`/`Help`).
-- **Yang belum dicapai:** **Parity fitur penuh UI `noctave_lab` 0.30.0** dan **tahap release-hardening** (test UI otomatis, kebersihan Clippy `-D warnings`, kompilasi `--all-features`, serta bundling `dist/`).
+- **Backend / Engine (Fase 1–24 `noctave_lab`):** **Sudah lengkap dan terbawa utuh.** Sebanyak **80 file backend** di `src/` menyediakan engine audio/DSP dan komposisi lengkap (WASAPI/ASIO, hosting VST3, `Noctave Synth`, `Noctave Drums`, 16 efek native, Auto-Freeze/Cache, Raw Ideas, Harmony, Chord Map, Song/Accompaniment, Bass, Rhythm/Rapid Kick, Guitar Focus/Denoise, Pitch Shift, Mixer Routing, Mix/Auto-Mix/Master Assistant, Export, Separation, dan Transcription).
+- **Frontend Sky Blue UI (`src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`):** **Seluruh gap fungsional & kualitas yang teridentifikasi pada audit UI telah diselesaikan dan diverifikasi:**
+  - Kompilasi & kualitas kode bersih total (`cargo clippy --all-targets --all-features -- -D warnings` lulus dengan **0 warning**, **0 error**; fitur `ui-screenshot` di `src/humming_guide_ui.rs` & `src/ui.rs` sinkron).
+  - Bahasa UI 100% Inggris konsisten di seluruh `src/views/*` dan `src/humming_guide_ui.rs`.
+  - Seluruh varian `UiAction` backend sudah terhubung ke UI (`0` varian yatim), termasuk `+ Idea` & `Fuse Ideas` (`AnalyzeIdeaStack`), `ImportSeparationResults`, `AddIdeaPreviewInstrument`, `AddExternalDrumPad`, `Panic`, `ResetRhythmEdits`, `StopAutoMixPreview`, `StopMasterPreview`, `ApplyAutoMaster`, dan `ResetMaster`.
+  - Fitur lanjutan kini aktif di Sky Blue UI: lane interaktif **Tempo Automation** (`Step`/`Linear`, draggable points, `+ Pt`), slider **`SectionDesign`** di tab `Song`, banner sub-lane Drum Pad & `+ Add Pad` rack eksternal, badge **`COUNT-IN`** / **`LL REC`** / **`LL BYPASS`**, **Sidechain routing** & `SIDECHAIN ROUTES` di Inspector, **Playback Safety Buffer** & **Record Compensation Offset** di Audio Settings, serta **meter Mixing yang jujur** (Master output live, `Audio`/`Idea` live saat armed/monitor, dan `—` untuk channel tanpa telemetry).
+  - Shortcut keyboard lengkap (`Space`, `R`, `Home`, `Esc`, `Ctrl+N/O/S/Shift+S/Z/Y/C/X/V/D/E/A`, `Delete/Backspace`, `-`/`+` oktav, `Ctrl+Scroll`, dan QWERTY `A..K`) sinkron dengan modal Help.
+- **Yang tetap berstatus Open / Deferred (upstream engine & packaging):**
+  - Issue engine bawaan **`AUDIO-001`**, **`AUDIO-002`**, dan **`MIDI-001`** tetap terbuka/ditunda sesuai kebijakan rilis.
+  - Telemetry playback per track/bus unarmed (sengaja menampilkan `—`), koreksi micro-timing per audio take terpisah, serta build installer/bundling `dist/` belum dijalankan sebagai paket rilis.
 
 ### 2. Hasil Verifikasi Aktual `noctave-lab-gemini`
 
-| Pemeriksaan | Hasil Aktual | Pembanding Upstream `noctave_lab` 0.30.0 |
+| Pemeriksaan | Hasil Aktual | Catatan |
 |---|---|---|
-| `cargo test --lib -- --test-threads=4` | **732 passed, 0 failed, 21 ignored** (122.09s) | Bagian dari 1.263 tes full suite |
-| `cargo test --bin noctave-lab` | **147 passed, 0 failed, 9 ignored** (27.46s) | Bagian dari 1.263 tes full suite |
-| Unit test di layer UI (`src/views/*.rs`) | **0 `#[test]`** | 362 tes UI library (`noctave_lab/src/ui/*`) |
-| `cargo clippy --bin noctave-lab` | `bin` bersih, **`lib` menghasilkan 216 warning** (+ *future-incompat* `f32: From<f64>`) | Bersih dengan `-D warnings` |
-| `cargo clippy --all-targets --all-features` | **Gagal kompilasi (`E0061`)** di `src/humming_guide_ui.rs:53` | Bersih dengan `-D warnings` |
+| `cargo clippy --all-targets --all-features -- -D warnings` | **0 warning, 0 error** | Bersih di `lib`, `bin`, test targets, dan `--all-features` |
+| `cargo test --lib -- --test-threads=4` | **737 passed, 0 failed, 21 ignored** | Mencakup 5 unit test headless baru di `src/views/mod.rs` |
+| `cargo test --bin noctave-lab -- --test-threads=4` | **147 passed, 0 failed, 9 ignored** | Seluruh integrasi app-level lulus |
+| Total tes aktif lulus | **884 passed, 0 failed (30 ignored)** | Tes `ignored` khusus hardware audio / VST3 / aset Python |
 
-*(Catatan: pada run paralel tanpa `--test-threads=4`, tes `src/audio_chord_preview.rs:540` pernah gagal fluky; dengan `--test-threads=4`, seluruh 879 tes aktif lulus tanpa error.)*
+### 3. Catatan Audit yang Telah Diselesaikan
 
-### 3. Kekurangan & Gap yang Ditemukan
+Audit sebelumnya menemukan 5 kategori gap UI; seluruhnya telah ditutup di branch `main`:
 
-1. **Build `--all-features` / `ui-screenshot` Rusak (`src/humming_guide_ui.rs:53`):**
-   - `src/humming_guide_ui.rs:53:21` memanggil `self.ui.prepare_library_search_screenshot("BBC")`, sedangkan definisi di `src/ui.rs:1780:12` adalah `pub fn prepare_library_search_screenshot(&mut self)` (0 argumen). Target `--all-features` dan tool screenshot panduan/regresi gagal dikompilasi sebelum ini diperbaiki.
-2. **Belum Ada Unit Test UI & 216 Warning Clippy:**
-   - `src/views/*.rs` memiliki **0 unit test** (dibanding 289 baris `#[test]` / 362 tes UI di upstream).
-   - Target `lib` memicu 216 warning Clippy plus warning *future-incompat* Rust (`float_literal_f32_fallback` `f32: From<f64>` di `src/theme.rs`, dll.).
-3. **Meter Non-Master Mixing Bersifat Sintetis (`src/views/mixing.rs:903-909`):**
-   - Untuk channel selain `MixerNode::Master`, `src/views/mixing.rs` menghitung `((*gain) * 0.45 * audio.peak_left.max(audio.peak_right)).clamp(0.0, 1.0)` dari peak Master — bukan telemetry playback per channel dan tidak menampilkan tanda `—` seperti kontrak di [Sky UI](SKY_UI.md).
-4. **10 Varian `UiAction` Backend Belum Terhubung di `src/views/*.rs`:**
-   - Varian `UiAction` berikut sudah didefinisikan di `src/ui.rs` dan ditangani oleh `src/main.rs`, tetapi belum pernah dikonstruksi di UI mana pun:
-     `ImportSeparationResults`, `AddIdeaPreviewInstrument`, `AddExternalDrumPad`, `Panic`, `AnalyzeIdeaStack`, `ResetRhythmEdits`, `StopAutoMixPreview`, `StopMasterPreview`, `ApplyAutoMaster`, `ResetMaster`.
-5. **Fitur & Kontrol UI `noctave_lab` yang Belum Ada di `src/views/*`:**
-   - **Pembuatan Layer Ide (`TrackKind::Idea`) & Idea Stack Fusion:** Toolbar [arrange.rs](../src/views/arrange.rs) hanya memiliki tombol `+ MIDI` dan `+ Audio` (termasuk saat membuka workspace **Ideas**), sehingga user belum bisa membuat track ide kosong dari UI atau memicu `AnalyzeIdeaStack`.
-   - **Tempo Automation Lane & Song Overview:** `project.tempo_timeline()` / `tempo_points` ada di [model.rs](../src/model.rs), namun lane tempo dan toggle *Overview and tempo automation* belum tersedia di `src/views/*`.
-   - **MT-PowerDrumKit Timeline Pad Sublanes:** Panel drum eksternal di `bottom_dock.rs` baru menyediakan kontrol rack/preset/audisi pad, tanpa sublane pad di Arrange dan tanpa `AddExternalDrumPad`.
-   - **Sidechain Routing UI:** `AudioView::effect_sidechain_supported` disiapkan oleh `src/main.rs`, tetapi belum dirender di kartu efek/inspector `src/views/*`.
-   - **Status Count-in & Low-Latency Recording:** Field `count_in_beats_remaining`, `low_latency_recording_active`, dan `low_latency_bypassed_effects` diisi di `src/main.rs`, tetapi belum ditampilkan di UI.
-   - **Shortcut Keyboard Terbatas & Modal Help Tidak Sinkron:** `handle_shortcuts` di `src/views/mod.rs` hanya mendukung `Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`, `Ctrl+S`, `Space`, `Delete`/`Backspace`, panah not, dan QWERTY `A,W,S,E,D,F,T,G,Y,H,U,J,K`. Belum mendukung `Ctrl+O` (yang justru tertulis di label menu `top_bar.rs`), `Ctrl+N`, `Ctrl+Shift+S`, `Ctrl+C`/`X`/`V`, `Ctrl+D`, `Ctrl+E`, `Ctrl+A`, `Ctrl+K`, `R`, `Home`, maupun `Escape`/Panic. Selain itu, modal Help (`src/views/modals.rs:1085`) keliru menyebut `"Z..M & Q..U"` serta `"- / +"` padahal mapping aktual adalah `A..K` dan belum ada shortcut pengubah `keyboard_octave`.
-   - **Kontrol Timing Audio Take & Detail Song/Master/AutoMix/Rhythm:** UI koreksi residual timing take per clip (`audio_timing.rs` di `noctave_lab`) belum ada; tab `Song` belum menampilkan slider `complexity` / `familiarity` / `tension` maupun aktivitas bass/drum; panel `Auto-Mix` dan `Master Assistant` kehilangan kontrol stop/apply/reset (`StopAutoMixPreview`, `StopMasterPreview`, `ApplyAutoMaster`, `ResetMaster`).
-6. **Issue Open/Deferred Bawaan Engine Tetap Terbuka:**
-   - **AUDIO-001** (pemisahan input mic/gitar DS-ORCA), **[AUDIO-002](issues/AUDIO-002_BBC_MULTI_INSTANCE.md)** (BBC Symphony Orchestra multi-instance), dan **[MIDI-001](issues/MIDI-001_AUDIO_TO_MIDI_ACCURACY.md)** (akurasi transkripsi audio-to-MIDI) tetap berstatus terbuka/ditunda.
+1. **`--all-features` / `ui-screenshot` & terjemahan Bahasa Inggris:** Signature `prepare_library_search_screenshot(&mut self, query: &str)` disinkronkan antara `src/ui.rs` dan `src/humming_guide_ui.rs`, seluruh sisa teks non-Inggris diterjemahkan, dan 216+ warning Clippy dibersihkan total.
+2. **Meter Mixing Jujur, Audio Settings & Assistant Controls:** `mixer_channel_meter` (`src/views/mixing.rs`) kini membedakan `Master`, `Audio`/`Idea` armed/monitored, dan channel unarmed/MIDI/Bus (`—`); `modals.rs` menambahkan `Playback Safety Buffer`, `Record Compensation Offset`, checkbox `master_selected_changes`, serta tombol stop/apply/reset Auto-Mix & Master.
+3. **Kabelisasi Penuh 10 `UiAction` & Kontrol Workflow:** Terpasang di `arrange.rs` (`+ Idea`, `Fuse Ideas`, `PAD`), `bottom_dock.rs` (`Inst:` VST preview, sub-lane drum pad, `+ Add Pad`, sidechain selector + `LL BYPASS`, slider `SectionDesign`, `Reset Rhythm Edits`), `top_bar.rs` (`COUNT-IN`, `LL REC`, `Panic`), `inspector.rs` (`SIDECHAIN ROUTES`), dan `modals.rs` (`Import Results to Project`).
+4. **Tempo Automation Lane & Shortcut Lengkap:** Lane interaktif `TEMPO` di bawah `HARMONY` (`arrange.rs`), shortcut file/transport/clipboard/clip (`mod.rs`), serta sinkronisasi modal Help (`modals.rs`).
+5. **Unit Test Headless `egui` (`src/views/mod.rs::tests`):** Menjamin render `Arrange`/`Ideas`/`Mixing`, kebijakan meter mixer, kurva tempo automation, clipboard/shortcut keyboard, dan helper screenshot tetap hijau.
+
+*(Issue engine yang tetap terbuka: **AUDIO-001** pemisahan mic/gitar DS-ORCA, **[AUDIO-002](issues/AUDIO-002_BBC_MULTI_INSTANCE.md)** BBC multi-instance, dan **[MIDI-001](issues/MIDI-001_AUDIO_TO_MIDI_ACCURACY.md)** akurasi transkripsi audio-to-MIDI.)*
 
 ---
 

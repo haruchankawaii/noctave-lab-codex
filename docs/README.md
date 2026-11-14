@@ -4,28 +4,23 @@ Dokumentasi ini disalin dari `noctave_lab/docs` dan diperbarui agar mencerminkan
 
 ## Ringkasan Posisi & Tahap Proyek
 
-- **Posisi saat ini:** Engine backend **Fase 1–24 dari `noctave_lab` v0.30.0** sudah lengkap di repo ini (**80 file backend identik** di `src/`), dipasangkan dengan **UI Sky Blue baru** di `src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, dan `src/phosphor_codepoints.rs` (serta 4 file penghubung: `src/lib.rs`, `src/audio.rs`, `src/main.rs`, `src/ui.rs`).
-- **Tahap pengembangan:** **Tahap Integrasi UI Baru (Sky UI Port Phase)** di atas backend 0.30.0 — aplikasi utama dapat dibangun dan dijalankan serta workflow inti Arrange, Piano Roll, Mixing, Instrument, dan Effects berfungsi, **tetapi belum mencapai parity UI penuh ataupun tahap release-hardening 0.30.0**.
+- **Posisi saat ini:** Engine backend **Fase 1–24 dari `noctave_lab` v0.30.0** terintegrasi penuh dengan antarmuka **Sky Blue UI** (`src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, `src/phosphor_codepoints.rs`).
+- **Status UI & Kualitas:** Seluruh audit gap antarmuka telah diselesaikan: **0 varian `UiAction` yatim**, bahasa UI **100% Inggris**, meter Mixing jujur, lane Tempo Automation interaktif, sidechain routing UI, status count-in & low-latency recording, shortcut keyboard/clipboard penuh, dan spesifikasi baru [Sky Blue UI](SKY_UI.md).
 - **Verifikasi aktual repo ini:**
-  - `cargo test --lib -- --test-threads=4`: **732 passed, 0 failed, 21 ignored**
-  - `cargo test --bin noctave-lab`: **147 passed, 0 failed, 9 ignored**
-  - Unit test di `src/views/*.rs`: **0**
-  - `cargo clippy --bin noctave-lab`: `lib` menghasilkan **216 warning** (`bin` tanpa warning); `cargo clippy --all-targets --all-features` **gagal kompilasi** (`E0061` di `src/humming_guide_ui.rs:53`)
+  - `cargo clippy --all-targets --all-features -- -D warnings`: **0 warning, 0 error**
+  - `cargo test --lib -- --test-threads=4`: **737 passed, 0 failed, 21 ignored** (termasuk 5 unit test headless UI di `src/views/mod.rs`)
+  - `cargo test --bin noctave-lab -- --test-threads=4`: **147 passed, 0 failed, 9 ignored**
+  - **Total tes aktif lulus:** **884 passed, 0 failed** (**30 ignored**)
 
-## Gap & Kekurangan Utama yang Tercatat
+## Issue Upstream yang Masih Terbuka
 
-1. **Build `--all-features` / `ui-screenshot` gagal kompilasi** (`prepare_library_search_screenshot("BBC")` vs definisi 0-argumen di `src/ui.rs:1780`).
-2. **Belum ada test regresi UI (`0` tes di `src/views/*`)** serta **216 warning Clippy** pada target `lib` (+ *future-incompat* `f32: From<f64>`).
-3. **Meter non-Master Mixing (`src/views/mixing.rs:903-909`) bersifat sintetis** (diskalakan dari peak Master), bukan telemetry per channel maupun tanda `—`.
-4. **10 `UiAction` backend belum dipanggil UI** (`ImportSeparationResults`, `AddIdeaPreviewInstrument`, `AddExternalDrumPad`, `Panic`, `AnalyzeIdeaStack`, `ResetRhythmEdits`, `StopAutoMixPreview`, `StopMasterPreview`, `ApplyAutoMaster`, `ResetMaster`).
-5. **Fitur/kontrol `noctave_lab` yang belum terporting ke `src/views/*`:** tombol tambah layer `+ Idea` dan *Harmony Fusion* (`AnalyzeIdeaStack`), **Tempo Automation Lane** & **Song Overview**, **MT-PowerDrumKit Timeline Pad Sublanes**, kontrol **Sidechain Routing**, status **count-in & low-latency recording**, shortcut clipboard (`Ctrl+C/X/V`, `Ctrl+D`, `Ctrl+E`, `Ctrl+A`, `Ctrl+O`, `Ctrl+N`, `Ctrl+K`, `R`, `Home`, `Esc`, `- / +` oktav — plus mismatch teks modal Help `"Z..M & Q..U"` vs mapping aktual `A..K`), koreksi timing audio clip, serta slider lanjutan `Song` dan kontrol stop/apply/reset `Auto-Mix`/`Master Assistant`.
-6. **Issue upstream yang masih berstatus Open/Deferred:** `AUDIO-001`, `AUDIO-002`, dan `MIDI-001`.
+- **AUDIO-001** (pemisahan input mic/gitar DS-ORCA), **`AUDIO-002`** ([BBC multi-instance](issues/AUDIO-002_BBC_MULTI_INSTANCE.md)), dan **`MIDI-001`** ([akurasi transkripsi audio-to-MIDI](issues/MIDI-001_AUDIO_TO_MIDI_ACCURACY.md)) tetap berstatus **Open / Deferred**.
 
 ## Peta Dokumen
 
-- **Status, Audit & Roadmap:**
+- **Status, Desain Sky UI & Shortcut:**
+  - [Sky Blue UI Design & Implementation Guide (`noctave-lab-gemini`)](SKY_UI.md)
   - [Status Implementasi & Audit `noctave-lab-gemini`](IMPLEMENTATION_STATUS.md)
-  - [Sky UI Native — Delta Implementasi & Revisi PDF](SKY_UI.md)
   - [Panduan Penggunaan & Shortcut Aktual](SHORTCUTS.md)
   - [Rencana Desain Sky](design/DESIGN_PLAN.md) & [Revisi 02](design/REVISION_02.md)
 - **Engine Audio, Plugin & Komposisi:**
