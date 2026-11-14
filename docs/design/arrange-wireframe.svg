@@ -1,0 +1,248 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title"><title id="title">Rencana layout Arrange DAW v0.1</title><style>text{font-family:'Segoe UI',sans-serif;fill:#F2F5F7} .muted{fill:#B4BEC7} .small{font-size:12px} .label{font-size:14px} .strong{font-weight:600} .mint{fill:#9FE2C5}</style>
+<rect x="0" y="0" width="1440" height="900" rx="0" fill="#171A1D" stroke="none"/>
+<rect x="0" y="0" width="1440" height="32" rx="0" fill="#20252A" stroke="none"/>
+<text x="16" y="22" class="small strong">DAW / nama sementara</text>
+<text x="1270" y="22" class="small muted">DESIGN PLAN v0.1</text>
+<rect x="0" y="32" width="1440" height="64" rx="0" fill="#20252A" stroke="none"/>
+<text x="20" y="69" class="label strong">Untitled Session</text>
+<rect x="205" y="49" width="78" height="30" rx="6" fill="#9FE2C5" stroke="none"/>
+<text x="215" y="69" class="small strong" style="fill:#171A1D">Arrange</text>
+<rect x="290" y="49" width="66" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="300" y="69" class="small strong">Ideas</text>
+<rect x="363" y="49" width="57" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="373" y="69" class="small strong">Mix</text>
+<rect x="500" y="49" width="42" height="30" rx="6" fill="#9FE2C5" stroke="none"/>
+<text x="510" y="69" class="small strong" style="fill:#171A1D">▶</text>
+<rect x="548" y="49" width="42" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="558" y="69" class="small strong">■</text>
+<rect x="596" y="49" width="70" height="30" rx="6" fill="#F2A2A0" stroke="none"/>
+<text x="606" y="69" class="small strong">● REC</text>
+<text x="700" y="69" class="label strong">120 BPM   ·   4/4</text>
+<rect x="855" y="49" width="64" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="865" y="69" class="small strong">Loop</text>
+<text x="960" y="69" class="label strong">009.1.1</text>
+<rect x="1220" y="49" width="90" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="1230" y="69" class="small strong">Audio</text>
+<rect x="1320" y="49" width="98" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="1330" y="69" class="small strong">Save</text>
+<line x1="0" y1="95" x2="1440" y2="95" stroke="#414B55" stroke-width="1"/>
+<rect x="0" y="876" width="1440" height="24" rx="0" fill="#20252A" stroke="none"/>
+<text x="16" y="893" class="small muted">Wireframe • data musik ilustrasi • belum merupakan aplikasi berjalan</text>
+<text x="1040" y="893" class="small muted">Charcoal / Mint / Lavender</text>
+<rect x="12" y="108" width="188" height="756" rx="8" fill="#20252A" stroke="none"/>
+<text x="28" y="138" class="small mint strong">01  BROWSER</text>
+<rect x="24" y="154" width="164" height="32" rx="6" fill="#2B3238" stroke="none"/>
+<text x="36" y="175" class="small muted">Search sounds…</text>
+<text x="28" y="217" class="small strong">Sounds     Files</text>
+<text x="28" y="252" class="label muted">Instruments</text>
+<text x="28" y="287" class="label muted">Audio effects</text>
+<text x="28" y="322" class="label muted">MIDI tools</text>
+<text x="28" y="357" class="label muted">Presets</text>
+<text x="28" y="392" class="label muted">Project audio</text>
+<line x1="24" y1="435" x2="188" y2="435" stroke="#414B55" stroke-width="1"/>
+<text x="28" y="468" class="small strong">Built-in sounds</text>
+<text x="28" y="501" class="small muted">Soft keys</text>
+<text x="28" y="535" class="small muted">Warm pad</text>
+<text x="28" y="569" class="small muted">Sub bass</text>
+<text x="28" y="603" class="small muted">Dry drum kit</text>
+<text x="28" y="807" class="small muted">Collapsible + searchable</text>
+<text x="28" y="831" class="small muted">Laptop: hidden by default</text>
+<rect x="212" y="108" width="1216" height="492" rx="8" fill="#20252A" stroke="none"/>
+<text x="228" y="135" class="small mint strong">02  ARRANGEMENT</text>
+<text x="1100" y="135" class="small muted">Snap 1/16  ·  Follow  ·  Zoom</text>
+<rect x="416" y="150" width="1000" height="23" rx="4" fill="#2B3238" stroke="none"/>
+<rect x="416" y="179" width="244" height="26" rx="4" fill="#2B3238" stroke="none"/>
+<text x="428" y="197" class="small strong">Intro</text>
+<rect x="666" y="179" width="244" height="26" rx="4" fill="#2B3238" stroke="none"/>
+<text x="678" y="197" class="small strong">Verse</text>
+<rect x="916" y="179" width="244" height="26" rx="4" fill="#37433E" stroke="none"/>
+<text x="928" y="197" class="small strong">Chorus</text>
+<rect x="1166" y="179" width="244" height="26" rx="4" fill="#2B3238" stroke="none"/>
+<text x="1178" y="197" class="small strong">Bridge</text>
+<text x="420" y="166" class="small muted">1</text>
+<text x="545" y="166" class="small muted">5</text>
+<text x="670" y="166" class="small muted">9</text>
+<text x="795" y="166" class="small muted">13</text>
+<text x="920" y="166" class="small muted">17</text>
+<text x="1045" y="166" class="small muted">21</text>
+<text x="1170" y="166" class="small muted">25</text>
+<text x="1295" y="166" class="small muted">29</text>
+<text x="230" y="197" class="small muted">Song sections</text>
+<text x="230" y="230" class="small muted">Harmony</text>
+<rect x="416" y="211" width="244" height="27" rx="4" fill="#35323E" stroke="none"/>
+<text x="428" y="230" class="small" style="fill:#C8BAEF">Dmaj7</text>
+<rect x="666" y="211" width="244" height="27" rx="4" fill="#35323E" stroke="none"/>
+<text x="678" y="230" class="small" style="fill:#C8BAEF">A/C#</text>
+<rect x="916" y="211" width="244" height="27" rx="4" fill="#35323E" stroke="none"/>
+<text x="928" y="230" class="small" style="fill:#C8BAEF">Bm7</text>
+<rect x="1166" y="211" width="244" height="27" rx="4" fill="#35323E" stroke="none"/>
+<text x="1178" y="230" class="small" style="fill:#C8BAEF">Gmaj7</text>
+<line x1="416" y1="244" x2="416" y2="592" stroke="#414B55" stroke-width="1"/>
+<line x1="478.5" y1="244" x2="478.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="541" y1="244" x2="541" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="603.5" y1="244" x2="603.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="666" y1="244" x2="666" y2="592" stroke="#414B55" stroke-width="1"/>
+<line x1="728.5" y1="244" x2="728.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="791" y1="244" x2="791" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="853.5" y1="244" x2="853.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="916" y1="244" x2="916" y2="592" stroke="#414B55" stroke-width="1"/>
+<line x1="978.5" y1="244" x2="978.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="1041" y1="244" x2="1041" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="1103.5" y1="244" x2="1103.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="1166" y1="244" x2="1166" y2="592" stroke="#414B55" stroke-width="1"/>
+<line x1="1228.5" y1="244" x2="1228.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="1291" y1="244" x2="1291" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="1353.5" y1="244" x2="1353.5" y2="592" stroke="#30373D" stroke-width="1"/>
+<line x1="1416" y1="244" x2="1416" y2="592" stroke="#414B55" stroke-width="1"/>
+<line x1="220" y1="300" x2="1420" y2="300" stroke="#30373D" stroke-width="1"/>
+<rect x="220" y="249" width="4" height="47" rx="2" fill="#9FE2C5" stroke="none"/>
+<text x="234" y="265" class="small strong">Guitar</text>
+<text x="234" y="283" class="small muted">Audio</text>
+<rect x="333" y="261" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="339" y="277" class="small">M</text>
+<rect x="356" y="261" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="362" y="277" class="small">S</text>
+<rect x="379" y="261" width="20" height="23" rx="3" fill="#663D3D" stroke="none"/>
+<text x="385" y="277" class="small">R</text>
+<rect x="424" y="251" width="490" height="43" rx="4" fill="#2E4540" stroke="none"/>
+<text x="433" y="266" class="small strong">Guitar · source</text>
+<path d="M434,269.3788987258964v27.242202548207135 M439,270.6554123661227v24.689175267754617 M444,269.7833010635287v26.433397872942606 M449,269.3893551009668v27.221289798066433 M454,275.1039701340515v15.792059731897 M459,275.0395735784847v15.920852843030561 M464,279.9527446564346v6.094510687130784 M469,275.0096387335784v15.980722532843128 M474,279.67570634399186v6.648587312016302 M479,267.0127918216943v31.974416356611446 M484,276.94373250203586v12.112534995928325 M489,266.06587431814137v33.86825136371732 M494,274.43470856365656v17.130582872686873 M499,272.17761204881367v21.64477590237261 M504,277.0542417435295v11.891516512940996 M509,279.5685426420159v6.862914715968121 M514,275.3433356644166v15.313328671166818 M519,274.9341102614675v16.13177947706498 M524,267.6263326927208v30.747334614558458 M529,275.94140235188297v14.117195296234057 M534,265.6257729249942v34.748454150011696 M539,279.57854501975936v6.8429099604812835 M544,271.38085625971394v23.238287480572104 M549,279.20615719384597v7.5876856123081 M554,278.6500033362441v8.699993327511812 M559,277.1659917587848v11.668016482430426 M564,270.8945005218938v24.21099895621234 M569,271.2379939962414v23.524012007517207 M574,269.689782630856v26.620434738288083 M579,268.4910566853065v29.01788662938699 M584,274.11038742983675v17.779225140326474 M589,272.6355554936654v20.72888901266924 M594,279.16208070275945v7.675838594481079 M599,277.80549549407436v10.389009011851297 M604,279.75017326378645v6.499653472427092 M609,268.6880201706571v28.623959658685703 M614,277.11065066970474v11.778698660590512 M619,265.79908415737543v34.40183168524918 M624,273.8943325460772v18.211334907845618 M629,270.4019064214448v25.196187157110437 M634,275.3543720227621v15.29125595447582 M639,278.42589324762724v9.148213504745566 M644,277.58381301823516v10.832373963529662 M649,276.07245101939236v13.855097961215312 M654,269.0628365442752v27.874326911449547 M659,276.0918663591649v13.816267281670164 M664,265.20103567873485v35.59792864253025 M669,279.51835516830675v6.963289663386448 M674,269.1802667662953v27.639466467409473 M679,278.6488015577019v8.702396884596173 M684,278.58833262861447v8.823334742771115 M689,278.3574904049684v9.285019190063181 M694,272.7563953125381v20.48720937492388 M699,272.15036316743874v21.699273665122554 M704,269.98639856983465v26.027202860330682 M709,268.02892662138106v29.94214675723791 M714,273.3368187898443v19.326362420311437 M719,270.51174413247674v24.976511735046483 M724,278.39824995135615v9.203500097287684 M729,279.31644177311944v7.3671164537611205 M734,279.8386025313548v6.322794937290362 M739,270.79135161193796v24.4172967761241 M744,277.3850779030233v11.229844193953426 M749,266.0693682178861v33.86126356422773 M754,273.58647510570006v18.827049788599865 M759,268.9873873733201v28.025225253359906 M764,273.8336717432512v18.332656513497568 M769,276.476165683384v13.047668633232025 M774,279.91265636127827v6.174687277443487 M779,277.36313230783065v11.273735384338744 M784,270.91175613041145v24.17648773917706 M789,276.39161768575076v13.216764628498513 M794,265.3360278857806v35.32794422843883 M799,279.4743442465144v7.051311506971127 M804,267.3885685008942v31.222862998211514 M809,278.14708230226v9.705835395479962 M814,275.8784067207055v14.243186558588908 M819,279.6066110210508v6.786777957898397 M824,274.8945159539845v16.21096809203094 M829,273.3573375109942v19.285324978011506 M834,270.66264917703546v24.674701645929073 M839,268.01985723435484v29.960285531290353 M844,272.8132608769761v20.373478246047853 M849,268.74822659819154v28.503546803616914 M854,277.69042981424013v10.619140371519688 M859,276.46503224210403v13.069935515791904 M864,279.9380457144929v6.123908571014216 M869,273.24329535816855v19.513409283662945 M874,277.7557532213221v10.488493557355755 M879,266.8668250211966v32.26634995760687 M884,273.5219052396841v18.956189520631778 M889,267.98799618948135v30.024007621037306 M894,272.5492151019853v20.90156979602947 M899,274.65619536711716v16.68760926576572 " stroke="#9FE2C5" stroke-width="1.7" opacity=".9"/>
+<line x1="220" y1="357" x2="1420" y2="357" stroke="#30373D" stroke-width="1"/>
+<rect x="220" y="306" width="4" height="47" rx="2" fill="#C8BAEF" stroke="none"/>
+<text x="234" y="322" class="small strong">Bass idea</text>
+<text x="234" y="340" class="small muted">Source audio</text>
+<rect x="333" y="318" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="339" y="334" class="small">M</text>
+<rect x="356" y="318" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="362" y="334" class="small">S</text>
+<rect x="379" y="318" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="385" y="334" class="small">R</text>
+<rect x="549" y="308" width="490" height="43" rx="4" fill="#2E4540" stroke="none"/>
+<text x="558" y="323" class="small strong">Bass idea · source</text>
+<path d="M559,324.5976728435229v30.80465431295418 M564,333.7766126539832v12.446774692033564 M569,330.8353366941335v18.329326611732952 M574,336.92336935807316v6.153261283853638 M579,332.8836348145611v14.232730370877755 M584,335.45613638753764v9.087727224924683 M589,325.01597898590967v29.96804202818062 M594,331.0895085536261v17.82098289274775 M599,324.2173635755395v31.565272848921026 M604,328.8750387950197v22.249922409960654 M609,329.8546731859233v20.290653628153414 M614,332.6630581103773v14.673883779245497 M619,336.81810469097815v6.3637906180437245 M624,332.5577224601667v14.884555079666564 M629,334.1089441154957v11.782111769008614 M634,324.27848775918346v31.443024481633042 M639,336.0070981793971v7.985803641205905 M644,322.26622775538056v35.467544489238904 M649,334.7631203006504v10.473759398699169 M654,327.9783774790398v24.04324504192041 M659,335.0660837357488v9.867832528502383 M664,336.6104719975657v6.77905600486863 M669,333.55524009362v12.889519812760042 M674,329.7958708268983v20.408258346203446 M679,326.561350421005v26.877299157990006 M684,329.2053422753188v21.589315449362395 M689,323.7390041583149v32.521991683370146 M694,333.2046206503901v13.590758699219796 M699,328.3626327433503v23.274734513299403 M704,336.7279895021107v6.5440209957786655 M709,335.74878654499764v8.502426910004683 M714,335.89781187040194v8.204376259196122 M719,326.7674162653398v26.46516746932035 M724,331.4770923158391v17.045815368321797 M729,324.1348353487535v31.73032930249308 M734,328.2148613934256v23.570277213148792 M739,328.44681178109386v23.106376437812287 M744,330.63682980216464v18.72634039567076 M749,335.3009172245882v9.398165550823537 M754,335.13787500522983v9.72424998954029 M759,334.84001141355316v10.319977172893687 M764,325.9602111056414v28.079577788717227 M769,336.0472513815557v7.90549723688858 M774,322.0222028503048v35.955594299390384 M779,334.56060057203274v10.878798855934566 M784,325.9857444259101v28.028511148179703 M789,333.99701343194135v12.005973136117298 M794,334.8871823136272v10.225635372745597 M799,335.266667894834v9.466664210332102 M804,331.4536330146398v17.092733970720367 M809,327.8057347441768v24.388530511646366 M814,329.52473588267924v20.95052823464149 M819,323.3823583220883v33.23528335582341 M824,332.77343706365065v14.453125872698719 M829,326.21737204827264v27.565255903454748 M834,336.53793998930695v6.924120021386113 M839,335.33846881733837v9.323062365323285 M844,336.3765730423191v7.246853915361867 M849,328.90689444506694v22.186211109866136 M854,332.07161606448796v15.856767871024074 M859,324.53903723657345v30.921925526853105 M864,327.8880921112462v24.223815777507653 M869,327.36025764200957v25.279484715980853 M874,328.8539512402726v22.292097519454853 M879,333.8436991318904v12.312601736219257 M884,336.21368008999514v7.572639820009684 M889,335.6570972446752v8.685805510649674 M894,328.05881162290126v23.882376754197526 M899,336.1252915867633v7.749416826473455 M904,322.3446335145174v35.31073297096521 M909,334.4520374967159v11.095925006568194 M914,324.4087051057412v31.182589788517635 M919,333.0456108548687v13.90877829026261 M924,332.4621447888314v15.075710422337206 M929,336.96036146931294v6.079277061374132 M934,333.3242481774347v13.351503645130604 M939,329.3958449729552v21.20831005408958 M944,330.12820185647195v19.74359628705605 M949,323.54080940408824v32.91838119182357 M954,332.5002115283858v14.999576943228405 M959,324.48056577667694v31.03886844664616 M964,336.3607693366011v7.27846132679783 M969,332.48829490876614v15.023410182467765 M974,336.87398209625775v6.25203580748454 M979,331.3536828556822v17.29263428863559 M984,332.8497976931081v14.30040461378387 M989,325.4151870281437v29.169625943712578 M994,327.90630972262227v24.18738055475551 M999,326.63670671875633v26.726586562487295 M1004,327.3814645140044v25.237070971991226 M1009,332.501828737635v14.996342524730075 M1014,333.59712626241424v12.805747475171549 M1019,336.5296657928406v6.940668414318818 M1024,330.4947895010324v19.010420997935224 " stroke="#C8BAEF" stroke-width="1.7" opacity=".9"/>
+<line x1="220" y1="414" x2="1420" y2="414" stroke="#30373D" stroke-width="1"/>
+<rect x="220" y="363" width="4" height="47" rx="2" fill="#F0CF8B" stroke="none"/>
+<text x="234" y="379" class="small strong">Lead idea</text>
+<text x="234" y="397" class="small muted">Source audio</text>
+<rect x="333" y="375" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="339" y="391" class="small">M</text>
+<rect x="356" y="375" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="362" y="391" class="small">S</text>
+<rect x="379" y="375" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="385" y="391" class="small">R</text>
+<rect x="674" y="365" width="490" height="43" rx="4" fill="#2E4540" stroke="none"/>
+<text x="683" y="380" class="small strong">Lead idea · source</text>
+<path d="M684,393.70127714987774v6.59744570024451 M689,390.931866853585v12.13626629282996 M694,390.98118610076136v12.03762779847733 M699,383.5227190943288v26.954561811342376 M704,385.59861787377616v22.802764252447687 M709,383.0011173923631v27.997765215273784 M714,383.55251395860375v26.89497208279245 M719,388.0809078745056v17.838184250988817 M724,388.2444453288194v17.511109342361276 M729,393.55690589088914v6.886188218221738 M734,390.1414940420596v13.717011915880791 M739,393.1238280975209v7.752343804958221 M744,381.57179132755607v30.85641734488788 M749,391.94976761209006v10.100464775819859 M754,379.609076663331v34.78184667333798 M759,389.0080462591506v15.983907481698786 M764,385.09480439620484v23.810391207590303 M769,390.6681741204341v12.663651759131797 M774,393.6166504699707v6.766699060058584 M779,390.40353096598v13.192938068039997 M784,388.82979049809114v16.340419003817704 M789,382.4944636992869v29.011072601426257 M794,389.0491165357032v15.901766928593604 M799,379.5765907946454v34.84681841070919 M804,392.69227162848944v8.615456743021113 M809,384.4379902207392v25.124019558521553 M814,393.3056754923095v7.388649015381008 M819,393.7300749614364v6.539850077127155 M824,391.95755388219203v10.08489223561589 M829,385.2498101560974v23.5003796878052 M834,386.2565096750564v21.48698064988714 M839,383.06668223479437v27.86663553041126 M844,382.8612623338749v28.277475332250237 M849,387.0668222718371v19.866355456325824 M854,386.0100108481887v21.979978303622552 M859,392.5918022572751v8.81639548544976 M864,392.9469087261598v8.106182547680419 M869,393.37153693414007v7.256926131719813 M874,383.43111383351624v27.13777233296753 M879,392.09718550025127v9.805628999497443 M884,379.55315696912015v34.89368606175974 M889,388.6223046871137v16.75539062577259 M894,383.38838375477013v27.22323249045979 M899,389.16733374498125v15.66533251003752 M904,391.489261862048v11.021476275903925 M909,392.57158295185434v8.856834096291315 M914,390.172046938377v13.655906123245984 M919,384.05304249225156v25.893915015496862 M924,389.31097839468094v15.37804321063814 M929,379.37470945191023v35.250581096179474 M934,392.55804769834066v8.883904603318632 M939,382.38247384425904v29.23505231148194 M944,392.9411527277935v8.117694544412968 M949,391.46017549455075v11.079649010898471 M954,393.00671116848497v7.986577663030106 M959,387.309683538532v19.38063292293601 M964,387.20529656525207v19.58940686949587 M969,383.546199583337v26.907600833326036 M974,382.59201030111416v28.815979397771695 M979,386.312596361308v21.374807277383965 M984,384.0796061970583v25.84078760588341 M989,391.67529223062786v10.649415538744252 M994,392.20898245608225v9.58203508783547 M999,393.6476837404409v6.704632519118203 M1004,385.69021686065764v22.61956627868475 M1009,392.3144206130572v9.371158773885588 M1014,380.0437134489987v33.91257310200266 M1019,388.44124974796864v17.117500504062715 M1024,382.0818222893692v29.836355421261576 M1029,387.85275374233436v18.294492515331232 M1034,389.45342613678105v15.093147726437893 M1039,393.209661769448v7.580676461103957 M1044,391.6628872464871v10.674225507025817 M1049,385.98626082371004v22.027478352579905 M1054,389.75197918608455v14.496041627830936 M1059,379.72591948663194v34.54816102673615 M1064,392.4766968423402v9.046606315319611 M1069,380.76626372384055v32.46747255231887 M1074,392.62107811844436v8.757843763111246 M1079,388.7451724125509v16.50965517489822 M1084,393.9112760396707v6.177447920658525 M1089,389.6247178926246v14.750564214750815 M1094,388.4084154667193v17.18316906656142 M1099,384.42219515141267v25.1556096971747 M1104,382.7542958790074v28.4914082419852 M1109,385.8474971889018v22.305005622196397 M1114,382.525940021122v28.948119957756028 M1119,390.8423897152067v12.315220569586636 M1124,389.4337409278868v15.132518144226408 M1129,393.94214732783996v6.115705344320036 M1134,388.2636709391661v17.47265812166785 M1139,392.59240063815434v8.815198723691323 M1144,381.0624471808942v31.87510563821166 M1149,388.4708131617631v17.05837367647387 " stroke="#F0CF8B" stroke-width="1.7" opacity=".9"/>
+<line x1="220" y1="471" x2="1420" y2="471" stroke="#30373D" stroke-width="1"/>
+<rect x="220" y="420" width="4" height="47" rx="2" fill="#C8BAEF" stroke="none"/>
+<text x="234" y="436" class="small strong">Chords</text>
+<text x="234" y="454" class="small muted">MIDI</text>
+<rect x="333" y="432" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="339" y="448" class="small">M</text>
+<rect x="356" y="432" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="362" y="448" class="small">S</text>
+<rect x="379" y="432" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="385" y="448" class="small">R</text>
+<rect x="424" y="422" width="735" height="43" rx="4" fill="#423C53" stroke="#9FE2C5"/>
+<text x="433" y="437" class="small strong">Chords · Selected · Locked</text>
+<rect x="434" y="445" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<rect x="512.3333333333334" y="454" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<rect x="590.6666666666666" y="463" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<rect x="669" y="445" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<rect x="747.3333333333333" y="454" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<rect x="825.6666666666667" y="463" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<rect x="904" y="445" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<rect x="982.3333333333334" y="454" width="70.5" height="4" rx="1" fill="#C8BAEF" stroke="none"/>
+<line x1="220" y1="528" x2="1420" y2="528" stroke="#30373D" stroke-width="1"/>
+<rect x="220" y="477" width="4" height="47" rx="2" fill="#9FE2C5" stroke="none"/>
+<text x="234" y="493" class="small strong">Bass</text>
+<text x="234" y="511" class="small muted">MIDI</text>
+<rect x="333" y="489" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="339" y="505" class="small">M</text>
+<rect x="356" y="489" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="362" y="505" class="small">S</text>
+<rect x="379" y="489" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="385" y="505" class="small">R</text>
+<rect x="549" y="479" width="490" height="43" rx="4" fill="#2E4540" stroke="none"/>
+<text x="558" y="494" class="small strong">Bass · generated</text>
+<rect x="559" y="502" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<rect x="610.1111111111111" y="511" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<rect x="661.2222222222222" y="520" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<rect x="712.3333333333334" y="502" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<rect x="763.4444444444445" y="511" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<rect x="814.5555555555555" y="520" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<rect x="865.6666666666667" y="502" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<rect x="916.7777777777778" y="511" width="46" height="4" rx="1" fill="#9FE2C5" stroke="none"/>
+<line x1="220" y1="585" x2="1420" y2="585" stroke="#30373D" stroke-width="1"/>
+<rect x="220" y="534" width="4" height="47" rx="2" fill="#F0CF8B" stroke="none"/>
+<text x="234" y="550" class="small strong">Drums</text>
+<text x="234" y="568" class="small muted">MIDI</text>
+<rect x="333" y="546" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="339" y="562" class="small">M</text>
+<rect x="356" y="546" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="362" y="562" class="small">S</text>
+<rect x="379" y="546" width="20" height="23" rx="3" fill="#2B3238" stroke="none"/>
+<text x="385" y="562" class="small">R</text>
+<rect x="674" y="536" width="860" height="43" rx="4" fill="#494236" stroke="none"/>
+<text x="683" y="551" class="small strong">Drums · generated</text>
+<rect x="684" y="559" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<rect x="776.2222222222222" y="568" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<rect x="868.4444444444445" y="577" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<rect x="960.6666666666667" y="559" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<rect x="1052.888888888889" y="568" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<rect x="1145.111111111111" y="577" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<rect x="1237.3333333333335" y="559" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<rect x="1329.5555555555557" y="568" width="83" height="4" rx="1" fill="#F0CF8B" stroke="none"/>
+<line x1="927" y1="149" x2="927" y2="592" stroke="#9FE2C5" stroke-width="2"/>
+<text x="941" y="579" class="small" style="fill:#9FE2C5">Playhead</text>
+<rect x="212" y="612" width="1216" height="252" rx="8" fill="#20252A" stroke="none"/>
+<text x="230" y="640" class="small mint strong">03  CONTEXT EDITOR</text>
+<rect x="445" y="621" width="66" height="30" rx="6" fill="#9FE2C5" stroke="none"/>
+<text x="455" y="641" class="small strong" style="fill:#171A1D">Clip</text>
+<rect x="519" y="621" width="100" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="529" y="641" class="small strong">Instrument</text>
+<text x="648" y="641" class="small muted">Chords  ·  View source  ·  Locked</text>
+<text x="1150" y="641" class="small muted">Resize / Collapse</text>
+<rect x="230" y="661" width="60" height="178" rx="4" fill="#2B3238" stroke="none"/>
+<text x="245" y="683" class="small muted">C5</text>
+<text x="245" y="714" class="small muted">A4</text>
+<text x="245" y="745" class="small muted">F4</text>
+<text x="245" y="776" class="small muted">D4</text>
+<text x="245" y="807" class="small muted">C4</text>
+<rect x="298" y="661" width="850" height="178" rx="4" fill="#171A1D" stroke="none"/>
+<line x1="298" y1="661" x2="298" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="351.125" y1="661" x2="351.125" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="404.25" y1="661" x2="404.25" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="457.375" y1="661" x2="457.375" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="510.5" y1="661" x2="510.5" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="563.625" y1="661" x2="563.625" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="616.75" y1="661" x2="616.75" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="669.875" y1="661" x2="669.875" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="723" y1="661" x2="723" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="776.125" y1="661" x2="776.125" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="829.25" y1="661" x2="829.25" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="882.375" y1="661" x2="882.375" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="935.5" y1="661" x2="935.5" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="988.625" y1="661" x2="988.625" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="1041.75" y1="661" x2="1041.75" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="1094.875" y1="661" x2="1094.875" y2="839" stroke="#30373D" stroke-width="1"/>
+<line x1="298" y1="690" x2="1148" y2="690" stroke="#30373D" stroke-width="1"/>
+<line x1="298" y1="719" x2="1148" y2="719" stroke="#30373D" stroke-width="1"/>
+<line x1="298" y1="748" x2="1148" y2="748" stroke="#30373D" stroke-width="1"/>
+<line x1="298" y1="777" x2="1148" y2="777" stroke="#30373D" stroke-width="1"/>
+<line x1="298" y1="806" x2="1148" y2="806" stroke="#30373D" stroke-width="1"/>
+<rect x="310" y="679" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<rect x="410" y="737" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<rect x="510" y="704" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<rect x="610" y="766" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<rect x="710" y="679" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<rect x="810" y="737" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<rect x="910" y="704" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<rect x="1010" y="766" width="86" height="12" rx="3" fill="#C8BAEF" stroke="none"/>
+<text x="1172" y="680" class="small strong">Clip properties</text>
+<text x="1172" y="712" class="small muted">Position  9.1.1</text>
+<text x="1172" y="742" class="small muted">Length    8 bars</text>
+<text x="1172" y="772" class="small muted">Quantize  1/16</text>
+<rect x="1172" y="796" width="154" height="30" rx="6" fill="#2B3238" stroke="none"/>
+<text x="1182" y="816" class="small strong">Regenerate unlocked</text>
+</svg>
