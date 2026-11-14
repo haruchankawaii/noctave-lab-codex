@@ -2226,203 +2226,208 @@ fn show_effect_tab(
                         .corner_radius(egui::CornerRadius::same(10))
                         .inner_margin(Margin::same(12))
                         .show(ui, |ui| {
-                            ui.set_width(card_w - 24.0);
-                            ui.set_min_height(216.0);
+                            ui.with_layout(egui::Layout::top_down(Align::Min), |ui| {
+                                let inner_card_w = card_w - 24.0;
+                                ui.set_width(inner_card_w);
+                                ui.set_max_width(inner_card_w);
+                                ui.set_min_height(216.0);
 
-                            // Compact Card Header: Checkbox + 01 + Name + "···" Menu
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                if ui.checkbox(&mut effect.enabled, "").changed() {
-                                    eff_changed = true;
-                                }
-                                ui.label(theme::text_mono(
-                                    format!("{:02}", card_idx + 1),
-                                    11.0,
-                                    theme::TEXT_FAINT,
-                                ));
-                                let title_resp = ui.add(
-                                    egui::Label::new(theme::text_bold(
-                                        super::effect_short_name(&effect),
-                                        13.0,
-                                        if effect.enabled {
-                                            theme::TEXT_PRIMARY
-                                        } else {
-                                            theme::TEXT_MUTED
-                                        },
-                                    ))
-                                    .sense(Sense::click()),
-                                );
-                                if title_resp.clicked() {
-                                    ui_state.select_effect(node, eff_id);
-                                }
-
-                                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                                    let dots_resp = ui
-                                        .add(
-                                            egui::Button::new(theme::text_bold(
-                                                "...",
-                                                12.5,
-                                                theme::TEXT_SECONDARY,
-                                            ))
-                                            .frame(false),
-                                        )
-                                        .on_hover_text("Effect options & presets");
-                                    let menu_id = ui.make_persistent_id(("fx_card_dots", eff_id));
-                                    if dots_resp.clicked() {
+                                // Compact Card Header: Checkbox + 01 + Name + "..." Menu
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if ui.checkbox(&mut effect.enabled, "").changed() {
+                                        eff_changed = true;
+                                    }
+                                    ui.label(theme::text_mono(
+                                        format!("{:02}", card_idx + 1),
+                                        11.0,
+                                        theme::TEXT_FAINT,
+                                    ));
+                                    let title_resp = ui.add(
+                                        egui::Label::new(theme::text_bold(
+                                            super::effect_short_name(&effect),
+                                            13.0,
+                                            if effect.enabled {
+                                                theme::TEXT_PRIMARY
+                                            } else {
+                                                theme::TEXT_MUTED
+                                            },
+                                        ))
+                                        .sense(Sense::click()),
+                                    );
+                                    if title_resp.clicked() {
                                         ui_state.select_effect(node, eff_id);
                                     }
-                                    egui::Popup::menu(&dots_resp).id(menu_id).show(|ui| {
-                                        ui.set_min_width(175.0);
-                                        if matches!(effect.settings, EffectSettings::Vst3 { .. })
-                                            && ui.button("Open Plug-in Window").clicked()
-                                        {
-                                            actions.push(UiAction::OpenEffectEditor {
-                                                target: node,
-                                                effect: eff_id,
-                                            });
-                                            ui.close();
-                                        }
-                                        let presets = EffectSettings::presets(kind);
-                                        if !presets.is_empty() {
-                                            ui.label(theme::text_semibold(
-                                                "Presets",
-                                                10.5,
-                                                theme::TEXT_MUTED,
-                                            ));
-                                            for pr in &presets {
-                                                if ui.button(pr.name).clicked() {
-                                                    effect.settings = pr.settings.clone();
-                                                    eff_changed = true;
-                                                    ui.close();
-                                                }
-                                            }
-                                            ui.separator();
-                                        }
-                                        if card_idx > 0 && ui.button("Move Left").clicked() {
-                                            move_swap = Some((card_idx, card_idx - 1));
-                                            ui.close();
-                                        }
-                                        if card_idx + 1 < total_fx && ui.button("Move Right").clicked()
-                                        {
-                                            move_swap = Some((card_idx, card_idx + 1));
-                                            ui.close();
-                                        }
-                                        if ui
-                                            .button(if effect.enabled {
-                                                "Bypass Effect"
-                                            } else {
-                                                "Enable Effect"
-                                            })
-                                            .clicked()
-                                        {
-                                            effect.enabled = !effect.enabled;
-                                            eff_changed = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Remove Effect").clicked() {
-                                            remove_ids.push(eff_id);
-                                            ui.close();
-                                        }
-                                    });
-                                });
-                            });
 
-                            ui.add_space(6.0);
-
-                            match &mut effect.settings {
-                                EffectSettings::Vst3 { .. } => {
-                                    let is_loaded = audio.effect_parameter_target
-                                        == Some(crate::routing::EffectTarget {
-                                            node,
-                                            effect: eff_id,
-                                        })
-                                        && !audio.effect_parameters.is_empty();
-                                    if is_loaded {
-                                        let col_w = 134.0;
-                                        egui::ScrollArea::vertical()
-                                            .id_salt(("vst_fx_card_params", eff_id))
-                                            .max_height(155.0)
-                                            .show(ui, |ui| {
-                                                egui::Grid::new(("vst_fx_grid", eff_id))
-                                                    .num_columns(2)
-                                                    .spacing([8.0, 8.0])
-                                                    .show(ui, |ui| {
-                                                        for (i, param) in audio
-                                                            .effect_parameters
-                                                            .iter()
-                                                            .take(16)
-                                                            .enumerate()
-                                                        {
-                                                            let (nv, _) =
-                                                                widgets::draw_interactive_param_card(
-                                                                    ui,
-                                                                    ui.id().with((
-                                                                        "fxp", eff_id, param.id,
-                                                                    )),
-                                                                    col_w,
-                                                                    &param.name,
-                                                                    &param.display,
-                                                                    param.value as f32,
-                                                                    param.default_value as f32,
-                                                                    param.read_only,
-                                                                    param.pending,
-                                                                );
-                                                            if let Some(v) = nv {
-                                                                actions.push(
-                                                                    UiAction::SetEffectParameter {
-                                                                        target: node,
-                                                                        effect: eff_id,
-                                                                        id: param.id,
-                                                                        value: f64::from(v),
-                                                                    },
-                                                                );
-                                                            }
-                                                            if (i + 1) % 2 == 0 {
-                                                                ui.end_row();
-                                                            }
-                                                        }
-                                                    });
-                                            });
-                                    } else {
-                                        let viz_w = ui.available_width();
-                                        draw_fx_viz_box(ui, viz_w, 82.0, |p, rect| {
-                                            p.text(
-                                                Pos2::new(rect.center().x, rect.center().y - 8.0),
-                                                Align2::CENTER_CENTER,
-                                                super::effect_icon(EffectKind::Vst3),
-                                                theme::font_regular(22.0),
-                                                ACCENT_BLUE,
-                                            );
-                                            p.text(
-                                                Pos2::new(rect.center().x, rect.center().y + 14.0),
-                                                Align2::CENTER_CENTER,
-                                                "VST3 Effect Plug-in",
-                                                theme::font_regular(11.0),
-                                                theme::TEXT_MUTED,
-                                            );
-                                        });
-                                        ui.add_space(10.0);
-                                        ui.vertical_centered(|ui| {
-                                            if theme::primary_button(
-                                                ui,
-                                                "Open Plug-in Window",
-                                                28.0,
+                                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                        let dots_resp = ui
+                                            .add(
+                                                egui::Button::new(theme::text_bold(
+                                                    "...",
+                                                    12.5,
+                                                    theme::TEXT_SECONDARY,
+                                                ))
+                                                .frame(false),
                                             )
-                                            .clicked()
+                                            .on_hover_text("Effect options & presets");
+                                        let menu_id = ui.make_persistent_id(("fx_card_dots", eff_id));
+                                        if dots_resp.clicked() {
+                                            ui_state.select_effect(node, eff_id);
+                                        }
+                                        egui::Popup::menu(&dots_resp).id(menu_id).show(|ui| {
+                                            ui.set_min_width(175.0);
+                                            if matches!(effect.settings, EffectSettings::Vst3 { .. })
+                                                && ui.button("Open Plug-in Window").clicked()
                                             {
-                                                ui_state.select_effect(node, eff_id);
                                                 actions.push(UiAction::OpenEffectEditor {
                                                     target: node,
                                                     effect: eff_id,
                                                 });
+                                                ui.close();
+                                            }
+                                            let presets = EffectSettings::presets(kind);
+                                            if !presets.is_empty() {
+                                                ui.label(theme::text_semibold(
+                                                    "Presets",
+                                                    10.5,
+                                                    theme::TEXT_MUTED,
+                                                ));
+                                                for pr in &presets {
+                                                    if ui.button(pr.name).clicked() {
+                                                        effect.settings = pr.settings.clone();
+                                                        eff_changed = true;
+                                                        ui.close();
+                                                    }
+                                                }
+                                                ui.separator();
+                                            }
+                                            if card_idx > 0 && ui.button("Move Left").clicked() {
+                                                move_swap = Some((card_idx, card_idx - 1));
+                                                ui.close();
+                                            }
+                                            if card_idx + 1 < total_fx
+                                                && ui.button("Move Right").clicked()
+                                            {
+                                                move_swap = Some((card_idx, card_idx + 1));
+                                                ui.close();
+                                            }
+                                            if ui
+                                                .button(if effect.enabled {
+                                                    "Bypass Effect"
+                                                } else {
+                                                    "Enable Effect"
+                                                })
+                                                .clicked()
+                                            {
+                                                effect.enabled = !effect.enabled;
+                                                eff_changed = true;
+                                                ui.close();
+                                            }
+                                            if ui.button("Remove Effect").clicked() {
+                                                remove_ids.push(eff_id);
+                                                ui.close();
                                             }
                                         });
+                                    });
+                                });
+
+                                ui.add_space(6.0);
+
+                                match &mut effect.settings {
+                                    EffectSettings::Vst3 { .. } => {
+                                        let is_loaded = audio.effect_parameter_target
+                                            == Some(crate::routing::EffectTarget {
+                                                node,
+                                                effect: eff_id,
+                                            })
+                                            && !audio.effect_parameters.is_empty();
+                                        if is_loaded {
+                                            let col_w = 134.0;
+                                            egui::ScrollArea::vertical()
+                                                .id_salt(("vst_fx_card_params", eff_id))
+                                                .max_height(155.0)
+                                                .show(ui, |ui| {
+                                                    egui::Grid::new(("vst_fx_grid", eff_id))
+                                                        .num_columns(2)
+                                                        .spacing([8.0, 8.0])
+                                                        .show(ui, |ui| {
+                                                            for (i, param) in audio
+                                                                .effect_parameters
+                                                                .iter()
+                                                                .take(16)
+                                                                .enumerate()
+                                                            {
+                                                                let (nv, _) =
+                                                                    widgets::draw_interactive_param_card(
+                                                                        ui,
+                                                                        ui.id().with((
+                                                                            "fxp", eff_id, param.id,
+                                                                        )),
+                                                                        col_w,
+                                                                        &param.name,
+                                                                        &param.display,
+                                                                        param.value as f32,
+                                                                        param.default_value as f32,
+                                                                        param.read_only,
+                                                                        param.pending,
+                                                                    );
+                                                                if let Some(v) = nv {
+                                                                    actions.push(
+                                                                        UiAction::SetEffectParameter {
+                                                                            target: node,
+                                                                            effect: eff_id,
+                                                                            id: param.id,
+                                                                            value: f64::from(v),
+                                                                        },
+                                                                    );
+                                                                }
+                                                                if (i + 1) % 2 == 0 {
+                                                                    ui.end_row();
+                                                                }
+                                                            }
+                                                        });
+                                                });
+                                        } else {
+                                            let viz_w = inner_card_w;
+                                            draw_fx_viz_box(ui, viz_w, 82.0, |p, rect| {
+                                                p.text(
+                                                    Pos2::new(rect.center().x, rect.center().y - 8.0),
+                                                    Align2::CENTER_CENTER,
+                                                    super::effect_icon(EffectKind::Vst3),
+                                                    theme::font_regular(22.0),
+                                                    ACCENT_BLUE,
+                                                );
+                                                p.text(
+                                                    Pos2::new(rect.center().x, rect.center().y + 14.0),
+                                                    Align2::CENTER_CENTER,
+                                                    "VST3 Effect Plug-in",
+                                                    theme::font_regular(11.0),
+                                                    theme::TEXT_MUTED,
+                                                );
+                                            });
+                                            ui.add_space(10.0);
+                                            ui.vertical_centered(|ui| {
+                                                if theme::primary_button(
+                                                    ui,
+                                                    "Open Plug-in Window",
+                                                    28.0,
+                                                )
+                                                .clicked()
+                                                {
+                                                    ui_state.select_effect(node, eff_id);
+                                                    actions.push(UiAction::OpenEffectEditor {
+                                                        target: node,
+                                                        effect: eff_id,
+                                                    });
+                                                }
+                                            });
+                                        }
+                                    }
+                                    other => {
+                                        eff_changed |= show_native_effect_editor(ui, eff_id, other);
                                     }
                                 }
-                                other => {
-                                    eff_changed |= show_native_effect_editor(ui, eff_id, other);
-                                }
-                            }
+                            });
                         });
 
                     if eff_changed {
@@ -2657,7 +2662,7 @@ fn show_native_effect_editor(
     settings: &mut EffectSettings,
 ) -> bool {
     let mut changed = false;
-    let inner_w = ui.available_width().max(268.0);
+    let inner_w = ui.available_width().clamp(250.0, 280.0);
 
     match settings {
         EffectSettings::Eq { bands } => {
