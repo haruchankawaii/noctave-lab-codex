@@ -413,7 +413,11 @@ fn draw_piano_roll_canvas(
     let clip_start = ui_state.project.tracks[ti].clips[ci].start_beat;
     let bpb = ui_state.project.beats_per_bar().max(0.25);
     let beat_unit = 4.0 / f64::from(ui_state.project.time_signature[1].max(1));
-    let ppb = ui_state.piano_pixels_per_beat.clamp(24.0, 140.0);
+    let roll_viewport = ui.available_rect_before_wrap();
+    if let Some((_ptr, factor)) = super::consume_ctrl_wheel(ui, roll_viewport) {
+        ui_state.piano_pixels_per_beat = (ui_state.piano_pixels_per_beat * factor).clamp(20.0, 220.0);
+    }
+    let ppb = ui_state.piano_pixels_per_beat.clamp(20.0, 220.0);
     let row_h = ui_state.piano_row_height.clamp(11.0, 24.0);
     let low = ui_state.piano_low_note.min(ui_state.piano_high_note);
     let high = ui_state.piano_high_note.max(low + 12).min(108);
@@ -841,7 +845,11 @@ fn draw_string_roll_canvas(
     };
     let num_strings = layout.tuning.len();
     let clip_len = ui_state.project.tracks[ti].clips[ci].length_beats.max(4.0);
-    let ppb = ui_state.piano_pixels_per_beat.clamp(36.0, 140.0);
+    let roll_viewport = ui.available_rect_before_wrap();
+    if let Some((_ptr, factor)) = super::consume_ctrl_wheel(ui, roll_viewport) {
+        ui_state.piano_pixels_per_beat = (ui_state.piano_pixels_per_beat * factor).clamp(20.0, 220.0);
+    }
+    let ppb = ui_state.piano_pixels_per_beat.clamp(20.0, 220.0);
     let label_w = 104.0;
     let row_h = 26.0;
     let total_w = (clip_len as f32 * ppb + label_w + 48.0).max(ui.available_width());

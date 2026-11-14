@@ -552,6 +552,53 @@ pub fn effect_icon(kind: EffectKind) -> &'static str {
     }
 }
 
+pub fn consume_ctrl_wheel(ui: &egui::Ui, viewport: egui::Rect) -> Option<(egui::Pos2, f32)> {
+    let pointer = ui.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.latest_pos()))?;
+    if !viewport.contains(pointer) {
+        return None;
+    }
+    let factor = ui.ctx().input_mut(|input| {
+        let mut scroll = 0.0_f32;
+        if input.modifiers.ctrl || input.modifiers.command {
+            let mut kept = Vec::with_capacity(input.events.len());
+            for ev in input.events.drain(..) {
+                match ev {
+                    egui::Event::MouseWheel { unit, delta, .. } => {
+                        let raw = if delta.y.abs() >= delta.x.abs() {
+                            delta.y
+                        } else {
+                            delta.x
+                        };
+                        let scaled = match unit {
+                            egui::MouseWheelUnit::Point => raw / 28.0,
+                            egui::MouseWheelUnit::Line => raw,
+                            egui::MouseWheelUnit::Page => raw * 3.0,
+                        };
+                        scroll += scaled;
+                    }
+                    egui::Event::Zoom(z) => {
+                        if (z - 1.0).abs() > 1e-3 {
+                            scroll += (z - 1.0) * 8.0;
+                        }
+                    }
+                    other => kept.push(other),
+                }
+            }
+            input.events = kept;
+            if scroll.abs() > 1e-4 {
+                input.raw_scroll_delta = egui::Vec2::ZERO;
+                input.smooth_scroll_delta = egui::Vec2::ZERO;
+            }
+        }
+        if scroll.abs() <= 1e-4 {
+            None
+        } else {
+            Some((1.0_f32 + scroll.clamp(-6.0, 6.0) * 0.14).clamp(0.70, 1.42))
+        }
+    })?;
+    Some((pointer, factor))
+}
+
 pub fn meter_bar(ui: &mut egui::Ui, peak: f32, width: f32, height: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(width, height), egui::Sense::hover());
     let p = ui.painter();

@@ -67,7 +67,7 @@ pub fn show(
     actions: &mut Vec<UiAction>,
 ) {
     let bpb = ui_state.project.beats_per_bar().max(0.25);
-    let ppb = ui_state.pixels_per_beat.clamp(12.0, 96.0);
+    let mut ppb = ui_state.pixels_per_beat.clamp(12.0, 160.0);
     let project_end = ui_state.project.duration_beats().max(bpb * 8.0);
     let total_bars = ((project_end / bpb).ceil() as usize + 4).max(12);
     let total_beats = total_bars as f64 * bpb;
@@ -191,7 +191,8 @@ pub fn show(
                             ui_state.snap_enabled = !ui_state.snap_enabled;
                         }
                         if toolbar_pill(ui, "+", false).on_hover_text("Zoom in").clicked() {
-                            ui_state.pixels_per_beat = (ui_state.pixels_per_beat * 1.2).min(96.0);
+                            ppb = (ui_state.pixels_per_beat * 1.2).clamp(12.0, 160.0);
+                            ui_state.pixels_per_beat = ppb;
                         }
                         ui.label(theme::text_mono(
                             format!("{:.0}px", ppb),
@@ -199,7 +200,8 @@ pub fn show(
                             TEXT_MUTED,
                         ));
                         if toolbar_pill(ui, "−", false).on_hover_text("Zoom out").clicked() {
-                            ui_state.pixels_per_beat = (ui_state.pixels_per_beat / 1.2).max(12.0);
+                            ppb = (ui_state.pixels_per_beat / 1.2).clamp(12.0, 160.0);
+                            ui_state.pixels_per_beat = ppb;
                         }
                     });
                 });
@@ -274,6 +276,16 @@ pub fn show(
             let timeline_left = grid_rect.left() + header_w;
             let timeline_right = (grid_rect.right() - vscroll_w).max(timeline_left + 120.0);
             let timeline_w = (timeline_right - timeline_left).max(120.0);
+
+            if let Some((ptr, factor)) = super::consume_ctrl_wheel(ui, full_grid_rect) {
+                let rel_x = (ptr.x - timeline_left).max(0.0);
+                let anchor_beat = ui_state.timeline_scroll_beats + rel_x / ppb;
+                ppb = (ppb * factor).clamp(12.0, 160.0);
+                ui_state.pixels_per_beat = ppb;
+                let max_after = ((total_beats as f32) - timeline_w / ppb).max(0.0);
+                ui_state.timeline_scroll_beats = (anchor_beat - rel_x / ppb).clamp(0.0, max_after);
+            }
+
             let max_scroll = ((total_beats as f32) - timeline_w / ppb).max(0.0);
             ui_state.timeline_scroll_beats = ui_state.timeline_scroll_beats.clamp(0.0, max_scroll);
 
