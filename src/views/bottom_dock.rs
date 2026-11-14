@@ -6,11 +6,11 @@ use crate::ideas::{
     IdeaPreviewMode, InterpretationStrength, PrettyGrid, PrettyScale, MAX_IDEA_NOTES,
 };
 use crate::model::{
-    ClipContent, Note, SongSection, Track, TrackKind,
+    ClipContent, Note, PluginRef, SongSection, Track, TrackKind,
 };
 use crate::phosphor;
 use crate::rhythm::{DrumClass, RhythmMode, RhythmProfile, RhythmSubdivision};
-use crate::routing::MixerNode;
+use crate::routing::{self, EffectTarget, MixerNode, SendTap, SidechainRoute};
 use crate::song::{SectionEnding, SectionVariation};
 use crate::strings::STRING_ROLL_MAX_FRET;
 use crate::synth::{NativeInstrument, SynthPreset, SynthSettings, Waveform};
@@ -1431,6 +1431,58 @@ fn show_idea_clip_editor(
         if theme::primary_button(ui, "Apply to MIDI", 28.0).clicked() {
             actions.push(UiAction::ApplyIdeaInterpretation { track: track_id });
         }
+
+        super::hairline_sep(ui);
+        let preview_label = target
+            .and_then(|id| ui_state.project.find_track(id))
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| "Default Synth".to_string());
+        let midi_tracks: Vec<(Uuid, String)> = ui_state
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Midi && t.has_pitched_instrument())
+            .map(|t| (t.id, t.name.clone()))
+            .collect();
+        egui::ComboBox::from_id_salt(("idea_preview_inst_cb", track_id))
+            .width(128.0)
+            .selected_text(format!("Inst: {preview_label}"))
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(target.is_none(), "Default Synth")
+                    .clicked()
+                {
+                    ui_state.idea_audition = None;
+                }
+                for (tid, tname) in &midi_tracks {
+                    if ui
+                        .selectable_label(target == Some(*tid), tname)
+                        .clicked()
+                    {
+                        ui_state.prepare_idea_preview_instrument(track_id, *tid);
+                    }
+                }
+            });
+        let vst_insts: Vec<&UiPlugin> = audio.plugins.iter().filter(|p| !p.is_effect).collect();
+        if !vst_insts.is_empty() {
+            ui.menu_button("+ VST Preview", |ui| {
+                for plug in vst_insts {
+                    if ui.button(&plug.name).clicked() {
+                        actions.push(UiAction::AddIdeaPreviewInstrument {
+                            idea: track_id,
+                            plugin: PluginRef {
+                                path: plug.path.clone(),
+                                class_id: plug.class_id.clone(),
+                                name: plug.name.clone(),
+                                state: Vec::new(),
+                                parameters: Default::default(),
+                            },
+                        });
+                        ui.close();
+                    }
+                }
+            });
+        }
     });
 
     ui.add_space(6.0);
@@ -1567,6 +1619,30 @@ fn show_instrument_tab(
             ));
         });
         return;
+    }
+
+    if let Some(pad_meta) = track.external_drum_pad {
+        theme::inner_card_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(theme::text_bold(
+                    format!(
+                        "{} Drum Pad Sub-Lane · Input Note {}",
+                        phosphor::regular::METRONOME,
+                        pad_meta.input_note
+                    ),
+                    12.0,
+                    ACCENT_BLUE,
+                ));
+                if theme::outline_button(ui, "Select Parent Drum Rack", 24.0).clicked() {
+                    ui_state.select_track(pad_meta.source_track);
+                    ui_state.selected_mixer_node = Some(MixerNode::Track(pad_meta.source_track));
+                }
+                if theme::outline_button(ui, "Panic", 24.0).clicked() {
+                    actions.push(UiAction::Panic);
+                }
+            });
+        });
+        ui.add_space(6.0);
     }
 
     match track.native_instrument.clone() {
@@ -2149,7 +2225,7 @@ fn show_vst_instrument_editor(
 
     // External Drum Rack section if MT Power Drum Kit or rack enabled
     if external_drum_rack::is_mt_track(track) || track.external_drum_rack.is_some() {
-        show_external_drum_rack(ui, audio, actions, track);
+        show_external_drum_rack(ui_state, ui, audio, actions, track);
         ui.add_space(6.0);
     }
 
@@ -2213,6 +2289,7 @@ fn show_vst_instrument_editor(
 }
 
 fn show_external_drum_rack(
+    ui_state: &mut DawUi,
     ui: &mut egui::Ui,
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
@@ -2243,19 +2320,54 @@ fn show_external_drum_rack(
                         });
                     }
                 }
+                if let Some(rack) = &track.external_drum_rack {
+                    ui.menu_button("+ Add Pad", |ui| {
+                        let mut any_added = false;
+                        for &(note, label) in &external_drum_rack::MAIN_PADS {
+                            if !rack.bindings.iter().any(|b| b.input_note == note) {
+                                any_added = true;
+                                if ui.button(format!("{note} · {label}")).clicked() {
+                                    actions.push(UiAction::AddExternalDrumPad {
+                                        rack: track.id,
+                                        note,
+                                    });
+                                    ui.close();
+                                }
+                            }
+                        }
+                        if !any_added {
+                            ui.label("All main kit pads already added");
+                        }
+                    });
+                }
             }
         });
         if let Some(rack) = &track.external_drum_rack {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for binding in &rack.bindings {
-                    if theme::outline_button(ui, &binding.name, 24.0).clicked() {
-                        actions.push(UiAction::AuditionExternalDrumPad {
-                            rack: track.id,
-                            note: binding.input_note,
-                            velocity: 0.9,
-                        });
-                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if theme::outline_button(ui, &binding.name, 24.0).clicked() {
+                            actions.push(UiAction::AuditionExternalDrumPad {
+                                rack: track.id,
+                                note: binding.input_note,
+                                velocity: 0.9,
+                            });
+                        }
+                        if theme::active_pill_button(
+                            ui,
+                            "Lane",
+                            ui_state.selected_track == Some(binding.track_id),
+                            24.0,
+                        )
+                        .on_hover_text("Select this drum pad MIDI sub-lane")
+                        .clicked()
+                        {
+                            ui_state.select_track(binding.track_id);
+                            ui_state.selected_mixer_node = Some(MixerNode::Track(binding.track_id));
+                        }
+                    });
                 }
             });
         }
@@ -2430,6 +2542,20 @@ fn show_effect_tab(
     ui.add_space(10.0);
 
     // Horizontal FX Rack of Compact Vertical Cards (matching Image 5)
+    let sc_track_choices: Vec<(Uuid, String)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .filter(|t| t.kind != TrackKind::Idea)
+        .map(|t| (t.id, t.name.clone()))
+        .collect();
+    let sc_bus_choices: Vec<(Uuid, String)> = ui_state
+        .project
+        .routing
+        .buses
+        .iter()
+        .map(|b| (b.id, b.name.clone()))
+        .collect();
     let total_fx = effects_snapshot.len();
     let mut updated_effects: Vec<AudioEffect> = Vec::new();
     let mut remove_ids: Vec<Uuid> = Vec::new();
@@ -2495,6 +2621,27 @@ fn show_effect_tab(
                                     );
                                     if title_resp.clicked() {
                                         ui_state.select_effect(node, eff_id);
+                                    }
+
+                                    let ll_track_id = match node {
+                                        MixerNode::Track(id) | MixerNode::Bus(id) => Some(id),
+                                        MixerNode::Master => None,
+                                    };
+                                    let ll_target = crate::recording_mode::EffectTarget {
+                                        track_id: ll_track_id,
+                                        effect_id: eff_id,
+                                    };
+                                    let is_ll_bypassed = audio.low_latency_recording_active
+                                        && audio.low_latency_bypassed_effects.contains(&ll_target);
+                                    if is_ll_bypassed {
+                                        ui.label(theme::text_semibold(
+                                            "LL BYPASS",
+                                            9.5,
+                                            ACCENT_AMBER,
+                                        ))
+                                        .on_hover_text(
+                                            "Temporarily bypassed during auto low-latency recording",
+                                        );
                                     }
 
                                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -2664,6 +2811,139 @@ fn show_effect_tab(
                                     other => {
                                         eff_changed |= show_native_effect_editor(ui, eff_id, other);
                                     }
+                                }
+
+                                let supports_sc = matches!(
+                                    effect.settings,
+                                    EffectSettings::Compressor { .. }
+                                ) || (matches!(effect.settings, EffectSettings::Vst3 { .. })
+                                    && is_selected
+                                    && audio.effect_sidechain_supported);
+                                if supports_sc {
+                                    ui.add_space(6.0);
+                                    let eff_target = EffectTarget {
+                                        node,
+                                        effect: eff_id,
+                                    };
+                                    let current_sc = ui_state
+                                        .project
+                                        .routing
+                                        .sidechains
+                                        .iter()
+                                        .find(|r| r.target == eff_target)
+                                        .cloned();
+                                    let sc_label = current_sc
+                                        .as_ref()
+                                        .map(|r| super::mixer_node_label(&ui_state.project, r.source))
+                                        .unwrap_or_else(|| "None".to_string());
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.label(theme::text_semibold(
+                                            "Sidechain:",
+                                            10.0,
+                                            theme::TEXT_MUTED,
+                                        ));
+                                        egui::ComboBox::from_id_salt(("fx_sc_src", eff_id))
+                                            .width(142.0)
+                                            .selected_text(&sc_label)
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        current_sc.is_none(),
+                                                        "None (Internal)",
+                                                    )
+                                                    .clicked()
+                                                    && let Some(sc) = &current_sc
+                                                {
+                                                    ui_state.checkpoint();
+                                                    let _ = routing::remove_sidechain(
+                                                        &mut ui_state.project,
+                                                        sc.id,
+                                                    );
+                                                    ui_state.project_changed();
+                                                    actions.push(UiAction::ProjectChanged);
+                                                }
+                                                for (tid, tname) in &sc_track_choices {
+                                                    let src = MixerNode::Track(*tid);
+                                                    if src == node {
+                                                        continue;
+                                                    }
+                                                    let active = current_sc
+                                                        .as_ref()
+                                                        .is_some_and(|r| r.source == src);
+                                                    if ui.selectable_label(active, tname).clicked() {
+                                                        ui_state.checkpoint();
+                                                        let mut route = current_sc
+                                                            .clone()
+                                                            .unwrap_or_else(|| {
+                                                                SidechainRoute::new(src, eff_target)
+                                                            });
+                                                        route.source = src;
+                                                        let _ = routing::set_sidechain(
+                                                            &mut ui_state.project,
+                                                            route,
+                                                        );
+                                                        ui_state.project_changed();
+                                                        actions.push(UiAction::ProjectChanged);
+                                                    }
+                                                }
+                                                for (bid, bname) in &sc_bus_choices {
+                                                    let src = MixerNode::Bus(*bid);
+                                                    if src == node {
+                                                        continue;
+                                                    }
+                                                    let active = current_sc
+                                                        .as_ref()
+                                                        .is_some_and(|r| r.source == src);
+                                                    if ui
+                                                        .selectable_label(
+                                                            active,
+                                                            format!("Bus: {bname}"),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        ui_state.checkpoint();
+                                                        let mut route = current_sc
+                                                            .clone()
+                                                            .unwrap_or_else(|| {
+                                                                SidechainRoute::new(src, eff_target)
+                                                            });
+                                                        route.source = src;
+                                                        let _ = routing::set_sidechain(
+                                                            &mut ui_state.project,
+                                                            route,
+                                                        );
+                                                        ui_state.project_changed();
+                                                        actions.push(UiAction::ProjectChanged);
+                                                    }
+                                                }
+                                            });
+                                        if let Some(mut route) = current_sc {
+                                            let is_pre = route.tap == SendTap::PreFader;
+                                            if theme::active_pill_button(
+                                                ui,
+                                                if is_pre { "Pre" } else { "Post" },
+                                                is_pre,
+                                                20.0,
+                                            )
+                                            .on_hover_text("Toggle Pre/Post-fader sidechain tap")
+                                            .clicked()
+                                            {
+                                                ui_state.checkpoint();
+                                                route.tap = if is_pre {
+                                                    SendTap::PostFader
+                                                } else {
+                                                    SendTap::PreFader
+                                                };
+                                                let _ = routing::set_sidechain(
+                                                    &mut ui_state.project,
+                                                    route,
+                                                );
+                                                ui_state.project_changed();
+                                                actions.push(UiAction::ProjectChanged);
+                                            }
+                                        }
+                                    });
                                 }
                             });
                         });
@@ -4044,6 +4324,50 @@ fn show_song_tab(
                             });
                         }
                     });
+                    ui.add_space(4.0);
+                    egui::Grid::new(("sec_design_sliders", sec_id))
+                        .num_columns(4)
+                        .spacing([8.0, 4.0])
+                        .show(ui, |ui| {
+                            ui.label(theme::text_semibold("Tension:", 10.5, theme::TEXT_MUTED));
+                            changed |= ui
+                                .add(egui::Slider::new(&mut sec.design.tension, 0.0..=1.0).max_decimals(2))
+                                .changed();
+                            ui.label(theme::text_semibold("Complexity:", 10.5, theme::TEXT_MUTED));
+                            changed |= ui
+                                .add(egui::Slider::new(&mut sec.design.complexity, 0.0..=1.0).max_decimals(2))
+                                .changed();
+                            ui.end_row();
+
+                            ui.label(theme::text_semibold("Familiarity:", 10.5, theme::TEXT_MUTED));
+                            changed |= ui
+                                .add(
+                                    egui::Slider::new(&mut sec.design.harmonic_familiarity, 0.0..=1.0)
+                                        .max_decimals(2),
+                                )
+                                .changed();
+                            ui.label(theme::text_semibold("Bass Act.:", 10.5, theme::TEXT_MUTED));
+                            changed |= ui
+                                .add(
+                                    egui::Slider::new(&mut sec.design.bass_activity, 0.0..=1.0)
+                                        .max_decimals(2),
+                                )
+                                .changed();
+                            ui.end_row();
+
+                            ui.label(theme::text_semibold("Drum Act.:", 10.5, theme::TEXT_MUTED));
+                            changed |= ui
+                                .add(
+                                    egui::Slider::new(&mut sec.design.drum_activity, 0.0..=1.0)
+                                        .max_decimals(2),
+                                )
+                                .changed();
+                            ui.label(theme::text_semibold("Seed:", 10.5, theme::TEXT_MUTED));
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut sec.design.seed).speed(1))
+                                .changed();
+                            ui.end_row();
+                        });
                 });
                 if changed {
                     ui_state.checkpoint();
@@ -4142,6 +4466,9 @@ fn show_rhythm_tab(
         }
         if theme::outline_button(ui, "Reset Calibration", 24.0).clicked() {
             actions.push(UiAction::ResetDrumCalibration);
+        }
+        if theme::outline_button(ui, "Reset Rhythm Edits", 24.0).clicked() {
+            actions.push(UiAction::ResetRhythmEdits);
         }
     });
 

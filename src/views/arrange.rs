@@ -173,6 +173,28 @@ pub fn show(
                         ui_state.project_changed();
                         actions.push(UiAction::ProjectChanged);
                     }
+                    if toolbar_pill(ui, "+ Idea", false)
+                        .on_hover_text("Add new Idea scratchpad track")
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        let id = ui_state.project.add_track(TrackKind::Idea);
+                        ui_state.select_track(id);
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                    }
+                    let has_ideas = ui_state
+                        .project
+                        .tracks
+                        .iter()
+                        .any(|t| t.kind == TrackKind::Idea);
+                    if (is_ideas || has_ideas)
+                        && toolbar_pill(ui, "Fuse Ideas", false)
+                            .on_hover_text("Analyze & fuse layered Idea tracks into harmony, bass, and melody")
+                            .clicked()
+                    {
+                        actions.push(UiAction::AnalyzeIdeaStack);
+                    }
                     if toolbar_pill(ui, "+ Section", false)
                         .on_hover_text("Add a 4-bar song section")
                         .clicked()
@@ -983,7 +1005,11 @@ pub fn show(
                                 ACCENT_PURPLE,
                                 Color32::from_rgb(237, 233, 254),
                                 ACCENT_PURPLE,
-                                "MIDI",
+                                if track.external_drum_pad.is_some() {
+                                    "PAD"
+                                } else {
+                                    "MIDI"
+                                },
                             ),
                             TrackKind::Audio => (
                                 ACCENT_CYAN,
@@ -1909,6 +1935,14 @@ fn lane_context_menu(
         if ui.button("Add New Audio Track").clicked() {
             ui_state.checkpoint();
             let id = ui_state.project.add_track(TrackKind::Audio);
+            ui_state.select_track(id);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if ui.button("Add New Idea Track").clicked() {
+            ui_state.checkpoint();
+            let id = ui_state.project.add_track(TrackKind::Idea);
             ui_state.select_track(id);
             ui_state.project_changed();
             actions.push(UiAction::ProjectChanged);

@@ -341,6 +341,51 @@ pub fn show(
                     draw_lcd_transport_pill(ui_state, ui, audio, actions);
                 }
 
+                if audio.count_in_beats_remaining > 0.0 {
+                    let (ci_r, _) = ui.allocate_exact_size(Vec2::new(82.0, 24.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        ci_r,
+                        CornerRadius::same(12),
+                        Color32::from_rgb(254, 243, 199),
+                    );
+                    ui.painter().rect_stroke(
+                        ci_r,
+                        CornerRadius::same(12),
+                        Stroke::new(1.0_f32, theme::ACCENT_AMBER),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        ci_r.center(),
+                        Align2::CENTER_CENTER,
+                        format!("COUNT-IN {:.0}", audio.count_in_beats_remaining.ceil()),
+                        theme::font_semibold(10.0),
+                        theme::ACCENT_AMBER,
+                    );
+                }
+
+                if audio.low_latency_recording_active {
+                    let ll_txt = format!("LL REC ({})", audio.low_latency_bypassed_effects.len());
+                    let (ll_r, ll_resp) =
+                        ui.allocate_exact_size(Vec2::new(78.0, 24.0), Sense::hover());
+                    ui.painter().rect_filled(ll_r, CornerRadius::same(12), ACCENT_BLUE_SOFT);
+                    ui.painter().rect_stroke(
+                        ll_r,
+                        CornerRadius::same(12),
+                        Stroke::new(1.0_f32, ACCENT_BLUE),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        ll_r.center(),
+                        Align2::CENTER_CENTER,
+                        &ll_txt,
+                        theme::font_semibold(10.0),
+                        ACCENT_BLUE,
+                    );
+                    ll_resp.on_hover_text(
+                        "Auto low-latency recording active — high-latency effects temporarily bypassed",
+                    );
+                }
+
                 // Loop Toggle Pill
                 let loop_active = ui_state.project.loop_region.is_some();
                 let loop_resp =
@@ -429,6 +474,18 @@ pub fn show(
                         }
                     }
                 });
+
+                // Panic / All Notes Off Pill
+                if small_icon_pill(
+                    ui,
+                    icons::SPEAKER_SLASH,
+                    false,
+                    "Panic · All Notes Off (Esc)",
+                )
+                .clicked()
+                {
+                    actions.push(UiAction::Panic);
+                }
 
                 // ── RIGHT CLUSTER: Export | Settings | Help | Layout Toggles | Undo/Redo | AI Tools | CPU/RAM ──
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {

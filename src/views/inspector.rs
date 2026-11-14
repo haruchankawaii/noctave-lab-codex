@@ -718,6 +718,75 @@ fn show_routing_tab(
             }
         }
     }
+
+    ui.add_space(12.0);
+    ui.label(theme::text_semibold("SIDECHAIN ROUTES", 10.5, TEXT_FAINT));
+    ui.add_space(6.0);
+    let sidechains: Vec<routing::SidechainRoute> = ui_state
+        .project
+        .routing
+        .sidechains
+        .iter()
+        .filter(|r| r.source == node || r.target.node == node)
+        .cloned()
+        .collect();
+    if sidechains.is_empty() {
+        ui.label(theme::text_regular(
+            "No active sidechain routes connected to this channel.",
+            11.5,
+            TEXT_MUTED,
+        ));
+    } else {
+        for sc in sidechains {
+            let src_name = super::mixer_node_label(&ui_state.project, sc.source);
+            let dst_name = super::mixer_node_label(&ui_state.project, sc.target.node);
+            let fx_name = match sc.target.node {
+                MixerNode::Track(id) => ui_state
+                    .project
+                    .find_track(id)
+                    .and_then(|t| t.effects.iter().find(|e| e.id == sc.target.effect))
+                    .map(super::effect_short_name)
+                    .unwrap_or_else(|| "Effect".to_string()),
+                MixerNode::Bus(id) => ui_state
+                    .project
+                    .routing
+                    .find_bus(id)
+                    .and_then(|b| b.effects.iter().find(|e| e.id == sc.target.effect))
+                    .map(super::effect_short_name)
+                    .unwrap_or_else(|| "Effect".to_string()),
+                MixerNode::Master => ui_state
+                    .project
+                    .master_effects
+                    .iter()
+                    .find(|e| e.id == sc.target.effect)
+                    .map(super::effect_short_name)
+                    .unwrap_or_else(|| "Effect".to_string()),
+            };
+            egui::Frame::NONE
+                .fill(SURFACE_SUBTLE)
+                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(theme::text_semibold(
+                            format!("{src_name} -> {dst_name} ({fx_name})"),
+                            11.5,
+                            TEXT_PRIMARY,
+                        ));
+                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Remove").clicked() {
+                                ui_state.checkpoint();
+                                let _ = routing::remove_sidechain(&mut ui_state.project, sc.id);
+                                ui_state.project_changed();
+                                actions.push(UiAction::ProjectChanged);
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+        }
+    }
 }
 
 fn insert_effect_row(

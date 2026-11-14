@@ -677,6 +677,9 @@ fn show_separation_modal(
                 if theme::outline_button(ui, "Choose Audio File...", 28.0).clicked() && !busy {
                     actions.push(UiAction::ChooseSeparationAudio);
                 }
+                if theme::outline_button(ui, "Import Existing Results...", 28.0).clicked() && !busy {
+                    actions.push(UiAction::ImportSeparationResults);
+                }
                 if let Some(name) = &audio.separation.chosen_file_name {
                     ui.label(theme::text_semibold(name, 12.0, ACCENT_BLUE));
                 } else if let Some(cid) = ui_state.separation_dialog.source_clip {

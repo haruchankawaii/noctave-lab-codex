@@ -928,10 +928,9 @@ pub fn apply_library_payload_to_track(
     actions: &mut Vec<UiAction>,
 ) {
     ui_state.select_track(track_id);
-    let is_midi = ui_state
-        .project
-        .find_track(track_id)
-        .is_some_and(|t| t.kind == TrackKind::Midi);
+    let track_kind = ui_state.project.find_track(track_id).map(|t| t.kind);
+    let is_midi = track_kind == Some(TrackKind::Midi);
+    let is_idea = track_kind == Some(TrackKind::Idea);
     match payload {
         LibraryDragPayload::NativeSynth => {
             if is_midi {
@@ -975,14 +974,23 @@ pub fn apply_library_payload_to_track(
                     track: track_id,
                     plugin,
                 });
+                ui_state.show_bottom_dock = true;
+                ui_state.bottom_tab = BottomTab::Instrumen;
+            } else if is_idea {
+                actions.push(UiAction::AddIdeaPreviewInstrument {
+                    idea: track_id,
+                    plugin,
+                });
+                ui_state.show_bottom_dock = true;
+                ui_state.bottom_tab = BottomTab::Clip;
             } else {
                 ui_state.status_toast =
-                    "Instruments can only be dropped onto MIDI tracks. Created a new MIDI track instead."
+                    "Instruments can only be dropped onto MIDI or Idea tracks. Created a new MIDI track instead."
                         .to_string();
                 actions.push(UiAction::AddInstrumentTrack { plugin });
+                ui_state.show_bottom_dock = true;
+                ui_state.bottom_tab = BottomTab::Instrumen;
             }
-            ui_state.show_bottom_dock = true;
-            ui_state.bottom_tab = BottomTab::Instrumen;
         }
         LibraryDragPayload::NativeEffect(kind) => {
             add_native_effect(ui_state, MixerNode::Track(track_id), kind, actions);
