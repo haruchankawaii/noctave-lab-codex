@@ -19,10 +19,15 @@ pub fn show(
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    egui::SidePanel::right("inspector_panel")
-        .default_width(252.0)
-        .width_range(195.0..=450.0)
-        .resizable(true)
+    let width_id = egui::Id::new("inspector_panel_width");
+    let mut panel_w = ctx
+        .data(|d| d.get_temp::<f32>(width_id))
+        .unwrap_or(252.0)
+        .clamp(180.0, 450.0);
+
+    let panel_resp = egui::SidePanel::right("inspector_panel")
+        .exact_width(panel_w)
+        .resizable(false)
         .frame(
             egui::Frame::NONE
                 .fill(SURFACE_WHITE)
@@ -30,6 +35,10 @@ pub fn show(
                 .inner_margin(Margin::symmetric(12, 12)),
         )
         .show(ctx, |ui| {
+            let inner_w = (panel_w - 24.0).max(150.0);
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+
             let node = super::active_mixer_node(ui_state);
             let header_tag = match node {
                 MixerNode::Track(_) => "TRACK INSPECTOR",
@@ -65,6 +74,7 @@ pub fn show(
                     if let Some(tr) = ui_state.project.find_track_mut(id) {
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut tr.name)
+                                .desired_width((inner_w - 4.0).max(80.0))
                                 .frame(false)
                                 .font(theme::font_bold(18.0))
                                 .text_color(TEXT_PRIMARY),
@@ -79,6 +89,7 @@ pub fn show(
                     if let Some(bus) = ui_state.project.routing.find_bus_mut(id) {
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut bus.name)
+                                .desired_width((inner_w - 4.0).max(80.0))
                                 .frame(false)
                                 .font(theme::font_bold(18.0))
                                 .text_color(TEXT_PRIMARY),
@@ -123,6 +134,38 @@ pub fn show(
                     KanalTab::Efek => show_effects_tab(ui_state, ui, audio, actions, node),
                     KanalTab::Routing => show_routing_tab(ui_state, ui, actions, node),
                 });
+        });
+
+    let panel_rect = panel_resp.response.rect;
+    let handle_pos = Pos2::new(panel_rect.left() - 4.0, panel_rect.top());
+    egui::Area::new(egui::Id::new("inspector_resize_handle_area"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(handle_pos)
+        .show(ctx, |ui| {
+            let (hrect, hresp) = ui.allocate_exact_size(
+                Vec2::new(8.0, panel_rect.height().max(40.0)),
+                Sense::click_and_drag(),
+            );
+            if hresp.hovered() || hresp.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(hrect.center().x, hrect.top()),
+                        Pos2::new(hrect.center().x, hrect.bottom()),
+                    ],
+                    Stroke::new(2.0, ACCENT_BLUE),
+                );
+            }
+            if hresp.dragged() {
+                if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
+                    panel_w = (panel_rect.right() - pos.x).clamp(180.0, 450.0);
+                    ctx.data_mut(|d| d.insert_temp(width_id, panel_w));
+                    ctx.request_repaint();
+                }
+            }
+            if hresp.double_clicked() {
+                ctx.data_mut(|d| d.insert_temp(width_id, 252.0_f32));
+            }
         });
 }
 

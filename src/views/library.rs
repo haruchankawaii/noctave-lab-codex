@@ -20,10 +20,15 @@ pub fn show(
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    egui::SidePanel::left("library_panel")
-        .default_width(224.0)
-        .width_range(175.0..=420.0)
-        .resizable(true)
+    let width_id = egui::Id::new("library_panel_width");
+    let mut panel_w = ctx
+        .data(|d| d.get_temp::<f32>(width_id))
+        .unwrap_or(224.0)
+        .clamp(150.0, 420.0);
+
+    let panel_resp = egui::SidePanel::left("library_panel")
+        .exact_width(panel_w)
+        .resizable(false)
         .frame(
             egui::Frame::NONE
                 .fill(SURFACE_WHITE)
@@ -31,6 +36,10 @@ pub fn show(
                 .inner_margin(Margin::symmetric(12, 12)),
         )
         .show(ctx, |ui| {
+            let inner_w = (panel_w - 24.0).max(120.0);
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+
             // Header: Title + Scan VST3 + Add Folder + Collapse
             ui.horizontal(|ui| {
                 ui.label(theme::text_bold("Library", 14.5, TEXT_PRIMARY));
@@ -501,6 +510,39 @@ pub fn show(
                     ui.close();
                 }
             });
+        });
+
+    // Dedicated interactive resize handle on the right edge (prevents SidePanel min_rect snap-back)
+    let panel_rect = panel_resp.response.rect;
+    let handle_pos = Pos2::new(panel_rect.right() - 4.0, panel_rect.top());
+    egui::Area::new(egui::Id::new("library_resize_handle_area"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(handle_pos)
+        .show(ctx, |ui| {
+            let (hrect, hresp) = ui.allocate_exact_size(
+                Vec2::new(8.0, panel_rect.height().max(40.0)),
+                Sense::click_and_drag(),
+            );
+            if hresp.hovered() || hresp.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(hrect.center().x, hrect.top()),
+                        Pos2::new(hrect.center().x, hrect.bottom()),
+                    ],
+                    Stroke::new(2.0, ACCENT_BLUE),
+                );
+            }
+            if hresp.dragged() {
+                if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
+                    panel_w = (pos.x - panel_rect.left()).clamp(150.0, 420.0);
+                    ctx.data_mut(|d| d.insert_temp(width_id, panel_w));
+                    ctx.request_repaint();
+                }
+            }
+            if hresp.double_clicked() {
+                ctx.data_mut(|d| d.insert_temp(width_id, 224.0_f32));
+            }
         });
 }
 
