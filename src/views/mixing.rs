@@ -101,9 +101,6 @@ pub fn show(
 
                             let assist_resp = theme::primary_button(ui, "Mix assistant ▾", 30.0);
                             let assist_id = ui.make_persistent_id("mix_assistant_menu");
-                            if assist_resp.clicked() {
-                                egui::Popup::toggle_id(ui.ctx(), assist_id);
-                            }
                             egui::Popup::menu(&assist_resp).id(assist_id).show(|ui| {
                                 ui.set_min_width(195.0);
                                 if ui.button("Mix Assistant Analysis...").clicked() {
@@ -616,9 +613,11 @@ fn draw_strip_shell(
                     let pop_id = ui.make_persistent_id(("mix_add_fx", node));
                     if add_resp.clicked() {
                         clicked_strip = true;
-                        egui::Popup::toggle_id(ui.ctx(), pop_id);
                     }
-                    egui::Popup::menu(&add_resp).id(pop_id).show(|ui| {
+                    egui::Popup::menu(&add_resp)
+                        .id(pop_id)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
                         ui.set_min_width(200.0);
                         egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                             ui.label(theme::text_semibold("Audio FX", 10.5, TEXT_MUTED));
@@ -995,9 +994,6 @@ fn draw_strip_shell(
 
             if let Some((cur_dest, _)) = output_info {
                 let route_pop = ui.make_persistent_id(("mix_route_pop", node));
-                if out_resp.clicked() {
-                    egui::Popup::toggle_id(ui.ctx(), route_pop);
-                }
                 egui::Popup::menu(&out_resp).id(route_pop).show(|ui| {
                     let buses = ui_state.project.routing.buses.clone();
                     if ui

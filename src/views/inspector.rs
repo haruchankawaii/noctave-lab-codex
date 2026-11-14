@@ -202,10 +202,10 @@ fn show_channel_tab(
                 .to_string();
             let inst_resp = theme::dropdown_box(ui, &inst_label, w, 34.0);
             let inst_pop = ui.make_persistent_id(("insp_inst_menu", track_id));
-            if inst_resp.clicked() {
-                egui::Popup::toggle_id(ui.ctx(), inst_pop);
-            }
-            egui::Popup::menu(&inst_resp).id(inst_pop).show(|ui| {
+            egui::Popup::menu(&inst_resp)
+                .id(inst_pop)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
                 ui.set_min_width(210.0);
                 if track.has_instrument() {
                     if ui.button("Open Instrument in Dock").clicked() {
@@ -268,9 +268,6 @@ fn show_channel_tab(
             let cur_in = track.audio_input.unwrap_or_default();
             let in_resp = theme::dropdown_box(ui, input_label(cur_in), w, 34.0);
             let in_pop = ui.make_persistent_id(("insp_input_menu", track_id));
-            if in_resp.clicked() {
-                egui::Popup::toggle_id(ui.ctx(), in_pop);
-            }
             egui::Popup::menu(&in_resp).id(in_pop).show(|ui| {
                 for src in [
                     AudioInputSource::Mono1,
@@ -306,9 +303,6 @@ fn show_channel_tab(
         let out_str = destination_label(&ui_state.project.routing.buses, current_out);
         let out_resp = theme::dropdown_box(ui, &out_str, w, 34.0);
         let out_pop = ui.make_persistent_id(("insp_out_menu", node));
-        if out_resp.clicked() {
-            egui::Popup::toggle_id(ui.ctx(), out_pop);
-        }
         egui::Popup::menu(&out_resp).id(out_pop).show(|ui| {
             let buses = ui_state.project.routing.buses.clone();
             if ui
@@ -398,9 +392,6 @@ fn show_channel_tab(
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 let add_send_id = ui.make_persistent_id(("insp_add_send", node));
                 let add_send_resp = theme::outline_button(ui, "+ Send", 22.0);
-                if add_send_resp.clicked() {
-                    egui::Popup::toggle_id(ui.ctx(), add_send_id);
-                }
                 egui::Popup::menu(&add_send_resp).id(add_send_id).show(|ui| {
                     let buses = ui_state.project.routing.buses.clone();
                     if buses.is_empty() {
@@ -506,9 +497,6 @@ fn show_channel_tab(
     ui.add_space(6.0);
     let add_resp = theme::dashed_add_button(ui, "Add effect", w, 38.0);
     let add_id = ui.make_persistent_id(("insp_add_fx_btn", node));
-    if add_resp.clicked() {
-        egui::Popup::toggle_id(ui.ctx(), add_id);
-    }
     add_effect_popup(ui_state, &add_resp, add_id, audio, actions, node);
 }
 
@@ -546,9 +534,6 @@ fn show_effects_tab(
     ui.add_space(6.0);
     let add_resp = theme::dashed_add_button(ui, "Add effect", w, 38.0);
     let add_id = ui.make_persistent_id(("insp_fx_tab_add", node));
-    if add_resp.clicked() {
-        egui::Popup::toggle_id(ui.ctx(), add_id);
-    }
     add_effect_popup(ui_state, &add_resp, add_id, audio, actions, node);
 }
 
@@ -570,9 +555,6 @@ fn show_routing_tab(
         let out_str = destination_label(&ui_state.project.routing.buses, current_out);
         let out_resp = theme::dropdown_box(ui, &out_str, w, 34.0);
         let pop_id = ui.make_persistent_id(("insp_route_out", node));
-        if out_resp.clicked() {
-            egui::Popup::toggle_id(ui.ctx(), pop_id);
-        }
         egui::Popup::menu(&out_resp).id(pop_id).show(|ui| {
             let buses = ui_state.project.routing.buses.clone();
             if ui
@@ -806,7 +788,10 @@ fn add_effect_popup(
     actions: &mut Vec<UiAction>,
     node: MixerNode,
 ) {
-    egui::Popup::menu(anchor).id(pop_id).show(|ui| {
+    egui::Popup::menu(anchor)
+        .id(pop_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
         ui.set_min_width(210.0);
         ui.label(theme::text_semibold("Built-in Audio FX", 10.5, TEXT_MUTED));
         egui::ScrollArea::vertical()

@@ -90,9 +90,6 @@ pub fn show(
                         .on_hover_text("Project menu (New, Open, Save, Import, VST3 Scan)");
 
                     let file_id = ui.make_persistent_id("top_project_menu");
-                    if file_resp.clicked() {
-                        egui::Popup::toggle_id(ui.ctx(), file_id);
-                    }
                     egui::Popup::menu(&file_resp).id(file_id).show(|ui| {
                         ui.set_min_width(210.0);
                         if ui.button("New Project").clicked() {
@@ -360,10 +357,14 @@ pub fn show(
                     ui_state.project_changed();
                     actions.push(UiAction::ProjectChanged);
                 }
-                if loop_resp.secondary_clicked() {
-                    egui::Popup::toggle_id(ui.ctx(), loop_menu_id);
-                }
-                egui::Popup::menu(&loop_resp).id(loop_menu_id).show(|ui| {
+                egui::Popup::menu(&loop_resp)
+                    .id(loop_menu_id)
+                    .open_memory(
+                        loop_resp
+                            .secondary_clicked()
+                            .then_some(egui::SetOpenCommand::Toggle),
+                    )
+                    .show(|ui| {
                     let bpb = ui_state.project.beats_per_bar().max(1.0);
                     for bars in [2.0, 4.0, 8.0, 16.0] {
                         if ui.button(format!("Loop {bars:.0} Bars")).clicked() {
@@ -406,10 +407,14 @@ pub fn show(
                 if snap_resp.clicked() {
                     ui_state.snap_enabled = !ui_state.snap_enabled;
                 }
-                if snap_resp.secondary_clicked() {
-                    egui::Popup::toggle_id(ui.ctx(), snap_menu_id);
-                }
-                egui::Popup::menu(&snap_resp).id(snap_menu_id).show(|ui| {
+                egui::Popup::menu(&snap_resp)
+                    .id(snap_menu_id)
+                    .open_memory(
+                        snap_resp
+                            .secondary_clicked()
+                            .then_some(egui::SetOpenCommand::Toggle),
+                    )
+                    .show(|ui| {
                     for (beats, label) in [(1.0, "1/4"), (0.5, "1/8"), (0.25, "1/16"), (0.125, "1/32")] {
                         if ui
                             .selectable_label(
@@ -438,9 +443,6 @@ pub fn show(
                     let export_resp = sky_export_button(ui, &export_label, 86.0, 32.0)
                         .on_hover_text("Export Master Mix, Stems, MIDI, or Project");
                     let export_id = ui.make_persistent_id("top_export_menu");
-                    if export_resp.clicked() {
-                        egui::Popup::toggle_id(ui.ctx(), export_id);
-                    }
                     egui::Popup::menu(&export_resp).id(export_id).show(|ui| {
                         ui.set_min_width(210.0);
                         if audio.export_pending {
@@ -575,9 +577,6 @@ pub fn show(
                     let tools_resp = magic_wand_pill(ui, ui_state.assistant_modal != AssistantModal::None)
                         .on_hover_text("AI Assistants & Studio Tools");
                     let tools_id = ui.make_persistent_id("top_ai_tools_menu");
-                    if tools_resp.clicked() {
-                        egui::Popup::toggle_id(ui.ctx(), tools_id);
-                    }
                     egui::Popup::menu(&tools_resp).id(tools_id).show(|ui| {
                         ui.set_min_width(210.0);
                         ui.label(theme::text_semibold("COMPOSING GENERATORS", 10.0, TEXT_FAINT));
@@ -780,7 +779,8 @@ fn draw_lcd_transport_pill(
                     });
 
                 // Editable Time Signature Pill ("4/4", "1/4", "6/8", etc.)
-                let meter_w = (meter_str.len() as f32 * 7.5 + 14.0).max(38.0);
+                let meter_display = format!("{meter_str} ▾");
+                let meter_w = (meter_display.len() as f32 * 6.8 + 14.0).max(46.0);
                 let (meter_rect, meter_resp) =
                     ui.allocate_exact_size(Vec2::new(meter_w, 24.0), Sense::click());
                 ui.painter().rect_filled(
@@ -797,7 +797,7 @@ fn draw_lcd_transport_pill(
                 ui.painter().text(
                     meter_rect.center(),
                     Align2::CENTER_CENTER,
-                    &meter_str,
+                    &meter_display,
                     theme::font_mono(11.5),
                     SKY_TEXT,
                 );
@@ -806,9 +806,11 @@ fn draw_lcd_transport_pill(
                 let meter_draft_id = ui.make_persistent_id("top_meter_draft");
                 if meter_resp.clicked() {
                     ui.data_mut(|d| d.insert_temp(meter_draft_id, meter_str.clone()));
-                    egui::Popup::toggle_id(ui.ctx(), meter_id);
                 }
-                egui::Popup::menu(&meter_resp).id(meter_id).show(|ui| {
+                egui::Popup::menu(&meter_resp)
+                    .id(meter_id)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
                     ui.set_min_width(220.0);
                     ui.label(theme::text_semibold("Time Signature", 11.5, TEXT_PRIMARY));
                     ui.add_space(4.0);
@@ -935,10 +937,10 @@ fn draw_lcd_transport_pill(
                 );
                 let key_resp = key_resp.on_hover_text("Click to change project key signature");
                 let key_id = ui.make_persistent_id("top_key_menu");
-                if key_resp.clicked() {
-                    egui::Popup::toggle_id(ui.ctx(), key_id);
-                }
-                egui::Popup::menu(&key_resp).id(key_id).show(|ui| {
+                egui::Popup::menu(&key_resp)
+                    .id(key_id)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
                     ui.label(theme::text_semibold("Root Note", 10.5, TEXT_MUTED));
                     ui.horizontal_wrapped(|ui| {
                         ui.set_max_width(190.0);
@@ -992,18 +994,48 @@ fn parse_time_signature(input: &str) -> Option<[u8; 2]> {
 }
 
 fn apply_time_signature(ui_state: &mut DawUi, sig: [u8; 2], actions: &mut Vec<UiAction>) {
+    if ui_state.project.time_signature == sig {
+        return;
+    }
     ui_state.checkpoint();
     let old_bpb = ui_state.project.beats_per_bar().max(0.25);
     ui_state.project.time_signature = sig;
     let new_bpb = ui_state.project.beats_per_bar().max(0.25);
+    let ratio = new_bpb / old_bpb;
     let beat_unit = 4.0 / f64::from(sig[1].max(1));
     ui_state.snap_beats = beat_unit.clamp(0.125, 1.0);
-    if let Some([ls, le]) = ui_state.project.loop_region {
-        let old_bars = ((le - ls) / old_bpb).round().max(1.0);
-        if ((le - ls) - old_bars * old_bpb).abs() < 0.01 {
-            ui_state.project.loop_region = Some([ls, ls + old_bars * new_bpb]);
+    ui_state.quantize_grid = ui_state.quantize_grid.min(beat_unit).max(0.125);
+
+    if (ratio - 1.0).abs() > 1e-6 {
+        for sec in &mut ui_state.project.sections {
+            sec.start_beat = (sec.start_beat * ratio * 4.0).round() / 4.0;
+            sec.length_beats = ((sec.length_beats * ratio * 4.0).round() / 4.0).max(beat_unit);
+        }
+        for ev in &mut ui_state.project.harmony {
+            ev.start_beat = (ev.start_beat * ratio * 4.0).round() / 4.0;
+            ev.length_beats = ((ev.length_beats * ratio * 4.0).round() / 4.0).max(beat_unit);
+        }
+        for tr in &mut ui_state.project.tracks {
+            tr.render_cache = None;
+            for clip in &mut tr.clips {
+                clip.start_beat = (clip.start_beat * ratio * 4.0).round() / 4.0;
+                clip.length_beats =
+                    ((clip.length_beats * ratio * 4.0).round() / 4.0).max(beat_unit);
+                if let crate::model::ClipContent::Midi { notes } = &mut clip.content {
+                    for note in notes.iter_mut() {
+                        note.start_beat = (note.start_beat * ratio).max(0.0);
+                        note.length_beats = (note.length_beats * ratio).max(0.0625);
+                    }
+                }
+            }
+        }
+        if let Some([ls, le]) = ui_state.project.loop_region {
+            let new_ls = (ls * ratio * 4.0).round() / 4.0;
+            let new_le = ((le * ratio * 4.0).round() / 4.0).max(new_ls + new_bpb);
+            ui_state.project.loop_region = Some([new_ls, new_le]);
         }
     }
+
     ui_state.project_changed();
     actions.push(UiAction::ProjectChanged);
 }

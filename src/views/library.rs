@@ -474,9 +474,6 @@ pub fn show(
                 TEXT_MUTED,
             );
             let drop_id = ui.make_persistent_id("lib_drop_target_menu");
-            if drop_resp.clicked() {
-                egui::Popup::toggle_id(ui.ctx(), drop_id);
-            }
             egui::Popup::menu(&drop_resp).id(drop_id).show(|ui| {
                 if ui.button("Add Empty MIDI Track").clicked() {
                     ui_state.checkpoint();

@@ -2137,16 +2137,10 @@ fn show_effect_tab(
 
         let add_resp = theme::outline_button(ui, "+ Add Effect", 26.0);
         let add_pop = ui.make_persistent_id(("dock_add_fx_top", node));
-        if add_resp.clicked() {
-            egui::Popup::toggle_id(ui.ctx(), add_pop);
-        }
         fx_add_popup_menu(ui_state, &add_resp, add_pop, audio, actions, node);
 
         let guitar_resp = theme::outline_button(ui, "Guitar tone", 26.0);
         let guitar_pop = ui.make_persistent_id(("dock_guitar_tone_menu", node));
-        if guitar_resp.clicked() {
-            egui::Popup::toggle_id(ui.ctx(), guitar_pop);
-        }
         egui::Popup::menu(&guitar_resp).id(guitar_pop).show(|ui| {
             ui.set_min_width(225.0);
             ui.label(theme::text_semibold("Guitar Tone Chains", 10.5, theme::TEXT_MUTED));
@@ -2276,7 +2270,6 @@ fn show_effect_tab(
                                     let menu_id = ui.make_persistent_id(("fx_card_dots", eff_id));
                                     if dots_resp.clicked() {
                                         ui_state.select_effect(node, eff_id);
-                                        egui::Popup::toggle_id(ui.ctx(), menu_id);
                                     }
                                     egui::Popup::menu(&dots_resp).id(menu_id).show(|ui| {
                                         ui.set_min_width(175.0);
@@ -2483,9 +2476,6 @@ fn show_effect_tab(
                     },
                 );
                 let drop_pop = ui.make_persistent_id(("dock_drop_fx", node));
-                if drop_resp.clicked() {
-                    egui::Popup::toggle_id(ui.ctx(), drop_pop);
-                }
                 fx_add_popup_menu(ui_state, &drop_resp, drop_pop, audio, actions, node);
             });
         });
@@ -2579,7 +2569,10 @@ fn fx_add_popup_menu(
     actions: &mut Vec<UiAction>,
     node: MixerNode,
 ) {
-    egui::Popup::menu(anchor).id(pop_id).show(|ui| {
+    egui::Popup::menu(anchor)
+        .id(pop_id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
         ui.set_min_width(215.0);
         egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
             ui.label(theme::text_semibold("Built-in Audio FX", 10.5, theme::TEXT_MUTED));

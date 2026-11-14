@@ -142,9 +142,6 @@ pub fn show(
 
                     let import_resp = toolbar_pill(ui, &format!("{} Import ▾", icons::FOLDER_OPEN), false);
                     let import_id = ui.make_persistent_id("arr_import_menu");
-                    if import_resp.clicked() {
-                        egui::Popup::toggle_id(ui.ctx(), import_id);
-                    }
                     egui::Popup::menu(&import_resp).id(import_id).show(|ui| {
                         if ui.button("Import Audio (WAV)...").clicked() {
                             actions.push(UiAction::ImportAudio);
