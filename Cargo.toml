@@ -1,0 +1,42 @@
+[package]
+name = "noctave-lab"
+version = "0.30.0"
+edition = "2024"
+description = "Native recording and composition workspace (working title)"
+
+[dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wgpu", "x11", "wayland"] }
+egui = "0.33.3"
+cpal = { version = "0.16.0", path = "vendor/cpal", features = ["asio"] }
+rtrb = "0.3.2"
+crossbeam-channel = "0.5"
+hound = "3.5"
+midir = "0.10"
+midly = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+rfd = "0.15"
+vst3-host = { version = "0.9.0", path = "vendor/vst3-host", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# Keep the Windows UI off the OpenGL driver. eframe does not enable native wgpu backends itself.
+# Keep Cargo.lock: gpu-allocator must use windows 0.58 with wgpu-hal, while CPAL keeps 0.54.
+wgpu = { version = "27.0.1", default-features = false, features = ["dx12", "wgsl"] }
+
+[features]
+ui-screenshot = ["dep:image"]
+
+[dev-dependencies]
+tempfile = "3"
+
+[patch.crates-io]
+asio-sys = { path = "vendor/asio-sys" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

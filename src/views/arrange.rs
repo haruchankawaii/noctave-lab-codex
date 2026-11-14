@@ -1,0 +1,2082 @@
+use crate::model::{Clip, SongSection, Track, TrackKind};
+use crate::phosphor::regular as icons;
+use crate::theme::{
+    self, ACCENT_AMBER, ACCENT_BLUE, ACCENT_BLUE_BORDER, ACCENT_BLUE_SOFT, ACCENT_CYAN,
+    ACCENT_PURPLE, BORDER_STRONG, BORDER_SUBTLE, PLAYHEAD_RED, SURFACE_MUTED, SURFACE_SUBTLE,
+    SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+};
+use crate::ui::{AudioView, BottomTab, DawUi, TimelineTool, UiAction, WorkspaceTab};
+use crate::widgets;
+use eframe::egui::{
+    self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+};
+use uuid::Uuid;
+
+#[derive(Clone, Debug)]
+enum TimelineDragKind {
+    ClipMove {
+        clip_id: Uuid,
+        track_id: Uuid,
+        grab_offset_beats: f64,
+    },
+    ClipResizeRight {
+        clip_id: Uuid,
+        anchor_start: f64,
+    },
+    ClipResizeLeft {
+        clip_id: Uuid,
+        anchor_end: f64,
+    },
+    SectionMove {
+        sec_id: Uuid,
+        grab_offset_beats: f64,
+    },
+    SectionResizeRight {
+        sec_id: Uuid,
+        anchor_start: f64,
+    },
+    SectionResizeLeft {
+        sec_id: Uuid,
+        anchor_end: f64,
+    },
+    HarmonyMove {
+        ev_id: Uuid,
+        grab_offset_beats: f64,
+    },
+    HarmonyResizeRight {
+        ev_id: Uuid,
+        anchor_start: f64,
+    },
+    HarmonyResizeLeft {
+        ev_id: Uuid,
+        anchor_end: f64,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TrackResizeDrag {
+    track_id: Uuid,
+    start_h: f32,
+    start_y: f32,
+}
+
+pub fn show(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    audio: &AudioView,
+    actions: &mut Vec<UiAction>,
+) {
+    let bpb = ui_state.project.beats_per_bar().max(0.25);
+    let ppb = ui_state.pixels_per_beat.clamp(12.0, 96.0);
+    let project_end = ui_state.project.duration_beats().max(bpb * 8.0);
+    let total_bars = ((project_end / bpb).ceil() as usize + 4).max(12);
+    let total_beats = total_bars as f64 * bpb;
+    let is_ideas = ui_state.workspace == WorkspaceTab::Ideas;
+
+    theme::main_card_frame()
+        .inner_margin(Margin::ZERO)
+        .show(ui, |ui| {
+            // ── 1. Top Arrange Toolbar (34px, clean segmented controls) ──
+            let card_w = ui.available_width();
+            let (tb_rect, _) = ui.allocate_exact_size(Vec2::new(card_w, 38.0), Sense::hover());
+            ui.painter().rect_filled(
+                tb_rect,
+                CornerRadius {
+                    nw: 12,
+                    ne: 12,
+                    sw: 0,
+                    se: 0,
+                },
+                SURFACE_SUBTLE,
+            );
+            ui.painter().line_segment(
+                [tb_rect.left_bottom(), tb_rect.right_bottom()],
+                Stroke::new(1.0, BORDER_SUBTLE),
+            );
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(tb_rect.shrink2(Vec2::new(10.0, 5.0))), |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_height(28.0);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+
+                    // Pointer / Pencil segmented switcher
+                    egui::Frame::NONE
+                        .fill(SURFACE_WHITE)
+                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(Margin::same(2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                if tool_segment(
+                                    ui,
+                                    icons::CURSOR,
+                                    ui_state.timeline_tool == TimelineTool::Pointer,
+                                    "Pointer tool (Select / Move / Double-click to create MIDI clip)",
+                                )
+                                .clicked()
+                                {
+                                    ui_state.timeline_tool = TimelineTool::Pointer;
+                                }
+                                if tool_segment(
+                                    ui,
+                                    icons::PENCIL_SIMPLE,
+                                    ui_state.timeline_tool == TimelineTool::Pencil,
+                                    "Pencil tool (Click to create 1-bar MIDI clip)",
+                                )
+                                .clicked()
+                                {
+                                    ui_state.timeline_tool = TimelineTool::Pencil;
+                                }
+                            });
+                        });
+
+                    super::hairline_sep(ui);
+
+                    if toolbar_pill(ui, &format!("{} Harmony", icons::MUSIC_NOTES), ui_state.bottom_tab == BottomTab::Harmony && ui_state.show_bottom_dock).clicked() {
+                        ui_state.open_harmony();
+                    }
+                    if toolbar_pill(ui, "Chord map", ui_state.chord_map.open).clicked() {
+                        ui_state.chord_map.open = true;
+                    }
+
+                    let import_resp = toolbar_pill(ui, &format!("{} Import ▾", icons::FOLDER_OPEN), false);
+                    let import_id = ui.make_persistent_id("arr_import_menu");
+                    if import_resp.clicked() {
+                        egui::Popup::toggle_id(ui.ctx(), import_id);
+                    }
+                    egui::Popup::menu(&import_resp).id(import_id).show(|ui| {
+                        if ui.button("Import Audio (WAV)...").clicked() {
+                            actions.push(UiAction::ImportAudio);
+                            ui.close();
+                        }
+                        if ui.button("Import MIDI (.mid)...").clicked() {
+                            actions.push(UiAction::ImportMidi);
+                            ui.close();
+                        }
+                    });
+
+                    if toolbar_pill(ui, "+ MIDI", false)
+                        .on_hover_text("Add new MIDI track")
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        let id = ui_state.project.add_track(TrackKind::Midi);
+                        ui_state.select_track(id);
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                    }
+                    if toolbar_pill(ui, "+ Audio", false)
+                        .on_hover_text("Add new Audio track")
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        let id = ui_state.project.add_track(TrackKind::Audio);
+                        ui_state.select_track(id);
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                    }
+                    if toolbar_pill(ui, "+ Section", false)
+                        .on_hover_text("Add a 4-bar song section")
+                        .clicked()
+                    {
+                        add_new_section(ui_state, bpb * 4.0, None, actions);
+                    }
+
+                    // Right cluster: Zoom & Snap
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let snap_lbl = format!("{} {}", icons::MAGNET, snap_name(ui_state.snap_beats));
+                        if toolbar_pill(ui, &snap_lbl, ui_state.snap_enabled)
+                            .on_hover_text("Toggle timeline grid snap")
+                            .clicked()
+                        {
+                            ui_state.snap_enabled = !ui_state.snap_enabled;
+                        }
+                        if toolbar_pill(ui, "+", false).on_hover_text("Zoom in").clicked() {
+                            ui_state.pixels_per_beat = (ui_state.pixels_per_beat * 1.2).min(96.0);
+                        }
+                        ui.label(theme::text_mono(
+                            format!("{:.0}px", ppb),
+                            10.5,
+                            TEXT_MUTED,
+                        ));
+                        if toolbar_pill(ui, "−", false).on_hover_text("Zoom out").clicked() {
+                            ui_state.pixels_per_beat = (ui_state.pixels_per_beat / 1.2).max(12.0);
+                        }
+                    });
+                });
+            });
+
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+            // ── 2. Pinned Top (Ruler / Sections / Harmony) + Scrollable Tracks + Bottom Scrollbar ──
+            let visible_tracks: Vec<(usize, Track)> = ui_state
+                .project
+                .tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    if is_ideas {
+                        t.kind == TrackKind::Idea || t.idea_preview_owner.is_some()
+                    } else {
+                        t.kind != TrackKind::Idea
+                    }
+                })
+                .map(|(i, t)| (i, t.clone()))
+                .collect();
+
+            let header_w = 212.0_f32;
+            let ruler_h = 22.0_f32;
+            let sec_h = 23.0_f32;
+            let harm_h = 26.0_f32;
+            let default_track_h = 46.0_f32;
+            let min_track_h = 44.0_f32;
+            let max_track_h = 220.0_f32;
+            let scrollbar_h = 10.0_f32;
+
+            let heights_store_id = egui::Id::new("arrange_track_heights");
+            let mut track_heights: std::collections::HashMap<Uuid, f32> = ui
+                .data(|d| d.get_temp(heights_store_id))
+                .unwrap_or_default();
+
+            let total_tracks_h: f32 = if visible_tracks.is_empty() {
+                default_track_h
+            } else {
+                visible_tracks
+                    .iter()
+                    .map(|(_, t)| {
+                        track_heights
+                            .get(&t.id)
+                            .copied()
+                            .unwrap_or(default_track_h)
+                            .clamp(min_track_h, max_track_h)
+                    })
+                    .sum()
+            };
+
+            let remain_h = ui.available_height().max(ruler_h + sec_h + harm_h + min_track_h + scrollbar_h);
+            let tracks_view_h = (remain_h - ruler_h - sec_h - harm_h - scrollbar_h).max(min_track_h);
+            let max_vscroll = (total_tracks_h - tracks_view_h).max(0.0);
+
+            let vscroll_store_id = ui.make_persistent_id("arrange_tracks_vscroll_y");
+            let mut vscroll_y = ui
+                .data(|d| d.get_temp::<f32>(vscroll_store_id).unwrap_or(0.0))
+                .clamp(0.0, max_vscroll);
+
+            let grid_w = ui.available_width().max(header_w + 240.0);
+            let vscroll_w = if max_vscroll > 0.0 { 9.0_f32 } else { 0.0_f32 };
+            let grid_h = ruler_h + sec_h + harm_h + tracks_view_h;
+            let (full_grid_rect, _) =
+                ui.allocate_exact_size(Vec2::new(grid_w, grid_h + scrollbar_h), Sense::hover());
+
+            let grid_rect = Rect::from_min_max(
+                full_grid_rect.min,
+                Pos2::new(full_grid_rect.right(), full_grid_rect.top() + grid_h),
+            );
+            let timeline_left = grid_rect.left() + header_w;
+            let timeline_right = (grid_rect.right() - vscroll_w).max(timeline_left + 120.0);
+            let timeline_w = (timeline_right - timeline_left).max(120.0);
+            let max_scroll = ((total_beats as f32) - timeline_w / ppb).max(0.0);
+            ui_state.timeline_scroll_beats = ui_state.timeline_scroll_beats.clamp(0.0, max_scroll);
+
+            let ruler_top = grid_rect.top();
+            let sec_top = ruler_top + ruler_h;
+            let harm_top = sec_top + sec_h;
+            let tracks_top = harm_top + harm_h;
+            let tracks_bot = grid_rect.bottom();
+
+            let header_tl_rect = Rect::from_min_max(
+                Pos2::new(timeline_left, ruler_top),
+                Pos2::new(timeline_right, tracks_top),
+            );
+            let tracks_viewport_rect = Rect::from_min_max(
+                Pos2::new(grid_rect.left(), tracks_top),
+                Pos2::new(timeline_right, tracks_bot),
+            );
+            let tracks_tl_rect = Rect::from_min_max(
+                Pos2::new(timeline_left, tracks_top),
+                Pos2::new(timeline_right, tracks_bot),
+            );
+            let timeline_rect = Rect::from_min_max(
+                Pos2::new(timeline_left, ruler_top),
+                Pos2::new(timeline_right, tracks_bot),
+            );
+
+            // Handle horizontal scroll (Shift+wheel or horizontal trackpad) & track-only vertical scroll
+            let wheel_delta = ui.input(|i| i.smooth_scroll_delta);
+            let shift_held = ui.input(|i| i.modifiers.shift);
+            if ui.rect_contains_pointer(timeline_rect) {
+                if wheel_delta.x.abs() > 0.1 {
+                    ui_state.timeline_scroll_beats =
+                        (ui_state.timeline_scroll_beats - wheel_delta.x / ppb).clamp(0.0, max_scroll);
+                } else if shift_held && wheel_delta.y.abs() > 0.1 {
+                    ui_state.timeline_scroll_beats =
+                        (ui_state.timeline_scroll_beats - wheel_delta.y / ppb).clamp(0.0, max_scroll);
+                }
+            }
+            if ui.rect_contains_pointer(tracks_viewport_rect)
+                && !shift_held
+                && wheel_delta.y.abs() > 0.1
+                && max_vscroll > 0.0
+            {
+                vscroll_y = (vscroll_y - wheel_delta.y).clamp(0.0, max_vscroll);
+            }
+
+            let scroll_b = ui_state.timeline_scroll_beats as f64;
+            let beat_to_x = |b: f64| -> f32 { timeline_left + ((b - scroll_b) as f32) * ppb };
+            let x_to_beat = |x: f32| -> f64 { (scroll_b + ((x - timeline_left) / ppb) as f64).max(0.0) };
+
+            let p = ui.painter().clone();
+            let p_hdr_tl = p.with_clip_rect(header_tl_rect);
+            let p_tracks_tl = p.with_clip_rect(tracks_tl_rect);
+
+            // Backgrounds
+            p.rect_filled(
+                Rect::from_min_max(grid_rect.min, Pos2::new(timeline_left, tracks_top)),
+                0.0,
+                SURFACE_SUBTLE,
+            );
+            p.rect_filled(header_tl_rect, 0.0, SURFACE_WHITE);
+            p.rect_filled(tracks_viewport_rect, 0.0, SURFACE_WHITE);
+
+            // Alternating bar shading + vertical bar/beat grid lines (Time signature aware)
+            let first_bar = (scroll_b / bpb).floor().max(0.0) as usize;
+            let last_bar = ((scroll_b + (timeline_w / ppb) as f64) / bpb).ceil() as usize + 1;
+            let playhead_beat = audio.position_beats.max(0.0);
+            let active_bar_idx = (playhead_beat / bpb).floor().max(0.0) as usize;
+            let num_beats_in_bar = usize::from(ui_state.project.time_signature[0].max(1));
+            let beat_unit = 4.0 / f64::from(ui_state.project.time_signature[1].max(1));
+
+            for bar in first_bar..=last_bar {
+                let b0 = bar as f64 * bpb;
+                let b1 = (bar + 1) as f64 * bpb;
+                let x0 = beat_to_x(b0);
+                let x1 = beat_to_x(b1);
+
+                // Active bar highlight column
+                if bar == active_bar_idx {
+                    let act_col = Color32::from_rgba_unmultiplied(14, 165, 233, 20);
+                    p_hdr_tl.rect_filled(
+                        Rect::from_min_max(Pos2::new(x0, ruler_top), Pos2::new(x1, tracks_top)),
+                        0.0,
+                        act_col,
+                    );
+                    p_tracks_tl.rect_filled(
+                        Rect::from_min_max(Pos2::new(x0, tracks_top), Pos2::new(x1, tracks_bot)),
+                        0.0,
+                        act_col,
+                    );
+                } else if bar % 2 == 1 {
+                    p_tracks_tl.rect_filled(
+                        Rect::from_min_max(Pos2::new(x0, tracks_top), Pos2::new(x1, tracks_bot)),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(248, 250, 252, 180),
+                    );
+                }
+
+                // Strong bar line
+                p_hdr_tl.line_segment(
+                    [Pos2::new(x0, ruler_top), Pos2::new(x0, tracks_top)],
+                    Stroke::new(1.0, BORDER_SUBTLE),
+                );
+                p_tracks_tl.line_segment(
+                    [Pos2::new(x0, tracks_top), Pos2::new(x0, tracks_bot)],
+                    Stroke::new(1.0, BORDER_SUBTLE),
+                );
+                // Bar number
+                p_hdr_tl.text(
+                    Pos2::new(x0 + 5.0, ruler_top + 4.0),
+                    Align2::LEFT_TOP,
+                    format!("{}", bar + 1),
+                    theme::font_semibold(10.5),
+                    if bar == active_bar_idx {
+                        ACCENT_BLUE
+                    } else {
+                        TEXT_MUTED
+                    },
+                );
+
+                // Sub-beat ticks aligned to numerator / denominator
+                for beat_sub in 1..num_beats_in_bar {
+                    let bx = beat_to_x(b0 + beat_sub as f64 * beat_unit);
+                    p_hdr_tl.line_segment(
+                        [
+                            Pos2::new(bx, ruler_top + ruler_h - 6.0),
+                            Pos2::new(bx, ruler_top + ruler_h),
+                        ],
+                        Stroke::new(1.0, BORDER_STRONG),
+                    );
+                    p_tracks_tl.line_segment(
+                        [Pos2::new(bx, tracks_top), Pos2::new(bx, tracks_bot)],
+                        Stroke::new(1.0, Color32::from_rgb(241, 245, 249)),
+                    );
+                }
+            }
+
+            // Loop region banner in ruler
+            if let Some([ls, le]) = ui_state.project.loop_region {
+                let lx0 = beat_to_x(ls).max(timeline_left);
+                let lx1 = beat_to_x(le).min(timeline_right);
+                if lx1 > lx0 + 2.0 {
+                    let lr = Rect::from_min_max(
+                        Pos2::new(lx0, ruler_top),
+                        Pos2::new(lx1, ruler_top + 6.0),
+                    );
+                    p_hdr_tl.rect_filled(lr, 0.0, ACCENT_BLUE);
+                }
+            }
+
+            // ── Top Left Corner Label ("TRACKS" | "BAR / BEAT") ──
+            p.text(
+                Pos2::new(grid_rect.left() + 12.0, ruler_top + ruler_h * 0.5),
+                Align2::LEFT_CENTER,
+                if is_ideas { "IDEAS" } else { "TRACKS" },
+                theme::font_semibold(10.0),
+                TEXT_FAINT,
+            );
+            p.text(
+                Pos2::new(timeline_left - 10.0, ruler_top + ruler_h * 0.5),
+                Align2::RIGHT_CENTER,
+                "BAR / BEAT",
+                theme::font_semibold(9.5),
+                TEXT_FAINT,
+            );
+
+            // ── Drag states for timeline items & track height resize ──
+            let drag_state_store = ui.make_persistent_id("arrange_timeline_drag_state");
+            let mut active_drag =
+                ui.data(|d| d.get_temp::<Option<TimelineDragKind>>(drag_state_store).flatten());
+            let resize_track_store = ui.make_persistent_id("arrange_track_resize_drag");
+            let mut active_track_resize =
+                ui.data(|d| d.get_temp::<Option<TrackResizeDrag>>(resize_track_store).flatten());
+
+            // ── Interactive Ruler (click & drag scrubs playhead + auto-scrolls) ──
+            let ruler_tl_rect = Rect::from_min_max(
+                Pos2::new(timeline_left, ruler_top),
+                Pos2::new(timeline_right, ruler_top + ruler_h),
+            );
+            let ruler_resp = ui
+                .interact(ruler_tl_rect, ui.id().with("arrange_ruler"), Sense::click_and_drag())
+                .on_hover_text("Click or drag to move playhead");
+
+            let drag_state_id = ui.make_persistent_id("arrange_playhead_dragging");
+            let playhead_x = beat_to_x(playhead_beat);
+            let pointer_pos = ui.input(|i| i.pointer.latest_pos());
+            let primary_down = ui.input(|i| i.pointer.primary_down());
+            let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
+            let mut is_scrubbing = ui.data(|d| d.get_temp::<bool>(drag_state_id).unwrap_or(false));
+
+            if ruler_resp.drag_started() || ruler_resp.clicked() {
+                is_scrubbing = true;
+            } else if primary_pressed && active_drag.is_none() && active_track_resize.is_none() {
+                if let Some(pos) = pointer_pos {
+                    if timeline_rect.contains(pos) && (pos.x - playhead_x).abs() <= 7.0 {
+                        is_scrubbing = true;
+                    }
+                }
+            }
+            if !primary_down && !ruler_resp.clicked() {
+                is_scrubbing = false;
+            }
+            ui.data_mut(|d| d.insert_temp(drag_state_id, is_scrubbing));
+
+            if is_scrubbing {
+                if let Some(pos) = pointer_pos {
+                    if pos.x < timeline_left + 26.0 {
+                        ui_state.timeline_scroll_beats =
+                            (ui_state.timeline_scroll_beats - 0.35).max(0.0);
+                    } else if pos.x > timeline_right - 26.0 {
+                        ui_state.timeline_scroll_beats =
+                            (ui_state.timeline_scroll_beats + 0.35).min(max_scroll);
+                    }
+                    let clamped_x = pos.x.clamp(timeline_left, timeline_right);
+                    let raw_beat = (ui_state.timeline_scroll_beats as f64
+                        + ((clamped_x - timeline_left) / ppb) as f64)
+                        .max(0.0);
+                    let target_beat = if ui_state.snap_enabled
+                        && !ui.input(|i| i.modifiers.alt)
+                        && ruler_resp.clicked()
+                    {
+                        let step = ui_state.snap_beats.max(0.0625);
+                        (raw_beat / step).round() * step
+                    } else {
+                        raw_beat
+                    };
+                    actions.push(UiAction::SetPlaybackStart(target_beat));
+                    actions.push(UiAction::Seek(target_beat));
+                }
+            }
+
+            let pointer_tool = ui_state.timeline_tool == TimelineTool::Pointer;
+            let snap_on = ui_state.snap_enabled && !ui.input(|i| i.modifiers.alt);
+
+            // ── Song Sections Lane (Pinned) ──
+            p.line_segment(
+                [Pos2::new(grid_rect.left(), sec_top), Pos2::new(timeline_right, sec_top)],
+                Stroke::new(1.0, BORDER_SUBTLE),
+            );
+            p.text(
+                Pos2::new(grid_rect.left() + 12.0, sec_top + sec_h * 0.5),
+                Align2::LEFT_CENTER,
+                "SECTIONS",
+                theme::font_semibold(10.0),
+                TEXT_MUTED,
+            );
+            let add_sec_rect = Rect::from_min_size(
+                Pos2::new(timeline_left - 54.0, sec_top + 3.0),
+                Vec2::new(46.0, 17.0),
+            );
+            let add_sec_resp = ui.interact(add_sec_rect, ui.id().with("arr_add_sec_btn"), Sense::click());
+            p.rect_filled(
+                add_sec_rect,
+                CornerRadius::same(5),
+                if add_sec_resp.hovered() {
+                    ACCENT_BLUE_SOFT
+                } else {
+                    SURFACE_WHITE
+                },
+            );
+            p.rect_stroke(
+                add_sec_rect,
+                CornerRadius::same(5),
+                Stroke::new(1.0, BORDER_SUBTLE),
+                StrokeKind::Inside,
+            );
+            p.text(
+                add_sec_rect.center(),
+                Align2::CENTER_CENTER,
+                "+ Sec",
+                theme::font_semibold(9.5),
+                ACCENT_BLUE,
+            );
+            if add_sec_resp.clicked() {
+                add_new_section(ui_state, bpb * 4.0, None, actions);
+            }
+
+            let sections = ui_state.project.sections.clone();
+            for sec in &sections {
+                let x0 = beat_to_x(sec.start_beat);
+                let x1 = beat_to_x(sec.start_beat + sec.length_beats);
+                if x1 < timeline_left || x0 > timeline_right {
+                    continue;
+                }
+                let vx0 = x0.max(timeline_left);
+                let vx1 = x1.min(timeline_right);
+                if vx1 - vx0 < 4.0 {
+                    continue;
+                }
+                let sr = Rect::from_min_max(
+                    Pos2::new(vx0 + 1.0, sec_top + 2.0),
+                    Pos2::new(vx1 - 1.0, sec_top + sec_h - 2.0),
+                );
+                let selected = ui_state.selected_section == Some(sec.id);
+                let s_resp = ui.interact(sr, ui.id().with(("arr_sec", sec.id)), Sense::click_and_drag());
+                let edge_w = (sr.width() * 0.25).clamp(4.0, 9.0);
+                let left_edge_vis = x0 >= timeline_left - 2.0;
+                let right_edge_vis = x1 <= timeline_right + 2.0;
+                let hover_pos = pointer_pos.filter(|pt| sr.contains(*pt));
+                let near_right = right_edge_vis
+                    && hover_pos.is_some_and(|pt| (sr.right() - pt.x).abs() <= edge_w);
+                let near_left = !near_right
+                    && left_edge_vis
+                    && hover_pos.is_some_and(|pt| (pt.x - sr.left()).abs() <= edge_w);
+
+                p_hdr_tl.rect_filled(
+                    sr,
+                    CornerRadius::same(5),
+                    if selected {
+                        ACCENT_BLUE_SOFT
+                    } else {
+                        Color32::from_rgb(239, 246, 255)
+                    },
+                );
+                p_hdr_tl.rect_stroke(
+                    sr,
+                    CornerRadius::same(5),
+                    Stroke::new(1.0, if selected { ACCENT_BLUE } else { ACCENT_BLUE_BORDER }),
+                    StrokeKind::Inside,
+                );
+                if !sec.locked && s_resp.hovered() && (near_left || near_right) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    let ex = if near_left { sr.left() + 1.5 } else { sr.right() - 1.5 };
+                    p_hdr_tl.line_segment(
+                        [Pos2::new(ex, sr.top() + 3.0), Pos2::new(ex, sr.bottom() - 3.0)],
+                        Stroke::new(2.0, ACCENT_BLUE),
+                    );
+                }
+                p_hdr_tl.with_clip_rect(sr.shrink(3.0)).text(
+                    Pos2::new(sr.left() + 6.0, sr.center().y),
+                    Align2::LEFT_CENTER,
+                    &sec.name,
+                    theme::font_semibold(10.5),
+                    if selected { ACCENT_BLUE } else { TEXT_PRIMARY },
+                );
+
+                if s_resp.drag_started() && !sec.locked {
+                    ui_state.selected_section = Some(sec.id);
+                    ui_state.checkpoint();
+                    if near_right {
+                        active_drag = Some(TimelineDragKind::SectionResizeRight {
+                            sec_id: sec.id,
+                            anchor_start: sec.start_beat,
+                        });
+                    } else if near_left {
+                        active_drag = Some(TimelineDragKind::SectionResizeLeft {
+                            sec_id: sec.id,
+                            anchor_end: sec.start_beat + sec.length_beats,
+                        });
+                    } else {
+                        let grab_beat = s_resp
+                            .interact_pointer_pos()
+                            .map(|pt| x_to_beat(pt.x))
+                            .unwrap_or(sec.start_beat);
+                        active_drag = Some(TimelineDragKind::SectionMove {
+                            sec_id: sec.id,
+                            grab_offset_beats: (grab_beat - sec.start_beat).max(0.0),
+                        });
+                    }
+                }
+                if s_resp.clicked() {
+                    ui_state.selected_section = Some(sec.id);
+                    actions.push(UiAction::Seek(sec.start_beat));
+                }
+                if s_resp.double_clicked() {
+                    ui_state.selected_section = Some(sec.id);
+                    ui_state.open_song();
+                }
+                s_resp.context_menu(|ui| {
+                    if ui.button("Edit in Song Tab").clicked() {
+                        ui_state.selected_section = Some(sec.id);
+                        ui_state.open_song();
+                        ui.close();
+                    }
+                    if ui.button("Duplicate Section").clicked() {
+                        actions.push(UiAction::DuplicateSection {
+                            section: sec.id,
+                            start_beat: sec.start_beat + sec.length_beats,
+                            variation: ui_state.song_variation,
+                        });
+                        ui.close();
+                    }
+                    if ui
+                        .button(if sec.locked { "Unlock Section" } else { "Lock Section" })
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec.id) {
+                            s.locked = !s.locked;
+                        }
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                        ui.close();
+                    }
+                    if ui.button("Delete Section").clicked() {
+                        ui_state.checkpoint();
+                        ui_state.project.sections.retain(|s| s.id != sec.id);
+                        if ui_state.selected_section == Some(sec.id) {
+                            ui_state.selected_section = None;
+                        }
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                        ui.close();
+                    }
+                });
+            }
+
+            // ── Harmony Lane (Pinned) ──
+            p.line_segment(
+                [Pos2::new(grid_rect.left(), harm_top), Pos2::new(timeline_right, harm_top)],
+                Stroke::new(1.0, BORDER_SUBTLE),
+            );
+            p.text(
+                Pos2::new(grid_rect.left() + 12.0, harm_top + harm_h * 0.5),
+                Align2::LEFT_CENTER,
+                "HARMONY",
+                theme::font_semibold(10.0),
+                TEXT_MUTED,
+            );
+            let map_rect = Rect::from_min_size(
+                Pos2::new(timeline_left - 54.0, harm_top + 4.0),
+                Vec2::new(46.0, 18.0),
+            );
+            let map_resp = ui.interact(map_rect, ui.id().with("arr_harm_map_btn"), Sense::click());
+            p.rect_filled(
+                map_rect,
+                CornerRadius::same(5),
+                if map_resp.hovered() {
+                    Color32::from_rgb(237, 233, 254)
+                } else {
+                    SURFACE_WHITE
+                },
+            );
+            p.rect_stroke(
+                map_rect,
+                CornerRadius::same(5),
+                Stroke::new(1.0, BORDER_SUBTLE),
+                StrokeKind::Inside,
+            );
+            p.text(
+                map_rect.center(),
+                Align2::CENTER_CENTER,
+                "Map",
+                theme::font_semibold(9.5),
+                ACCENT_PURPLE,
+            );
+            if map_resp.clicked() {
+                ui_state.chord_map.open = true;
+            }
+
+            let harm_tl_rect = Rect::from_min_max(
+                Pos2::new(timeline_left, harm_top),
+                Pos2::new(timeline_right, tracks_top),
+            );
+            let harm_lane_resp =
+                ui.interact(harm_tl_rect, ui.id().with("arr_harm_lane"), Sense::click());
+
+            let harmony_events = ui_state.project.harmony.clone();
+            let mut any_harm_hovered = false;
+            for ev in &harmony_events {
+                let x0 = beat_to_x(ev.start_beat);
+                let x1 = beat_to_x(ev.start_beat + ev.length_beats);
+                if x1 < timeline_left || x0 > timeline_right {
+                    continue;
+                }
+                let vx0 = x0.max(timeline_left);
+                let vx1 = x1.min(timeline_right);
+                if vx1 - vx0 < 4.0 {
+                    continue;
+                }
+                let hr = Rect::from_min_max(
+                    Pos2::new(vx0 + 1.0, harm_top + 3.0),
+                    Pos2::new(vx1 - 1.0, harm_top + harm_h - 3.0),
+                );
+                let h_resp = ui.interact(hr, ui.id().with(("arr_harm_ev", ev.id)), Sense::click_and_drag());
+                if h_resp.hovered() {
+                    any_harm_hovered = true;
+                }
+                let edge_w = (hr.width() * 0.25).clamp(4.0, 9.0);
+                let left_edge_vis = x0 >= timeline_left - 2.0;
+                let right_edge_vis = x1 <= timeline_right + 2.0;
+                let hover_pos = pointer_pos.filter(|pt| hr.contains(*pt));
+                let near_right = right_edge_vis
+                    && hover_pos.is_some_and(|pt| (hr.right() - pt.x).abs() <= edge_w);
+                let near_left = !near_right
+                    && left_edge_vis
+                    && hover_pos.is_some_and(|pt| (pt.x - hr.left()).abs() <= edge_w);
+
+                p_hdr_tl.rect_filled(hr, CornerRadius::same(5), Color32::from_rgb(237, 233, 254));
+                p_hdr_tl.rect_stroke(
+                    hr,
+                    CornerRadius::same(5),
+                    Stroke::new(1.0, Color32::from_rgb(196, 181, 253)),
+                    StrokeKind::Inside,
+                );
+                if !ev.locked && h_resp.hovered() && (near_left || near_right) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    let ex = if near_left { hr.left() + 1.5 } else { hr.right() - 1.5 };
+                    p_hdr_tl.line_segment(
+                        [Pos2::new(ex, hr.top() + 3.0), Pos2::new(ex, hr.bottom() - 3.0)],
+                        Stroke::new(2.0, ACCENT_PURPLE),
+                    );
+                }
+                let label = if !ev.name.trim().is_empty() {
+                    ev.name.as_str()
+                } else {
+                    ev.chord
+                        .as_ref()
+                        .map(|c| c.roman.as_str())
+                        .unwrap_or("Chord")
+                };
+                p_hdr_tl.with_clip_rect(hr.shrink(3.0)).text(
+                    Pos2::new(hr.left() + 6.0, hr.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    theme::font_semibold(10.5),
+                    ACCENT_PURPLE,
+                );
+
+                if h_resp.drag_started() && !ev.locked {
+                    ui_state.checkpoint();
+                    if near_right {
+                        active_drag = Some(TimelineDragKind::HarmonyResizeRight {
+                            ev_id: ev.id,
+                            anchor_start: ev.start_beat,
+                        });
+                    } else if near_left {
+                        active_drag = Some(TimelineDragKind::HarmonyResizeLeft {
+                            ev_id: ev.id,
+                            anchor_end: ev.start_beat + ev.length_beats,
+                        });
+                    } else {
+                        let grab_beat = h_resp
+                            .interact_pointer_pos()
+                            .map(|pt| x_to_beat(pt.x))
+                            .unwrap_or(ev.start_beat);
+                        active_drag = Some(TimelineDragKind::HarmonyMove {
+                            ev_id: ev.id,
+                            grab_offset_beats: (grab_beat - ev.start_beat).max(0.0),
+                        });
+                    }
+                }
+                if h_resp.clicked() {
+                    ui_state.open_harmony();
+                }
+                h_resp.context_menu(|ui| {
+                    if ui.button("Open Harmony Editor").clicked() {
+                        ui_state.open_harmony();
+                        ui.close();
+                    }
+                    if ui
+                        .button(if ev.locked { "Unlock Chord" } else { "Lock Chord" })
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev.id) {
+                            e.locked = !e.locked;
+                        }
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                        ui.close();
+                    }
+                    if ui.button("Delete Chord").clicked() {
+                        ui_state.checkpoint();
+                        ui_state.project.harmony.retain(|e| e.id != ev.id);
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                        ui.close();
+                    }
+                });
+            }
+            if harm_lane_resp.double_clicked() && !any_harm_hovered {
+                let click_beat = harm_lane_resp
+                    .interact_pointer_pos()
+                    .map(|pt| x_to_beat(pt.x))
+                    .unwrap_or(audio.position_beats);
+                let bar_start = ((click_beat / bpb).floor().max(0.0)) * bpb;
+                ui_state.checkpoint();
+                ui_state.project.harmony.push(crate::model::HarmonyEvent {
+                    id: Uuid::new_v4(),
+                    name: "C".to_string(),
+                    start_beat: bar_start,
+                    length_beats: bpb,
+                    locked: false,
+                    chord: None,
+                });
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+
+            p.line_segment(
+                [Pos2::new(grid_rect.left(), tracks_top), Pos2::new(timeline_right, tracks_top)],
+                Stroke::new(1.0, BORDER_SUBTLE),
+            );
+
+            // ── Track Rows Inside Clipped Track-Only Vertical Scroll Viewport ──
+            let mut row_bounds: Vec<(Uuid, f32, f32)> = Vec::with_capacity(visible_tracks.len());
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(tracks_viewport_rect)
+                    .layout(egui::Layout::top_down(Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(tracks_viewport_rect);
+                    let pt_vp = ui.painter().clone();
+                    let pt_tl = pt_vp.with_clip_rect(tracks_tl_rect);
+
+                    if visible_tracks.is_empty() {
+                        let empty_rect = Rect::from_min_max(
+                            Pos2::new(grid_rect.left(), tracks_top),
+                            Pos2::new(timeline_right, (tracks_top + default_track_h).min(tracks_bot)),
+                        );
+                        pt_vp.text(
+                            empty_rect.center(),
+                            Align2::CENTER_CENTER,
+                            "No tracks in this view yet — click + MIDI, + Audio, or double-click below.",
+                            theme::font_regular(12.0),
+                            TEXT_MUTED,
+                        );
+                        let empty_resp =
+                            ui.interact(empty_rect, ui.id().with("arr_empty_lane"), Sense::click());
+                        if empty_resp.double_clicked() {
+                            create_empty_midi_clip_at(ui_state, None, 0.0, bpb, actions);
+                        }
+                    }
+
+                    let mut cur_y = tracks_top - vscroll_y;
+                    for (row_idx, (_, track)) in visible_tracks.iter().enumerate() {
+                        let th = track_heights
+                            .get(&track.id)
+                            .copied()
+                            .unwrap_or(default_track_h)
+                            .clamp(min_track_h, max_track_h);
+                        let y0 = cur_y;
+                        let y1 = y0 + th;
+                        cur_y = y1;
+                        row_bounds.push((track.id, y0, y1));
+
+                        let vis_y0 = y0.max(tracks_viewport_rect.top());
+                        let vis_y1 = y1.min(tracks_viewport_rect.bottom());
+                        if vis_y1 <= vis_y0 + 1.0 {
+                            continue;
+                        }
+
+                        let row_selected = ui_state.selected_track == Some(track.id);
+                        let full_header_rect = Rect::from_min_max(
+                            Pos2::new(grid_rect.left(), y0),
+                            Pos2::new(timeline_left, y1),
+                        );
+                        let vis_header_rect = Rect::from_min_max(
+                            Pos2::new(grid_rect.left(), vis_y0),
+                            Pos2::new(timeline_left, vis_y1),
+                        );
+                        let vis_lane_rect = Rect::from_min_max(
+                            Pos2::new(timeline_left, vis_y0),
+                            Pos2::new(timeline_right, vis_y1),
+                        );
+
+                        // Row divider line
+                        pt_vp.line_segment(
+                            [Pos2::new(grid_rect.left(), y0), Pos2::new(timeline_right, y0)],
+                            Stroke::new(1.0, BORDER_SUBTLE),
+                        );
+
+                        let h_bg = if row_selected {
+                            Color32::from_rgb(239, 246, 255)
+                        } else if row_idx % 2 == 1 {
+                            SURFACE_SUBTLE
+                        } else {
+                            SURFACE_WHITE
+                        };
+                        pt_vp.rect_filled(full_header_rect, 0.0, h_bg);
+
+                        if row_selected {
+                            pt_tl.rect_filled(
+                                vis_lane_rect,
+                                0.0,
+                                Color32::from_rgba_unmultiplied(239, 246, 255, 70),
+                            );
+                        }
+
+                        let (bar_color, badge_bg, badge_fg, badge_txt) = match track.kind {
+                            TrackKind::Midi => (
+                                ACCENT_PURPLE,
+                                Color32::from_rgb(237, 233, 254),
+                                ACCENT_PURPLE,
+                                "MIDI",
+                            ),
+                            TrackKind::Audio => (
+                                ACCENT_CYAN,
+                                Color32::from_rgb(224, 242, 254),
+                                ACCENT_CYAN,
+                                "AUDIO",
+                            ),
+                            TrackKind::Idea => (
+                                ACCENT_AMBER,
+                                Color32::from_rgb(254, 243, 199),
+                                ACCENT_AMBER,
+                                "IDEA",
+                            ),
+                        };
+                        let stripe = Rect::from_min_size(
+                            Pos2::new(full_header_rect.left() + 6.0, y0 + 7.0),
+                            Vec2::new(4.0, (th - 14.0).max(8.0)),
+                        );
+                        pt_vp.rect_filled(stripe, CornerRadius::same(2), bar_color);
+
+                        let hdr_resp = ui.interact(
+                            vis_header_rect,
+                            ui.id().with(("arr_hdr", track.id)),
+                            Sense::click(),
+                        );
+
+                        let name_clip = Rect::from_min_max(
+                            Pos2::new(full_header_rect.left() + 14.0, y0 + 4.0),
+                            Pos2::new(full_header_rect.right() - 48.0, y0 + 21.0),
+                        );
+                        pt_vp.with_clip_rect(name_clip).text(
+                            Pos2::new(full_header_rect.left() + 15.0, y0 + 13.0),
+                            Align2::LEFT_CENTER,
+                            &track.name,
+                            theme::font_semibold(12.0),
+                            TEXT_PRIMARY,
+                        );
+                        let badge_rect = Rect::from_min_size(
+                            Pos2::new(full_header_rect.right() - 44.0, y0 + 5.0),
+                            Vec2::new(36.0, 15.0),
+                        );
+                        pt_vp.rect_filled(badge_rect, CornerRadius::same(4), badge_bg);
+                        pt_vp.text(
+                            badge_rect.center(),
+                            Align2::CENTER_CENTER,
+                            badge_txt,
+                            theme::font_semibold(8.5),
+                            badge_fg,
+                        );
+
+                        let btn_y = y0 + 23.0;
+                        let btn_size = Vec2::splat(17.0);
+                        let mut bx = full_header_rect.left() + 15.0;
+
+                        let pill_rect_m = Rect::from_min_size(Pos2::new(bx, btn_y), btn_size)
+                            .intersect(tracks_viewport_rect);
+                        if pill_rect_m.height() >= 4.0
+                            && mini_header_pill(
+                                ui,
+                                pill_rect_m,
+                                ui.id().with(("m_btn", track.id)),
+                                "M",
+                                track.muted,
+                                Color32::from_rgb(245, 158, 11),
+                            )
+                            .clicked()
+                        {
+                            ui_state.checkpoint();
+                            if let Some(t) = ui_state.project.find_track_mut(track.id) {
+                                t.muted = !t.muted;
+                            }
+                            ui_state.project_changed();
+                            actions.push(UiAction::ProjectChanged);
+                        }
+                        bx += 20.0;
+
+                        let pill_rect_s = Rect::from_min_size(Pos2::new(bx, btn_y), btn_size)
+                            .intersect(tracks_viewport_rect);
+                        if pill_rect_s.height() >= 4.0
+                            && mini_header_pill(
+                                ui,
+                                pill_rect_s,
+                                ui.id().with(("s_btn", track.id)),
+                                "S",
+                                track.solo,
+                                ACCENT_BLUE,
+                            )
+                            .clicked()
+                        {
+                            ui_state.checkpoint();
+                            if let Some(t) = ui_state.project.find_track_mut(track.id) {
+                                t.solo = !t.solo;
+                            }
+                            ui_state.project_changed();
+                            actions.push(UiAction::ProjectChanged);
+                        }
+                        bx += 20.0;
+
+                        let pill_rect_r = Rect::from_min_size(Pos2::new(bx, btn_y), btn_size)
+                            .intersect(tracks_viewport_rect);
+                        if pill_rect_r.height() >= 4.0
+                            && mini_header_pill(
+                                ui,
+                                pill_rect_r,
+                                ui.id().with(("r_btn", track.id)),
+                                "R",
+                                track.armed,
+                                PLAYHEAD_RED,
+                            )
+                            .clicked()
+                        {
+                            ui_state.checkpoint();
+                            if let Some(t) = ui_state.project.find_track_mut(track.id) {
+                                t.armed = !t.armed;
+                            }
+                            ui_state.project_changed();
+                            actions.push(UiAction::ProjectChanged);
+                        }
+                        bx += 20.0;
+
+                        let pill_rect_i = Rect::from_min_size(Pos2::new(bx, btn_y), btn_size)
+                            .intersect(tracks_viewport_rect);
+                        if pill_rect_i.height() >= 4.0
+                            && mini_header_pill(
+                                ui,
+                                pill_rect_i,
+                                ui.id().with(("i_btn", track.id)),
+                                "I",
+                                track.monitor,
+                                ACCENT_BLUE,
+                            )
+                            .clicked()
+                        {
+                            ui_state.checkpoint();
+                            if let Some(t) = ui_state.project.find_track_mut(track.id) {
+                                t.monitor = !t.monitor;
+                            }
+                            ui_state.project_changed();
+                            actions.push(UiAction::ProjectChanged);
+                        }
+                        bx += 22.0;
+
+                        let sub_txt = if track.kind == TrackKind::Midi {
+                            track
+                                .instrument_name()
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "Empty".to_string())
+                        } else {
+                            format!("{} clips", track.clips.len())
+                        };
+                        let sub_clip = Rect::from_min_max(
+                            Pos2::new(bx, btn_y),
+                            Pos2::new(full_header_rect.right() - 6.0, y1 - 2.0),
+                        );
+                        pt_vp.with_clip_rect(sub_clip).text(
+                            Pos2::new(bx, btn_y + 8.5),
+                            Align2::LEFT_CENTER,
+                            sub_txt,
+                            theme::font_regular(10.0),
+                            TEXT_MUTED,
+                        );
+
+                        if hdr_resp.clicked() {
+                            ui_state.select_track(track.id);
+                        }
+                        if hdr_resp.double_clicked() && track.kind == TrackKind::Midi {
+                            ui_state.prepare_instrument_track(track.id);
+                        }
+                        track_header_context_menu(
+                            ui_state,
+                            &hdr_resp,
+                            track,
+                            bpb,
+                            audio.position_beats,
+                            actions,
+                        );
+
+                        // ── Track Timeline Lane ──
+                        let lane_resp = ui.interact(
+                            vis_lane_rect,
+                            ui.id().with(("arr_lane", track.id)),
+                            Sense::click(),
+                        );
+
+                        // Draw & interact with each clip (unified left/right edge resize + body move)
+                        let mut any_clip_hovered = false;
+                        for clip in &track.clips {
+                            let cx0 = beat_to_x(clip.start_beat);
+                            let cx1 = beat_to_x(clip.end_beat());
+                            if cx1 < timeline_left || cx0 > timeline_right {
+                                continue;
+                            }
+                            let vx0 = cx0.max(timeline_left);
+                            let vx1 = cx1.min(timeline_right).max(vx0 + 6.0);
+                            let full_crect = Rect::from_min_max(
+                                Pos2::new(vx0, y0 + 3.0),
+                                Pos2::new(vx1, y1 - 4.0),
+                            );
+                            let vis_crect = full_crect.intersect(tracks_tl_rect);
+                            if vis_crect.height() < 4.0 || vis_crect.width() < 4.0 {
+                                continue;
+                            }
+                            let selected = ui_state.selected_clip == Some(clip.id);
+                            widgets::draw_clip_card(
+                                &pt_tl,
+                                full_crect,
+                                &clip.name,
+                                &clip.content,
+                                clip.length_beats,
+                                selected,
+                                clip.locked,
+                                track.kind == TrackKind::Idea,
+                            );
+
+                            let clip_resp = ui.interact(
+                                vis_crect,
+                                ui.id().with(("clip_body", clip.id)),
+                                Sense::click_and_drag(),
+                            );
+                            if clip_resp.hovered() {
+                                any_clip_hovered = true;
+                            }
+
+                            let edge_w = (vis_crect.width() * 0.25).clamp(4.0, 9.0);
+                            let left_edge_vis = cx0 >= timeline_left - 2.0;
+                            let right_edge_vis = cx1 <= timeline_right + 2.0;
+                            let hover_pos = pointer_pos.filter(|pt| vis_crect.contains(*pt));
+                            let near_right = right_edge_vis
+                                && hover_pos.is_some_and(|pt| (vis_crect.right() - pt.x).abs() <= edge_w);
+                            let near_left = !near_right
+                                && left_edge_vis
+                                && hover_pos.is_some_and(|pt| (pt.x - vis_crect.left()).abs() <= edge_w);
+
+                            if !clip.locked && pointer_tool && clip_resp.hovered() && (near_left || near_right)
+                            {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                let ex = if near_left {
+                                    vis_crect.left() + 1.5
+                                } else {
+                                    vis_crect.right() - 1.5
+                                };
+                                pt_tl.line_segment(
+                                    [Pos2::new(ex, vis_crect.top() + 3.0), Pos2::new(ex, vis_crect.bottom() - 3.0)],
+                                    Stroke::new(2.2, ACCENT_BLUE),
+                                );
+                            }
+
+                            if clip_resp.drag_started() && !clip.locked {
+                                ui_state.select_clip(clip.id);
+                                ui_state.checkpoint();
+                                if near_right {
+                                    active_drag = Some(TimelineDragKind::ClipResizeRight {
+                                        clip_id: clip.id,
+                                        anchor_start: clip.start_beat,
+                                    });
+                                } else if near_left {
+                                    active_drag = Some(TimelineDragKind::ClipResizeLeft {
+                                        clip_id: clip.id,
+                                        anchor_end: clip.end_beat(),
+                                    });
+                                } else {
+                                    let grab_beat = clip_resp
+                                        .interact_pointer_pos()
+                                        .map(|pt| x_to_beat(pt.x))
+                                        .unwrap_or(clip.start_beat);
+                                    active_drag = Some(TimelineDragKind::ClipMove {
+                                        clip_id: clip.id,
+                                        track_id: track.id,
+                                        grab_offset_beats: (grab_beat - clip.start_beat).max(0.0),
+                                    });
+                                }
+                            }
+
+                            if clip_resp.clicked() {
+                                ui_state.select_clip(clip.id);
+                            }
+                            if clip_resp.double_clicked() {
+                                ui_state.select_clip(clip.id);
+                                ui_state.bottom_tab = BottomTab::Clip;
+                                ui_state.show_bottom_dock = true;
+                            }
+                            clip_context_menu(
+                                ui_state,
+                                &clip_resp,
+                                track,
+                                clip,
+                                audio.position_beats,
+                                actions,
+                            );
+                        }
+
+                        if lane_resp.double_clicked() && !any_clip_hovered {
+                            let click_beat = lane_resp
+                                .interact_pointer_pos()
+                                .map(|pt| x_to_beat(pt.x))
+                                .unwrap_or(audio.position_beats);
+                            let bar_start = ((click_beat / bpb).floor().max(0.0)) * bpb;
+                            create_empty_midi_clip_at(ui_state, Some(track.id), bar_start, bpb, actions);
+                        } else if lane_resp.clicked() && !any_clip_hovered {
+                            if ui_state.timeline_tool == TimelineTool::Pencil {
+                                let click_beat = lane_resp
+                                    .interact_pointer_pos()
+                                    .map(|pt| x_to_beat(pt.x))
+                                    .unwrap_or(audio.position_beats);
+                                let snapped =
+                                    snap_floor(click_beat, ui_state.snap_enabled, ui_state.snap_beats);
+                                create_empty_midi_clip_at(
+                                    ui_state,
+                                    Some(track.id),
+                                    snapped,
+                                    bpb,
+                                    actions,
+                                );
+                            } else {
+                                ui_state.select_track(track.id);
+                            }
+                        }
+
+                        let ctx_beat = ui
+                            .input(|i| i.pointer.latest_pos())
+                            .filter(|pt| vis_lane_rect.contains(*pt))
+                            .map(|pt| ((x_to_beat(pt.x) / bpb).floor().max(0.0)) * bpb)
+                            .unwrap_or_else(|| ((audio.position_beats / bpb).floor().max(0.0)) * bpb);
+                        lane_context_menu(ui_state, &lane_resp, track, ctx_beat, bpb, actions);
+
+                        // Track bottom-edge vertical resize seam (expands/shrinks individual MIDI or Audio tracks)
+                        if y1 >= tracks_viewport_rect.top() + 6.0
+                            && y1 <= tracks_viewport_rect.bottom() + 2.0
+                        {
+                            let seam_rect = Rect::from_min_max(
+                                Pos2::new(grid_rect.left(), (y1 - 3.0).max(tracks_viewport_rect.top())),
+                                Pos2::new(timeline_right, (y1 + 3.0).min(tracks_viewport_rect.bottom())),
+                            );
+                            let seam_resp = ui
+                                .interact(
+                                    seam_rect,
+                                    ui.id().with(("arr_track_resize", track.id)),
+                                    Sense::click_and_drag(),
+                                )
+                                .on_hover_text("Drag to resize track height (double-click to reset)");
+                            if seam_resp.hovered()
+                                || active_track_resize
+                                    .is_some_and(|r| r.track_id == track.id)
+                            {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                pt_vp.line_segment(
+                                    [Pos2::new(grid_rect.left(), y1), Pos2::new(timeline_right, y1)],
+                                    Stroke::new(2.0, ACCENT_BLUE),
+                                );
+                            }
+                            if seam_resp.drag_started() {
+                                if let Some(pt) = pointer_pos {
+                                    active_track_resize = Some(TrackResizeDrag {
+                                        track_id: track.id,
+                                        start_h: th,
+                                        start_y: pt.y,
+                                    });
+                                }
+                            }
+                            if seam_resp.double_clicked() {
+                                track_heights.insert(track.id, default_track_h);
+                            }
+                        }
+                    }
+
+                    // Bottom border after last visible track inside tracks viewport
+                    if cur_y >= tracks_viewport_rect.top() && cur_y <= tracks_viewport_rect.bottom() {
+                        pt_vp.line_segment(
+                            [Pos2::new(grid_rect.left(), cur_y), Pos2::new(timeline_right, cur_y)],
+                            Stroke::new(1.0, BORDER_SUBTLE),
+                        );
+                    }
+                },
+            );
+
+            // Process active track height resize drag
+            if let Some(tr) = active_track_resize {
+                if ui.input(|i| i.pointer.primary_down()) {
+                    if let Some(pt) = pointer_pos {
+                        let new_h = (tr.start_h + (pt.y - tr.start_y)).clamp(min_track_h, max_track_h);
+                        track_heights.insert(tr.track_id, new_h);
+                    }
+                } else {
+                    active_track_resize = None;
+                }
+            }
+            ui.data_mut(|d| {
+                d.insert_temp(heights_store_id, track_heights);
+                d.insert_temp(resize_track_store, active_track_resize);
+            });
+
+            // Process active timeline move / resize drag (clips, sections, harmony blocks)
+            if let Some(drag) = active_drag.clone() {
+                if ui.input(|i| i.pointer.primary_down()) {
+                    if let Some(pt) = pointer_pos {
+                        let raw_beat = x_to_beat(pt.x);
+                        match drag {
+                            TimelineDragKind::ClipMove {
+                                clip_id,
+                                track_id,
+                                grab_offset_beats,
+                            } => {
+                                let new_start = snap_round(
+                                    (raw_beat - grab_offset_beats).max(0.0),
+                                    snap_on,
+                                    ui_state.snap_beats,
+                                );
+                                let target_track = row_bounds
+                                    .iter()
+                                    .find(|(_, ty0, ty1)| pt.y >= *ty0 && pt.y < *ty1)
+                                    .map(|(tid, _, _)| *tid)
+                                    .unwrap_or(track_id);
+                                if ui_state
+                                    .project
+                                    .move_clip(clip_id, target_track, new_start)
+                                    .is_ok()
+                                {
+                                    ui_state.selected_track = Some(target_track);
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
+                            }
+                            TimelineDragKind::ClipResizeRight {
+                                clip_id,
+                                anchor_start,
+                            } => {
+                                let end_b = snap_round(
+                                    raw_beat.max(anchor_start + 0.25),
+                                    snap_on,
+                                    ui_state.snap_beats,
+                                );
+                                let len = (end_b - anchor_start).max(0.25);
+                                if ui_state
+                                    .project
+                                    .trim_clip(clip_id, anchor_start, len)
+                                    .is_ok()
+                                {
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
+                            }
+                            TimelineDragKind::ClipResizeLeft {
+                                clip_id,
+                                anchor_end,
+                            } => {
+                                let max_start = (anchor_end - 0.25).max(0.0);
+                                let new_start = snap_round(raw_beat, snap_on, ui_state.snap_beats)
+                                    .clamp(0.0, max_start);
+                                let new_len = (anchor_end - new_start).max(0.25);
+                                if resize_clip_left_edge(&mut ui_state.project, clip_id, new_start, new_len) {
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
+                            }
+                            TimelineDragKind::SectionMove {
+                                sec_id,
+                                grab_offset_beats,
+                            } => {
+                                let new_start = snap_round(
+                                    (raw_beat - grab_offset_beats).max(0.0),
+                                    snap_on,
+                                    ui_state.snap_beats,
+                                );
+                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id) {
+                                    if !s.locked {
+                                        s.start_beat = new_start;
+                                        ui_state.project_changed();
+                                        actions.push(UiAction::ProjectChanged);
+                                    }
+                                }
+                            }
+                            TimelineDragKind::SectionResizeRight {
+                                sec_id,
+                                anchor_start,
+                            } => {
+                                let end_b = snap_round(
+                                    raw_beat.max(anchor_start + 0.5),
+                                    snap_on,
+                                    ui_state.snap_beats,
+                                );
+                                let len = (end_b - anchor_start).max(0.5);
+                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id) {
+                                    if !s.locked {
+                                        s.length_beats = len;
+                                        ui_state.project_changed();
+                                        actions.push(UiAction::ProjectChanged);
+                                    }
+                                }
+                            }
+                            TimelineDragKind::SectionResizeLeft { sec_id, anchor_end } => {
+                                let max_start = (anchor_end - 0.5).max(0.0);
+                                let new_start = snap_round(raw_beat, snap_on, ui_state.snap_beats)
+                                    .clamp(0.0, max_start);
+                                let new_len = (anchor_end - new_start).max(0.5);
+                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id) {
+                                    if !s.locked {
+                                        s.start_beat = new_start;
+                                        s.length_beats = new_len;
+                                        ui_state.project_changed();
+                                        actions.push(UiAction::ProjectChanged);
+                                    }
+                                }
+                            }
+                            TimelineDragKind::HarmonyMove {
+                                ev_id,
+                                grab_offset_beats,
+                            } => {
+                                let new_start = snap_round(
+                                    (raw_beat - grab_offset_beats).max(0.0),
+                                    snap_on,
+                                    ui_state.snap_beats,
+                                );
+                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id) {
+                                    if !e.locked {
+                                        e.start_beat = new_start;
+                                        ui_state.project_changed();
+                                        actions.push(UiAction::ProjectChanged);
+                                    }
+                                }
+                            }
+                            TimelineDragKind::HarmonyResizeRight { ev_id, anchor_start } => {
+                                let end_b = snap_round(
+                                    raw_beat.max(anchor_start + 0.25),
+                                    snap_on,
+                                    ui_state.snap_beats,
+                                );
+                                let len = (end_b - anchor_start).max(0.25);
+                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id) {
+                                    if !e.locked {
+                                        e.length_beats = len;
+                                        ui_state.project_changed();
+                                        actions.push(UiAction::ProjectChanged);
+                                    }
+                                }
+                            }
+                            TimelineDragKind::HarmonyResizeLeft { ev_id, anchor_end } => {
+                                let max_start = (anchor_end - 0.25).max(0.0);
+                                let new_start = snap_round(raw_beat, snap_on, ui_state.snap_beats)
+                                    .clamp(0.0, max_start);
+                                let new_len = (anchor_end - new_start).max(0.25);
+                                if let Some(e) = ui_state.project.harmony.iter_mut().find(|e| e.id == ev_id) {
+                                    if !e.locked {
+                                        e.start_beat = new_start;
+                                        e.length_beats = new_len;
+                                        ui_state.project_changed();
+                                        actions.push(UiAction::ProjectChanged);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    active_drag = None;
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(drag_state_store, active_drag));
+
+            // ── Vertical Divider between Headers and Timeline ──
+            p.line_segment(
+                [Pos2::new(timeline_left, grid_rect.top()), Pos2::new(timeline_left, tracks_bot)],
+                Stroke::new(1.0, BORDER_STRONG),
+            );
+            p.line_segment(
+                [Pos2::new(grid_rect.left(), tracks_bot), Pos2::new(grid_rect.right(), tracks_bot)],
+                Stroke::new(1.0, BORDER_SUBTLE),
+            );
+
+            // ── Track-only Vertical Scrollbar (right edge of tracks viewport) ──
+            if max_vscroll > 0.0 && vscroll_w > 0.0 {
+                let vsb_rect = Rect::from_min_max(
+                    Pos2::new(timeline_right, tracks_top),
+                    Pos2::new(grid_rect.right(), tracks_bot),
+                );
+                p.rect_filled(vsb_rect, 0.0, SURFACE_SUBTLE);
+                let vsb_resp = ui.interact(vsb_rect, ui.id().with("arr_vscroll"), Sense::click_and_drag());
+                let thumb_frac = (tracks_view_h / total_tracks_h.max(1.0)).clamp(0.1, 1.0);
+                let thumb_h = (vsb_rect.height() * thumb_frac).max(28.0);
+                let vfrac = (vscroll_y / max_vscroll).clamp(0.0, 1.0);
+                let thumb_y = vsb_rect.top() + (vsb_rect.height() - thumb_h) * vfrac;
+                let thumb_rect = Rect::from_min_size(
+                    Pos2::new(vsb_rect.left() + 2.0, thumb_y),
+                    Vec2::new((vsb_rect.width() - 4.0).max(4.0), thumb_h),
+                );
+                p.rect_filled(
+                    thumb_rect,
+                    CornerRadius::same(3),
+                    if vsb_resp.hovered() || vsb_resp.dragged() {
+                        TEXT_MUTED
+                    } else {
+                        BORDER_STRONG
+                    },
+                );
+                if vsb_resp.clicked() || vsb_resp.dragged() {
+                    if let Some(pt) = vsb_resp.interact_pointer_pos() {
+                        let frac = ((pt.y - vsb_rect.top() - thumb_h * 0.5)
+                            / (vsb_rect.height() - thumb_h).max(1.0))
+                            .clamp(0.0, 1.0);
+                        vscroll_y = frac * max_vscroll;
+                    }
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(vscroll_store_id, vscroll_y));
+
+            // ── Continuous Unbroken Red Playhead Line (Top of ruler to bottom of tracks viewport) ──
+            let ph_x = beat_to_x(playhead_beat);
+            if ph_x >= timeline_left - 2.0 && ph_x <= timeline_right + 2.0 {
+                let clamped_ph_x = ph_x.clamp(timeline_left, timeline_right);
+                p.line_segment(
+                    [
+                        Pos2::new(clamped_ph_x, grid_rect.top()),
+                        Pos2::new(clamped_ph_x, tracks_bot),
+                    ],
+                    Stroke::new(if is_scrubbing { 2.2 } else { 1.6 }, PLAYHEAD_RED),
+                );
+                p.circle_filled(
+                    Pos2::new(clamped_ph_x, grid_rect.top() + 5.0),
+                    5.0,
+                    PLAYHEAD_RED,
+                );
+            }
+
+            // ── Bottom Slim Horizontal Timeline Scrollbar ──
+            let sb_rect = Rect::from_min_max(
+                Pos2::new(timeline_left, tracks_bot),
+                Pos2::new(timeline_right, full_grid_rect.bottom()),
+            );
+            p.rect_filled(sb_rect, 0.0, SURFACE_SUBTLE);
+            let sb_resp = ui.interact(sb_rect, ui.id().with("arr_hscroll"), Sense::click_and_drag());
+            let view_beats = (timeline_w / ppb) as f64;
+            let thumb_frac = (view_beats / total_beats.max(1.0)).clamp(0.08, 1.0) as f32;
+            let thumb_w = (sb_rect.width() * thumb_frac).max(36.0);
+            let scroll_frac = if max_scroll > 0.0 {
+                (ui_state.timeline_scroll_beats / max_scroll).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let thumb_x = sb_rect.left() + (sb_rect.width() - thumb_w) * scroll_frac;
+            let thumb_rect = Rect::from_min_size(
+                Pos2::new(thumb_x, sb_rect.top() + 2.0),
+                Vec2::new(thumb_w, sb_rect.height() - 4.0),
+            );
+            p.rect_filled(
+                thumb_rect,
+                CornerRadius::same(3),
+                if sb_resp.hovered() || sb_resp.dragged() {
+                    TEXT_MUTED
+                } else {
+                    BORDER_STRONG
+                },
+            );
+            if (sb_resp.clicked() || sb_resp.dragged()) && max_scroll > 0.0 {
+                if let Some(pt) = sb_resp.interact_pointer_pos() {
+                    let frac = ((pt.x - sb_rect.left() - thumb_w * 0.5)
+                        / (sb_rect.width() - thumb_w).max(1.0))
+                        .clamp(0.0, 1.0);
+                    ui_state.timeline_scroll_beats = frac * max_scroll;
+                }
+            }
+        });
+}
+
+fn resize_clip_left_edge(
+    project: &mut crate::model::Project,
+    clip_id: Uuid,
+    new_start: f64,
+    new_len: f64,
+) -> bool {
+    if project.trim_clip(clip_id, new_start, new_len).is_ok() {
+        return true;
+    }
+    let Some(clip) = project.find_clip_mut(clip_id) else {
+        return false;
+    };
+    if clip.locked {
+        return false;
+    }
+    if let crate::model::ClipContent::Midi { notes } = &mut clip.content {
+        let delta = new_start - clip.start_beat;
+        let offset = clip.source_offset_beats + delta;
+        let shift = if offset < 0.0 {
+            let needed = -offset;
+            clip.source_offset_beats = 0.0;
+            needed
+        } else {
+            clip.source_offset_beats = offset;
+            0.0
+        };
+        if shift > 0.0 {
+            for note in notes.iter_mut() {
+                note.start_beat += shift;
+            }
+        }
+        clip.start_beat = new_start;
+        clip.length_beats = new_len;
+        return true;
+    }
+    false
+}
+
+fn track_header_context_menu(
+    ui_state: &mut DawUi,
+    resp: &egui::Response,
+    track: &Track,
+    bpb: f64,
+    playhead_beat: f64,
+    actions: &mut Vec<UiAction>,
+) {
+    let tid = track.id;
+    let bar_start = ((playhead_beat / bpb).floor().max(0.0)) * bpb;
+    resp.context_menu(|ui| {
+        ui.set_min_width(195.0);
+        ui.label(theme::text_semibold(&track.name, 11.5, TEXT_PRIMARY));
+        ui.separator();
+        if ui.button("Add Empty MIDI Clip at Playhead").clicked() {
+            create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
+            ui.close();
+        }
+        if ui.button("Import Audio (WAV)...").clicked() {
+            ui_state.select_track(tid);
+            actions.push(UiAction::ImportAudio);
+            ui.close();
+        }
+        if ui.button("Import MIDI (.mid)...").clicked() {
+            ui_state.select_track(tid);
+            actions.push(UiAction::ImportMidi);
+            ui.close();
+        }
+        ui.separator();
+        if track.kind == TrackKind::Midi && ui.button("Open Instrument").clicked() {
+            ui_state.prepare_instrument_track(tid);
+            ui.close();
+        }
+        if ui.button("Open Effects Rack").clicked() {
+            ui_state.select_track(tid);
+            ui_state.bottom_tab = BottomTab::Efek;
+            ui_state.show_bottom_dock = true;
+            ui.close();
+        }
+        if track.kind == TrackKind::Midi {
+            if track.render_cache.is_some() {
+                if ui.button("Unfreeze Track").clicked() {
+                    actions.push(UiAction::UnfreezeTrack { track: tid });
+                    ui.close();
+                }
+            } else if track.has_instrument() && ui.button("Freeze Track").clicked() {
+                actions.push(UiAction::FreezeTrack { track: tid });
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Duplicate Track").clicked() {
+            ui_state.checkpoint();
+            let mut copy = track.clone();
+            copy.id = Uuid::new_v4();
+            copy.name = format!("{} Copy", copy.name);
+            for c in &mut copy.clips {
+                c.id = Uuid::new_v4();
+            }
+            let copy_id = copy.id;
+            ui_state.project.tracks.push(copy);
+            ui_state.select_track(copy_id);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if ui.button("Clear All Clips").clicked() {
+            ui_state.checkpoint();
+            if let Some(t) = ui_state.project.find_track_mut(tid) {
+                t.clips.retain(|c| c.locked);
+            }
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if ui.button("Delete Track").clicked() {
+            ui_state.checkpoint();
+            ui_state.project.tracks.retain(|t| t.id != tid);
+            if ui_state.selected_track == Some(tid) {
+                ui_state.selected_track = ui_state.project.tracks.first().map(|t| t.id);
+            }
+            let valid: std::collections::HashSet<Uuid> =
+                ui_state.project.tracks.iter().map(|t| t.id).collect();
+            ui_state.project.routing.prune_missing_tracks(&valid);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+    });
+}
+
+fn lane_context_menu(
+    ui_state: &mut DawUi,
+    resp: &egui::Response,
+    track: &Track,
+    bar_start: f64,
+    bpb: f64,
+    actions: &mut Vec<UiAction>,
+) {
+    let tid = track.id;
+    let bar_num = (bar_start / bpb).floor() as usize + 1;
+    resp.context_menu(|ui| {
+        ui.set_min_width(210.0);
+        ui.label(theme::text_semibold(
+            format!("{} · Bar {}", track.name, bar_num),
+            11.0,
+            TEXT_MUTED,
+        ));
+        ui.separator();
+        if ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
+            create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
+            ui.close();
+        }
+        if ui.button("Create Empty MIDI Clip (2 Bars)").clicked() {
+            create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb * 2.0, actions);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Import Audio (WAV) Here...").clicked() {
+            ui_state.select_track(tid);
+            actions.push(UiAction::ImportAudio);
+            ui.close();
+        }
+        if ui.button("Import MIDI (.mid)...").clicked() {
+            ui_state.select_track(tid);
+            actions.push(UiAction::ImportMidi);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Add Song Section Here").clicked() {
+            add_new_section(ui_state, bpb * 4.0, Some(bar_start), actions);
+            ui.close();
+        }
+        if ui.button("Add New MIDI Track").clicked() {
+            ui_state.checkpoint();
+            let id = ui_state.project.add_track(TrackKind::Midi);
+            ui_state.select_track(id);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if ui.button("Add New Audio Track").clicked() {
+            ui_state.checkpoint();
+            let id = ui_state.project.add_track(TrackKind::Audio);
+            ui_state.select_track(id);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if !track.clips.is_empty() {
+            ui.separator();
+            if ui.button("Clear Unlocked Clips").clicked() {
+                ui_state.checkpoint();
+                if let Some(t) = ui_state.project.find_track_mut(tid) {
+                    t.clips.retain(|c| c.locked);
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                ui.close();
+            }
+        }
+    });
+}
+
+fn clip_context_menu(
+    ui_state: &mut DawUi,
+    resp: &egui::Response,
+    track: &Track,
+    clip: &Clip,
+    playhead_beat: f64,
+    actions: &mut Vec<UiAction>,
+) {
+    let cid = clip.id;
+    let is_audio = matches!(clip.content, crate::model::ClipContent::Audio { .. });
+    let is_locked = clip.locked;
+    resp.context_menu(|ui| {
+        ui.set_min_width(195.0);
+        ui.label(theme::text_semibold(&clip.name, 11.5, TEXT_PRIMARY));
+        ui.separator();
+        if ui.button("Open Clip Editor").clicked() {
+            ui_state.select_clip(cid);
+            ui_state.bottom_tab = BottomTab::Clip;
+            ui_state.show_bottom_dock = true;
+            ui.close();
+        }
+        if ui.button("Duplicate Clip").clicked() {
+            ui_state.checkpoint();
+            if let Ok(new_id) = ui_state.project.duplicate_clip(cid) {
+                ui_state.select_clip(new_id);
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+            ui.close();
+        }
+        let can_split = playhead_beat > clip.start_beat + 0.05 && playhead_beat < clip.end_beat() - 0.05;
+        if ui
+            .add_enabled(can_split, egui::Button::new("Split at Playhead"))
+            .clicked()
+        {
+            ui_state.checkpoint();
+            if ui_state.project.split_clip(cid, playhead_beat).is_ok() {
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+            ui.close();
+        }
+        if ui
+            .button(if is_locked { "Unlock Clip" } else { "Lock Clip" })
+            .clicked()
+        {
+            ui_state.checkpoint();
+            if let Some(c) = ui_state.project.find_clip_mut(cid) {
+                c.locked = !c.locked;
+            }
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if is_audio {
+            ui.separator();
+            if ui.button("AI Stem Separation...").clicked() {
+                ui_state.separation_dialog.source_clip = Some(cid);
+                ui_state.separation_dialog.open = true;
+                ui.close();
+            }
+            if ui.button("Audio -> MIDI Transcription...").clicked() {
+                ui_state.transcription_dialog.source_clip = Some(cid);
+                ui_state.transcription_dialog.open = true;
+                ui.close();
+            }
+        }
+        if !is_locked {
+            ui.separator();
+            if ui.button("Delete Clip").clicked() {
+                ui_state.checkpoint();
+                if ui_state.project.remove_clip(cid).is_ok() {
+                    if ui_state.selected_clip == Some(cid) {
+                        ui_state.selected_clip = None;
+                    }
+                    ui_state.project_changed();
+                    actions.push(UiAction::ProjectChanged);
+                }
+                ui.close();
+            }
+        }
+        let _ = track;
+    });
+}
+
+fn create_empty_midi_clip_at(
+    ui_state: &mut DawUi,
+    track_id: Option<Uuid>,
+    start_beat: f64,
+    length_beats: f64,
+    actions: &mut Vec<UiAction>,
+) {
+    ui_state.checkpoint();
+    let target_midi_id = match track_id.and_then(|id| ui_state.project.find_track(id).map(|t| (id, t.kind))) {
+        Some((id, TrackKind::Midi)) => id,
+        _ => ui_state.project.add_track(TrackKind::Midi),
+    };
+    let mut clip = Clip::midi("MIDI Clip", start_beat.max(0.0), length_beats.max(1.0), Vec::new());
+    clip.name = "MIDI Clip".into();
+    let cid = clip.id;
+    if let Some(t) = ui_state.project.find_track_mut(target_midi_id) {
+        t.clips.push(clip);
+    }
+    ui_state.select_track(target_midi_id);
+    ui_state.select_clip(cid);
+    ui_state.bottom_tab = BottomTab::Clip;
+    ui_state.show_bottom_dock = true;
+    ui_state.project_changed();
+    actions.push(UiAction::ProjectChanged);
+}
+
+fn add_new_section(
+    ui_state: &mut DawUi,
+    length_beats: f64,
+    at_beat: Option<f64>,
+    actions: &mut Vec<UiAction>,
+) {
+    ui_state.checkpoint();
+    let start = at_beat.unwrap_or_else(|| {
+        ui_state
+            .project
+            .sections
+            .iter()
+            .map(|s| s.start_beat + s.length_beats)
+            .fold(0.0_f64, f64::max)
+    });
+    let idx = ui_state.project.sections.len() + 1;
+    let sec = SongSection::new(format!("Section {idx}"), start, length_beats.max(4.0));
+    let id = sec.id;
+    ui_state.project.sections.push(sec);
+    ui_state.selected_section = Some(id);
+    ui_state.project_changed();
+    actions.push(UiAction::ProjectChanged);
+}
+
+fn mini_header_pill(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    id: egui::Id,
+    label: &str,
+    active: bool,
+    active_bg: Color32,
+) -> egui::Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    let bg = if active {
+        active_bg
+    } else if resp.hovered() {
+        SURFACE_MUTED
+    } else {
+        SURFACE_WHITE
+    };
+    let border = if active { active_bg } else { BORDER_SUBTLE };
+    let fg = if active { Color32::WHITE } else { TEXT_SECONDARY };
+    ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::font_semibold(9.5),
+        fg,
+    );
+    resp
+}
+
+fn tool_segment(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
+    if active {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), ACCENT_BLUE_SOFT);
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), SURFACE_MUTED);
+    }
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        icon,
+        theme::font_regular(12.5),
+        if active { ACCENT_BLUE } else { TEXT_SECONDARY },
+    );
+    resp.on_hover_text(tooltip)
+}
+
+fn toolbar_pill(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), theme::font_semibold(11.0), TEXT_PRIMARY);
+    let w = (galley.size().x + 16.0).max(24.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+    let bg = if active {
+        ACCENT_BLUE_SOFT
+    } else if resp.hovered() {
+        SURFACE_MUTED
+    } else {
+        SURFACE_WHITE
+    };
+    let border = if active {
+        ACCENT_BLUE_BORDER
+    } else {
+        BORDER_SUBTLE
+    };
+    let fg = if active { ACCENT_BLUE } else { TEXT_SECONDARY };
+    ui.painter().rect_filled(rect, CornerRadius::same(7), bg);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(7),
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::font_semibold(11.0),
+        fg,
+    );
+    resp
+}
+
+fn snap_name(beats: f64) -> &'static str {
+    if (beats - 1.0).abs() < 0.01 {
+        "1/4"
+    } else if (beats - 0.5).abs() < 0.01 {
+        "1/8"
+    } else if (beats - 0.25).abs() < 0.01 {
+        "1/16"
+    } else {
+        "1/32"
+    }
+}
+
+fn snap_floor(beat: f64, enabled: bool, grid: f64) -> f64 {
+    if !enabled {
+        beat.max(0.0)
+    } else {
+        let g = grid.max(0.0625);
+        ((beat / g).floor().max(0.0)) * g
+    }
+}
+
+fn snap_round(beat: f64, enabled: bool, grid: f64) -> f64 {
+    if !enabled {
+        beat.max(0.0)
+    } else {
+        let g = grid.max(0.0625);
+        ((beat / g).round().max(0.0)) * g
+    }
+}

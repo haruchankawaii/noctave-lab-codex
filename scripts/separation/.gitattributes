@@ -1,0 +1,5 @@
+# Model checksums are byte-for-byte checksums of the publisher's LF files.
+*.py text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+LICENSE text eol=lf

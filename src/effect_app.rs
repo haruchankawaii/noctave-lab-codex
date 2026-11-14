@@ -1,0 +1,594 @@
+//! Insert editing and asynchronous controller results, separate from instruments.
+use super::*;
+use noctave_lab::{
+    effects::{AudioEffect, EffectSettings, MAX_EFFECTS},
+    routing::{self, EffectTarget, MixerNode},
+};
+
+#[derive(Default)]
+pub(super) struct EffectRuntime {
+    project: Option<Uuid>,
+    pub target: Option<EffectTarget>,
+    reference: Option<model::PluginRef>,
+    pub parameters: Vec<UiParameter>,
+    pub editor_open: bool,
+    pub sidechain_supported: bool,
+    instance: Option<Uuid>,
+    pending_editors: HashMap<EffectTarget, (Uuid, model::PluginRef)>,
+    editors: HashMap<EffectTarget, (Uuid, Uuid, model::PluginRef, bool)>,
+    last_poll: Option<Instant>,
+    last_edit: Option<(EffectTarget, u32, Instant)>,
+}
+
+fn chain_mut(project: &mut Project, node: MixerNode) -> Option<&mut Vec<AudioEffect>> {
+    match node {
+        MixerNode::Track(id) => project.find_track_mut(id).map(|track| &mut track.effects),
+        MixerNode::Bus(id) => project.routing.find_bus_mut(id).map(|bus| &mut bus.effects),
+        MixerNode::Master => Some(&mut project.master_effects),
+    }
+}
+
+fn reference(project: &Project, target: EffectTarget) -> Option<&model::PluginRef> {
+    routing::effect_chain(project, target.node)?
+        .iter()
+        .find(|effect| effect.id == target.effect)
+        .and_then(|effect| {
+            if let EffectSettings::Vst3 { plugin } = &effect.settings {
+                Some(plugin)
+            } else {
+                None
+            }
+        })
+}
+
+fn reference_mut(project: &mut Project, target: EffectTarget) -> Option<&mut model::PluginRef> {
+    chain_mut(project, target.node)?
+        .iter_mut()
+        .find(|effect| effect.id == target.effect)
+        .and_then(|effect| {
+            if let EffectSettings::Vst3 { plugin } = &mut effect.settings {
+                Some(plugin)
+            } else {
+                None
+            }
+        })
+}
+
+impl App {
+    fn effect_edit_locked(&self) -> bool {
+        self.composition_recording()
+            || self.export_running
+            || self.snapshot.is_some()
+            || self.cache_runtime.locked()
+            || self.audio_restart.is_some()
+            || self.close_request.is_some()
+            || self.closing
+            || !self.freezing.is_empty()
+    }
+
+    pub(super) fn load_effect_plugin(
+        &mut self,
+        mut node: MixerNode,
+        plugin: model::PluginRef,
+        index: usize,
+    ) {
+        if self.effect_edit_locked() {
+            self.message = "Finish recording, rendering or the state snapshot before inserting a plug-in effect".into();
+            return;
+        }
+        if !self.plugins.iter().any(|descriptor| {
+            descriptor.is_effect()
+                && descriptor.path.to_string_lossy() == plugin.path
+                && descriptor.class_id.eq_ignore_ascii_case(&plugin.class_id)
+        }) {
+            self.message = "Choose a scanned VST3 audio effect for the insert rack".into();
+            return;
+        }
+        if routing::vst_effect_count(&self.ui.project) >= routing::MAX_VST_EFFECTS {
+            self.message = format!(
+                "A project supports up to {} VST3 inserts",
+                routing::MAX_VST_EFFECTS
+            );
+            return;
+        }
+        let mut candidate = self.ui.project.clone();
+        if let MixerNode::Track(id) = node
+            && noctave_lab::external_drum_rack::shared_lane_source(&candidate, id).is_some()
+        {
+            match noctave_lab::external_drum_rack::ensure_audio_route(&mut candidate, id) {
+                Ok(owner) => node = MixerNode::Track(owner),
+                Err(error) => {
+                    self.message = error;
+                    return;
+                }
+            }
+        }
+        let Some(chain) = chain_mut(&mut candidate, node) else {
+            return;
+        };
+        if chain.len() >= MAX_EFFECTS {
+            self.message = format!("A rack supports up to {MAX_EFFECTS} effects");
+            return;
+        }
+        let effect = AudioEffect::vst3(plugin.clone());
+        let target = EffectTarget {
+            node,
+            effect: effect.id,
+        };
+        chain.insert(index.min(chain.len()), effect);
+        candidate.version = candidate.version.max(model::MIXER_ROUTING_PROJECT_VERSION);
+        if let Err(error) = candidate.validate() {
+            self.message = error;
+            return;
+        }
+        self.ui.checkpoint();
+        self.ui.project = candidate;
+        self.ui.project_changed();
+        self.ui.select_effect(node, target.effect);
+        if self.effect_controls.project != Some(self.ui.project.id) {
+            self.effect_controls = EffectRuntime {
+                project: Some(self.ui.project.id),
+                ..Default::default()
+            };
+        }
+        self.effect_controls
+            .pending_editors
+            .insert(target, (self.ui.project.id, plugin));
+        self.effect_controls.last_poll = None;
+        self.sync_needed = true;
+        self.message = "Loading audio effect in background…".into();
+    }
+
+    pub(super) fn open_effect_editor(&mut self, target: EffectTarget) {
+        if self.effect_edit_locked() {
+            self.message = "Finish recording, rendering or the state snapshot before opening the effect editor".into();
+            return;
+        }
+        let Some(plugin) = reference(&self.ui.project, target).cloned() else {
+            return;
+        };
+        let Some(engine) = &self.engine else {
+            self.message = "Open Audio settings to enable the effect editor".into();
+            return;
+        };
+        if self.effect_controls.project != Some(self.ui.project.id) {
+            self.effect_controls = EffectRuntime {
+                project: Some(self.ui.project.id),
+                ..Default::default()
+            };
+        }
+        self.effect_controls
+            .pending_editors
+            .insert(target, (self.ui.project.id, plugin.clone()));
+        engine.request_effect_parameters(target, plugin);
+        self.effect_controls.last_poll = None;
+        self.message = "Waiting for the effect's native controls…".into();
+    }
+
+    pub(super) fn set_effect_parameter(&mut self, target: EffectTarget, id: u32, value: f64) {
+        if self.effect_edit_locked()
+            || !value.is_finite()
+            || !(0.0..=1.0).contains(&value)
+            || self.effect_controls.target != Some(target)
+            || self.effect_controls.project != Some(self.ui.project.id)
+            || self.effect_controls.reference.as_ref() != reference(&self.ui.project, target)
+            || !self
+                .effect_controls
+                .parameters
+                .iter()
+                .any(|parameter| parameter.id == id && !parameter.read_only)
+        {
+            return;
+        }
+        let Some(old) = reference(&self.ui.project, target).cloned() else {
+            return;
+        };
+        if old.parameters.get(&id) == Some(&value) {
+            return;
+        }
+        let same_gesture = self
+            .effect_controls
+            .last_edit
+            .is_some_and(|(last, parameter, when)| {
+                last == target && parameter == id && when.elapsed() < Duration::from_millis(500)
+            });
+        if !same_gesture {
+            self.ui.checkpoint();
+        }
+        let Some(plugin) = reference_mut(&mut self.ui.project, target) else {
+            return;
+        };
+        plugin.parameters.insert(id, value);
+        self.effect_controls.reference = Some(plugin.clone());
+        self.effect_controls.last_edit = Some((target, id, Instant::now()));
+        if let Some(parameter) = self
+            .effect_controls
+            .parameters
+            .iter_mut()
+            .find(|parameter| parameter.id == id)
+        {
+            parameter.value = value;
+            parameter.display = format!("{value:.3}");
+        }
+        if let Some(engine) = &self.engine {
+            engine.set_effect_parameter(target, old, id, value);
+        }
+        self.ui.project_changed();
+        self.sync_needed = true;
+    }
+
+    pub(super) fn refresh_effect_controls(&mut self) {
+        let project_id = self.ui.project.id;
+        if self.effect_controls.project != Some(project_id) {
+            self.effect_controls = EffectRuntime {
+                project: Some(project_id),
+                ..Default::default()
+            };
+        }
+        self.effect_controls
+            .pending_editors
+            .retain(|target, (project, saved)| {
+                *project == project_id && reference(&self.ui.project, *target) == Some(saved)
+            });
+        self.effect_controls
+            .editors
+            .retain(|target, (project, _, saved, _)| {
+                *project == project_id && reference(&self.ui.project, *target) == Some(saved)
+            });
+        if self
+            .effect_controls
+            .editors
+            .values()
+            .any(|(_, _, _, open)| *open)
+        {
+            self.cache_activity();
+        }
+        let target = self.ui.effect_parameter_target();
+        let saved = target.and_then(|target| reference(&self.ui.project, target));
+        let changed = self.effect_controls.target != target
+            || self.effect_controls.reference.as_ref() != saved;
+        if changed {
+            self.effect_controls.target = target;
+            self.effect_controls.reference = saved.cloned();
+            self.effect_controls.parameters.clear();
+            self.effect_controls.instance = None;
+            self.effect_controls.editor_open = target
+                .and_then(|target| self.effect_controls.editors.get(&target))
+                .is_some_and(|(_, _, _, open)| *open);
+            self.effect_controls.sidechain_supported = false;
+            self.effect_controls.last_poll = None;
+        }
+        if self.effect_controls.last_poll.is_some_and(|last| {
+            last.elapsed()
+                < Duration::from_millis(if self.effect_controls.pending_editors.is_empty() {
+                    2000
+                } else {
+                    500
+                })
+        }) {
+            return;
+        }
+        if let Some(engine) = &self.engine {
+            if let (Some(target), Some(saved)) = (target, saved) {
+                engine.request_effect_parameters(target, saved.clone());
+            }
+            for (pending, (_, saved)) in &self.effect_controls.pending_editors {
+                if Some(*pending) != target {
+                    engine.request_effect_parameters(*pending, saved.clone());
+                }
+            }
+        }
+        self.effect_controls.last_poll = Some(Instant::now());
+    }
+
+    pub(super) fn close_effect_editors(&mut self) {
+        if let Some(engine) = &self.engine {
+            for (target, saved) in effect_references(&self.ui.project) {
+                engine.close_effect_editor(target, saved.clone());
+            }
+        }
+        self.effect_controls.pending_editors.clear();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn effect_parameters(
+        &mut self,
+        project_id: Uuid,
+        target: EffectTarget,
+        instance_id: Uuid,
+        saved: model::PluginRef,
+        values: Vec<plugins::ParameterInfo>,
+        sidechain_supported: bool,
+        editor_open: bool,
+    ) {
+        if self.ui.project.id != project_id || reference(&self.ui.project, target) != Some(&saved) {
+            return;
+        }
+        if !self.effect_edit_locked()
+            && self.effect_controls.pending_editors.get(&target)
+                == Some(&(project_id, saved.clone()))
+        {
+            self.effect_controls.pending_editors.remove(&target);
+            if let Some(engine) = &self.engine {
+                engine.open_effect_editor(target, saved.clone());
+            }
+        }
+        self.effect_editor_state(project_id, target, instance_id, saved.clone(), editor_open);
+        if self.ui.effect_parameter_target() != Some(target) {
+            return;
+        }
+        self.effect_controls.project = Some(project_id);
+        self.effect_controls.target = Some(target);
+        self.effect_controls.reference = Some(saved);
+        self.effect_controls.instance = Some(instance_id);
+        self.effect_controls.sidechain_supported = sidechain_supported;
+        self.effect_controls.parameters = values
+            .into_iter()
+            .map(|parameter| UiParameter {
+                id: parameter.id,
+                name: parameter.name,
+                value: parameter.value,
+                read_only: parameter.read_only,
+                step_count: parameter.step_count,
+                pending: false,
+                default_value: parameter.default,
+                display: parameter.display,
+                unit: parameter.unit,
+            })
+            .collect();
+    }
+
+    pub(super) fn effect_editor_state(
+        &mut self,
+        project_id: Uuid,
+        target: EffectTarget,
+        instance_id: Uuid,
+        saved: model::PluginRef,
+        open: bool,
+    ) {
+        if self.ui.project.id != project_id || reference(&self.ui.project, target) != Some(&saved) {
+            return;
+        }
+        self.effect_controls
+            .editors
+            .insert(target, (project_id, instance_id, saved, open));
+        if self.effect_controls.target == Some(target) {
+            self.effect_controls.editor_open = open;
+        }
+        if open {
+            self.cache_activity();
+        }
+    }
+
+    pub(super) fn effect_plugin_state(
+        &mut self,
+        project_id: Uuid,
+        target: EffectTarget,
+        _instance_id: Uuid,
+        saved: model::PluginRef,
+        state: Vec<u8>,
+    ) {
+        if self.ui.project.id != project_id || reference(&self.ui.project, target) != Some(&saved) {
+            return;
+        }
+        let Some(plugin) = reference_mut(&mut self.ui.project, target) else {
+            return;
+        };
+        let changed = plugin.state != state || !plugin.parameters.is_empty();
+        plugin.state = state;
+        plugin.parameters.clear();
+        if changed {
+            self.ui.project_changed();
+        }
+    }
+}
+
+fn effect_references(project: &Project) -> Vec<(EffectTarget, &model::PluginRef)> {
+    let nodes = project
+        .tracks
+        .iter()
+        .map(|track| MixerNode::Track(track.id))
+        .chain(
+            project
+                .routing
+                .buses
+                .iter()
+                .map(|bus| MixerNode::Bus(bus.id)),
+        )
+        .chain(std::iter::once(MixerNode::Master));
+    nodes
+        .flat_map(|node| {
+            routing::effect_chain(project, node)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(move |effect| {
+                    if let EffectSettings::Vst3 { plugin } = &effect.settings {
+                        Some((
+                            EffectTarget {
+                                node,
+                                effect: effect.id,
+                            },
+                            plugin,
+                        ))
+                    } else {
+                        None
+                    }
+                })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn descriptor() -> plugins::PluginDescriptor {
+        plugins::PluginDescriptor {
+            path: "offline-effect.vst3".into(),
+            class_id: "00112233445566778899AABBCCDDEEFF".into(),
+            name: "Offline effect".into(),
+            vendor: "Test".into(),
+            category: "Fx|Dynamics".into(),
+        }
+    }
+    fn plugin() -> model::PluginRef {
+        let descriptor = descriptor();
+        model::PluginRef {
+            path: descriptor.path.to_string_lossy().into_owned(),
+            class_id: descriptor.class_id,
+            name: descriptor.name,
+            state: vec![3, 5],
+            parameters: Default::default(),
+        }
+    }
+    #[test]
+    fn insert_track_bus_master_is_one_undo_and_opaque_states_survive() {
+        let directory = tempfile::tempdir().unwrap();
+        for kind in 0..3 {
+            let mut app = crate::tests::offline_app(directory.path());
+            app.plugins.push(descriptor());
+            let track = app.ui.project.add_track(TrackKind::Audio);
+            let node = match kind {
+                0 => MixerNode::Track(track),
+                1 => MixerNode::Bus(routing::add_bus(&mut app.ui.project, "Return").unwrap()),
+                _ => MixerNode::Master,
+            };
+            let before = serde_json::to_value(&app.ui.project).unwrap();
+            app.load_effect_plugin(node, plugin(), usize::MAX);
+            let inserted = routing::effect_chain(&app.ui.project, node).unwrap();
+            assert_eq!(inserted.len(), 1);
+            assert_eq!(
+                reference(
+                    &app.ui.project,
+                    EffectTarget {
+                        node,
+                        effect: inserted[0].id
+                    }
+                ),
+                Some(&plugin())
+            );
+            assert_eq!(
+                app.ui.effect_parameter_target().map(|target| target.node),
+                Some(node)
+            );
+            crate::tests::undo_project_for_test(&mut app);
+            assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+        }
+    }
+    #[test]
+    fn late_effect_snapshot_cannot_overwrite_changed_slot_or_project() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = crate::tests::offline_app(directory.path());
+        app.plugins.push(descriptor());
+        app.load_effect_plugin(MixerNode::Master, plugin(), 0);
+        let target = app.ui.effect_parameter_target().unwrap();
+        let project = app.ui.project.id;
+        reference_mut(&mut app.ui.project, target)
+            .unwrap()
+            .parameters
+            .insert(4, 0.7);
+        let before = reference(&app.ui.project, target).unwrap().clone();
+        app.effect_plugin_state(project, target, Uuid::new_v4(), plugin(), vec![9]);
+        assert_eq!(reference(&app.ui.project, target), Some(&before));
+        app.effect_plugin_state(
+            Uuid::new_v4(),
+            target,
+            Uuid::new_v4(),
+            before.clone(),
+            vec![9],
+        );
+        assert_eq!(reference(&app.ui.project, target), Some(&before));
+        app.effect_plugin_state(project, target, Uuid::new_v4(), before, vec![9]);
+        assert_eq!(reference(&app.ui.project, target).unwrap().state, vec![9]);
+        assert!(
+            reference(&app.ui.project, target)
+                .unwrap()
+                .parameters
+                .is_empty()
+        );
+    }
+    #[test]
+    fn effect_load_rejects_instruments_and_state_snapshot_lock_without_mutation() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = crate::tests::offline_app(directory.path());
+        let mut instrument = descriptor();
+        instrument.category = "Instrument|Synth".into();
+        app.plugins.push(instrument);
+        let before = serde_json::to_value(&app.ui.project).unwrap();
+        app.load_effect_plugin(MixerNode::Master, plugin(), 0);
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+        app.plugins[0] = descriptor();
+        app.snapshot = Some(SnapshotAction::Save(directory.path().join("pending.json")));
+        app.load_effect_plugin(MixerNode::Master, plugin(), 0);
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+    }
+
+    #[test]
+    fn parameters_require_current_slot_writable_known_id_and_normalized_value() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = crate::tests::offline_app(directory.path());
+        app.plugins.push(descriptor());
+        app.load_effect_plugin(MixerNode::Master, plugin(), 0);
+        let target = app.ui.effect_parameter_target().unwrap();
+        let parameter = |id, read_only| plugins::ParameterInfo {
+            id,
+            name: "Mix".into(),
+            unit: "%".into(),
+            value: 0.5,
+            min: 0.0,
+            max: 1.0,
+            default: 0.5,
+            step_count: 0,
+            read_only,
+            can_automate: true,
+            display: "50".into(),
+        };
+        app.effect_parameters(
+            app.ui.project.id,
+            target,
+            Uuid::new_v4(),
+            plugin(),
+            vec![parameter(1, true), parameter(2, false)],
+            true,
+            false,
+        );
+        let before = serde_json::to_value(&app.ui.project).unwrap();
+        for (id, value) in [(1, 0.3), (99, 0.3), (2, f64::NAN), (2, 1.1)] {
+            app.set_effect_parameter(target, id, value);
+            assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+        }
+        app.set_effect_parameter(target, 2, 0.25);
+        app.set_effect_parameter(target, 2, 0.3);
+        assert_eq!(
+            reference(&app.ui.project, target)
+                .unwrap()
+                .parameters
+                .get(&2),
+            Some(&0.3)
+        );
+        crate::tests::undo_project_for_test(&mut app);
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+        reference_mut(&mut app.ui.project, target).unwrap().class_id = "Changed effect".into();
+        let replaced = serde_json::to_value(&app.ui.project).unwrap();
+        app.set_effect_parameter(target, 2, 0.75);
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), replaced);
+    }
+
+    #[test]
+    fn all_effect_reference_snapshot_targets_cover_disabled_track_bus_and_master() {
+        let mut project = Project::new();
+        let track = project.add_track(TrackKind::Audio);
+        let bus = routing::add_bus(&mut project, "Group").unwrap();
+        for node in [
+            MixerNode::Track(track),
+            MixerNode::Bus(bus),
+            MixerNode::Master,
+        ] {
+            let mut effect = AudioEffect::vst3(plugin());
+            effect.enabled = false;
+            chain_mut(&mut project, node).unwrap().push(effect);
+        }
+        let targets = effect_references(&project);
+        assert_eq!(targets.len(), 3);
+        assert!(targets.iter().all(|(_, saved)| **saved == plugin()));
+    }
+}

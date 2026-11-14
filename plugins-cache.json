@@ -1,0 +1,178 @@
+{
+  "plugins": [
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Amped - Stevie T.vst3",
+      "class_id": "ABCDEF019182FAEB4D4C534C41535456",
+      "name": "Amped - Stevie T",
+      "vendor": "ML Sound Lab",
+      "category": "Fx"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Attracktive.vst3",
+      "class_id": "ABCDEF019182FAEB5453435054534174",
+      "name": "Attracktive",
+      "vendor": "Tracktion",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\BBC Symphony Orchestra (64 Bit).vst3",
+      "class_id": "56535453616E746262632073796D7068",
+      "name": "BBC Symphony Orchestra",
+      "vendor": "Spitfire Audio",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\DARKSICHORD 3 LITE WIN VST3-VST 64BIT\\Darksichord 3 Lite.vst3",
+      "class_id": "ABCDEF019182FAEB313264704D38316F",
+      "name": "Darksichord 3 Lite",
+      "vendor": "ESL",
+      "category": "Instrument"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Bertom_Denoiser.vst3",
+      "class_id": "ABCDEF019182FAEB4252544D444E3031",
+      "name": "Denoiser",
+      "vendor": "Bertom",
+      "category": "Fx|Restoration"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Dexed.vst3",
+      "class_id": "ABCDEF019182FAEB4447534244657864",
+      "name": "Dexed",
+      "vendor": "Digital Suburban",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Audiority\\Dr Drive.vst3",
+      "class_id": "56535462447244647220647269766500",
+      "name": "Dr Drive",
+      "vendor": "Audiority",
+      "category": "Fx|Distortion"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Audiority\\L12X Solid State Amplifier.vst3",
+      "class_id": "5653544C3132786C31327820736F6C69",
+      "name": "L12X Solid State Amplifier",
+      "vendor": "Audiority",
+      "category": "Fx|Distortion"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\LABS (64 Bit).vst3",
+      "class_id": "56535453664C626C6162730000000000",
+      "name": "LABS",
+      "vendor": "Spitfire Audio",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Spitfire Audio\\LABS.vst3",
+      "class_id": "56535453664C626C6162730000000000",
+      "name": "LABS",
+      "vendor": "Spitfire Audio",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\LANDR Chromatic.vst3",
+      "class_id": "ABCDEF019182FAEB4C4E44524368726F",
+      "name": "LANDR Chromatic",
+      "vendor": "LANDR",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Celemony\\Melodyne\\Melodyne.vst3",
+      "class_id": "5653544D6C70676D656C6F64796E6520",
+      "name": "Melodyne",
+      "vendor": "Celemony",
+      "category": "Fx"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\MTPDK-2.1.3-VST3-64bit-Windows-FULL\\MT-PowerDrumKit.vst3",
+      "class_id": "E79A02246D7767B26A4FFB0690BFCFC8",
+      "name": "MT-PowerDrumKit",
+      "vendor": "MANDA AUDIO",
+      "category": "Instrument|Drum"
+    },
+    {
+      "path": "C:\\Users\\Fara Daud Ibra\\AppData\\Local\\Programs/Common/VST3\\noctave\\Noctave Bass.vst3",
+      "class_id": "4E6F6374617665426173735630303031",
+      "name": "Noctave Bass",
+      "vendor": "Noctave",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Users\\Fara Daud Ibra\\AppData\\Local\\Programs/Common/VST3\\noctave\\Noctave Guitar.vst3",
+      "class_id": "4E6F6374617665477569746172563031",
+      "name": "Noctave Guitar",
+      "vendor": "Noctave",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Odin2.vst3",
+      "class_id": "ABCDEF019182FAEB574157414F44494E",
+      "name": "Odin2",
+      "vendor": "TheWaveWarden",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\SOLARIS GTR LITE WIN VST3-VST 64BIT\\SOLARIS GTR LITE WIN VST3-VST 64BIT\\Solaris GTR Lite.vst3",
+      "class_id": "ABCDEF019182FAEB45714C495A41436F",
+      "name": "Solaris GTR Lite",
+      "vendor": "QuietMusic",
+      "category": "Instrument"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\SSDSampler5.vst3",
+      "class_id": "ABCDEF019182FAEB5374536C53534435",
+      "name": "SSDSampler5",
+      "vendor": "Steven Slate",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\The Fuzz V1.0.3 (PC)\\The Fuzz.vst3",
+      "class_id": "5653544D6D74667468652066757A7A00",
+      "name": "The Fuzz",
+      "vendor": "Modern Metal Songwriter",
+      "category": "Fx"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\uaudio_polymax.vst3",
+      "class_id": "ABCDEF019182FAEB5541447855493036",
+      "name": "UADx PolyMAX Synth",
+      "vendor": "Universal Audio (UADx)",
+      "category": "Instrument|Synth"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Vienna Ensemble x64.vst3",
+      "class_id": "C2FACEAE5A5745C0865FBE3CCD1052D3",
+      "name": "Vienna Ensemble",
+      "vendor": "VSL",
+      "category": "Instrument"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Vienna Synchron Player.vst3",
+      "class_id": "E2666DCD0106481DAD2F37AE8191168A",
+      "name": "Vienna Synchron Player",
+      "vendor": "VSL",
+      "category": "Instrument"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Vienna Synchron Player Surround.vst3",
+      "class_id": "7F7AEBC84A3446769963B4C123A3C4A7",
+      "name": "Vienna Synchron Player Surround",
+      "vendor": "VSL",
+      "category": "Instrument"
+    },
+    {
+      "path": "C:\\Program Files\\Common Files\\VST3\\Vital.vst3",
+      "class_id": "56535456697461766974616C00000000",
+      "name": "Vital",
+      "vendor": "Vital Audio",
+      "category": "Instrument|Synth"
+    }
+  ],
+  "issues": [
+    {
+      "path": "C:\\Program Files (x86)\\Common Files\\VST3\\Bertom_Denoiser.vst3",
+      "message": "Failed to load plugin: Failed to load DLL: plugin is x86-only but this host is x86_64. Use a universal/x86_64 build of the plugin."
+    }
+  ]
+}

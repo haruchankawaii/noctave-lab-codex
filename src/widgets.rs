@@ -1,0 +1,827 @@
+use crate::effects::{EqBand, EqFilter};
+use crate::model::{ClipContent, Note};
+use crate::phosphor as egui_phosphor;
+use eframe::egui::{
+    Align2, Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2,
+};
+
+use crate::theme::{
+    self, ACCENT_BLUE, ACCENT_BLUE_BORDER, ACCENT_BLUE_TINT, ACCENT_CYAN, ACCENT_PURPLE,
+    BORDER_STRONG, BORDER_SUBTLE, SURFACE_SUBTLE, SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY,
+};
+
+pub fn draw_brand_logo(painter: &Painter, rect: Rect) {
+    painter.rect_filled(rect, CornerRadius::same(8), ACCENT_BLUE);
+    let c = rect.center();
+    let w = rect.width() * 0.62;
+    let h = rect.height() * 0.48;
+    let pts = vec![
+        Pos2::new(c.x - w * 0.50, c.y + h * 0.05),
+        Pos2::new(c.x - w * 0.30, c.y + h * 0.05),
+        Pos2::new(c.x - w * 0.16, c.y - h * 0.42),
+        Pos2::new(c.x + w * 0.00, c.y + h * 0.44),
+        Pos2::new(c.x + w * 0.17, c.y - h * 0.28),
+        Pos2::new(c.x + w * 0.32, c.y + h * 0.14),
+        Pos2::new(c.x + w * 0.50, c.y + h * 0.04),
+    ];
+    painter.add(Shape::line(pts, Stroke::new(1.9, Color32::WHITE)));
+}
+
+pub fn draw_arc(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+    stroke: Stroke,
+    steps: usize,
+) {
+    if (end_angle - start_angle).abs() < 0.01 {
+        return;
+    }
+    let pts: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            let a = start_angle + (end_angle - start_angle) * t;
+            Pos2::new(center.x + radius * a.cos(), center.y + radius * a.sin())
+        })
+        .collect();
+    painter.add(Shape::line(pts, stroke));
+}
+
+pub fn draw_interactive_param_card(
+    ui: &mut Ui,
+    id: Id,
+    width: f32,
+    name: &str,
+    value: &str,
+    progress: f32,
+    default_progress: f32,
+    read_only: bool,
+    pending: bool,
+) -> (Option<f32>, Response) {
+    let height = 58.0;
+    let (rect, resp) = ui.allocate_exact_size(
+        Vec2::new(width, height),
+        if read_only {
+            Sense::hover()
+        } else {
+            Sense::click_and_drag()
+        },
+    );
+    let mut updated = None;
+    let reset_rect = Rect::from_min_size(
+        Pos2::new(rect.right() - 22.0, rect.top() + 3.0),
+        Vec2::new(18.0, 18.0),
+    );
+    let mut reset_clicked = false;
+    if !read_only {
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+            && reset_rect.expand(4.0).contains(pos)
+        {
+            updated = Some(default_progress.clamp(0.0, 1.0));
+            reset_clicked = true;
+        }
+        if !reset_clicked && resp.double_clicked() {
+            updated = Some(default_progress.clamp(0.0, 1.0));
+        } else if !reset_clicked && resp.dragged() {
+            let delta = ui.input(|i| i.pointer.delta());
+            let fine = if ui.input(|i| i.modifiers.shift) {
+                0.2
+            } else {
+                1.0
+            };
+            let delta_norm = (delta.x - delta.y) * 0.0055 * fine;
+            if delta_norm.abs() > 0.0 {
+                updated = Some((progress + delta_norm).clamp(0.0, 1.0));
+            }
+        }
+    }
+    let _ = id;
+    let p = ui.painter();
+    let bg = if pending {
+        Color32::from_rgb(240, 247, 255)
+    } else if resp.hovered() && !read_only {
+        SURFACE_WHITE
+    } else {
+        SURFACE_SUBTLE
+    };
+    let border = if resp.dragged() || resp.has_focus() {
+        ACCENT_BLUE
+    } else if resp.hovered() && !read_only {
+        BORDER_STRONG
+    } else {
+        BORDER_SUBTLE
+    };
+
+    p.rect_filled(rect, CornerRadius::same(8), bg);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+
+    let title_clip = Rect::from_min_max(
+        Pos2::new(rect.left() + 8.0, rect.top() + 2.0),
+        Pos2::new(rect.right() - 24.0, rect.top() + 22.0),
+    );
+    p.with_clip_rect(title_clip).text(
+        Pos2::new(rect.left() + 10.0, rect.top() + 13.0),
+        Align2::LEFT_CENTER,
+        name,
+        theme::font_semibold(11.0),
+        if read_only { TEXT_MUTED } else { TEXT_SECONDARY },
+    );
+    p.text(
+        Pos2::new(rect.right() - 10.0, rect.top() + 13.0),
+        Align2::RIGHT_CENTER,
+        if read_only {
+            "RO"
+        } else {
+            egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE
+        },
+        if read_only {
+            theme::font_mono(9.0)
+        } else {
+            theme::font_regular(11.0)
+        },
+        TEXT_MUTED,
+    );
+
+    let gauge_center = Pos2::new(rect.left() + 18.0, rect.top() + 33.0);
+    let gauge_r = 7.0;
+    let start_a = 135.0_f32.to_radians();
+    let total_sweep = 270.0_f32.to_radians();
+    draw_arc(
+        p,
+        gauge_center,
+        gauge_r,
+        start_a,
+        start_a + total_sweep,
+        Stroke::new(2.2, BORDER_SUBTLE),
+        20,
+    );
+    let display_progress = updated.unwrap_or(progress).clamp(0.0, 1.0);
+    if display_progress > 0.01 {
+        draw_arc(
+            p,
+            gauge_center,
+            gauge_r,
+            start_a,
+            start_a + total_sweep * display_progress,
+            Stroke::new(2.3, ACCENT_BLUE),
+            20,
+        );
+    }
+
+    p.text(
+        Pos2::new(rect.right() - 10.0, rect.top() + 34.0),
+        Align2::RIGHT_CENTER,
+        value,
+        theme::font_mono(10.5),
+        TEXT_PRIMARY,
+    );
+
+    let bar_rect = Rect::from_min_max(
+        Pos2::new(rect.left() + 10.0, rect.bottom() - 10.0),
+        Pos2::new(rect.right() - 10.0, rect.bottom() - 6.0),
+    );
+    p.rect_filled(bar_rect, CornerRadius::same(2), BORDER_SUBTLE);
+    if display_progress > 0.01 {
+        let fill_w = (bar_rect.width() * display_progress).max(4.0);
+        let fill_rect = Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
+        p.rect_filled(fill_rect, CornerRadius::same(2), ACCENT_BLUE);
+    }
+    (updated, resp)
+}
+
+pub fn draw_interactive_knob(
+    ui: &mut Ui,
+    id: Id,
+    col_width: f32,
+    label: &str,
+    value_pill: &str,
+    normalized: f32,
+    knob_radius: f32,
+    default_normalized: f32,
+) -> (Option<f32>, Response) {
+    let total_height = 24.0 + knob_radius * 2.0 + 30.0;
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(col_width, total_height), Sense::click_and_drag());
+    let _ = id;
+    let mut updated = None;
+    if resp.double_clicked() {
+        updated = Some(default_normalized.clamp(0.0, 1.0));
+    } else if resp.dragged() {
+        let delta = ui.input(|i| i.pointer.delta());
+        let fine = if ui.input(|i| i.modifiers.shift) {
+            0.2
+        } else {
+            1.0
+        };
+        let dn = (-delta.y + delta.x * 0.5) * 0.0055 * fine;
+        if dn.abs() > 0.0 {
+            updated = Some((normalized + dn).clamp(0.0, 1.0));
+        }
+    }
+    let val = updated.unwrap_or(normalized).clamp(0.0, 1.0);
+    let p = ui.painter();
+
+    p.text(
+        Pos2::new(rect.center().x, rect.top() + 8.0),
+        Align2::CENTER_CENTER,
+        label,
+        theme::font_regular(10.5),
+        TEXT_MUTED,
+    );
+
+    let center = Pos2::new(rect.center().x, rect.top() + 20.0 + knob_radius);
+    let start_a = 135.0_f32.to_radians();
+    let sweep = 270.0_f32.to_radians();
+    let active_end = start_a + sweep * val;
+
+    draw_arc(
+        p,
+        center,
+        knob_radius + 3.0,
+        start_a,
+        start_a + sweep,
+        Stroke::new(2.2, BORDER_SUBTLE),
+        24,
+    );
+    if val > 0.01 {
+        draw_arc(
+            p,
+            center,
+            knob_radius + 3.0,
+            start_a,
+            active_end,
+            Stroke::new(2.4, ACCENT_BLUE),
+            24,
+        );
+    }
+
+    p.circle_filled(center, knob_radius - 1.5, SURFACE_WHITE);
+    p.circle_stroke(
+        center,
+        knob_radius - 1.5,
+        Stroke::new(
+            1.1,
+            if resp.hovered() || resp.dragged() {
+                ACCENT_BLUE
+            } else {
+                BORDER_STRONG
+            },
+        ),
+    );
+
+    let angle = start_a + sweep * val;
+    let p0 = Pos2::new(
+        center.x + (knob_radius * 0.25) * angle.cos(),
+        center.y + (knob_radius * 0.25) * angle.sin(),
+    );
+    let p1 = Pos2::new(
+        center.x + (knob_radius - 3.5) * angle.cos(),
+        center.y + (knob_radius - 3.5) * angle.sin(),
+    );
+    p.line_segment([p0, p1], Stroke::new(1.8, TEXT_PRIMARY));
+
+    let pill_w = (col_width - 2.0).clamp(42.0, 68.0);
+    let pill_rect = Rect::from_center_size(
+        Pos2::new(rect.center().x, rect.bottom() - 11.0),
+        Vec2::new(pill_w, 20.0),
+    );
+    p.rect_filled(pill_rect, CornerRadius::same(5), SURFACE_SUBTLE);
+    p.rect_stroke(
+        pill_rect,
+        CornerRadius::same(5),
+        Stroke::new(1.0, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+    p.text(
+        pill_rect.center(),
+        Align2::CENTER_CENTER,
+        value_pill,
+        theme::font_mono(9.5),
+        TEXT_PRIMARY,
+    );
+    (updated, resp)
+}
+
+pub fn knob_f32(
+    ui: &mut Ui,
+    id: Id,
+    col_width: f32,
+    label: &str,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    default: f32,
+    radius: f32,
+    fmt: impl Fn(f32) -> String,
+) -> bool {
+    let norm = ((*value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
+    let def_norm = ((default - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
+    let text = fmt(*value);
+    let (changed_norm, _resp) =
+        draw_interactive_knob(ui, id, col_width, label, &text, norm, radius, def_norm);
+    if let Some(n) = changed_norm {
+        *value = min + (max - min) * n;
+        return true;
+    }
+    false
+}
+
+pub fn knob_log_hz(
+    ui: &mut Ui,
+    id: Id,
+    col_width: f32,
+    label: &str,
+    freq: &mut f32,
+    min_hz: f32,
+    max_hz: f32,
+    default_hz: f32,
+    radius: f32,
+) -> bool {
+    let log_min = min_hz.max(10.0).ln();
+    let log_max = max_hz.max(min_hz + 1.0).ln();
+    let norm = ((freq.clamp(min_hz, max_hz).ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
+    let def_norm =
+        ((default_hz.clamp(min_hz, max_hz).ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
+    let text = if *freq >= 1000.0 {
+        format!("{:.1}k", *freq / 1000.0)
+    } else {
+        format!("{:.0} Hz", *freq)
+    };
+    let (changed_norm, _resp) =
+        draw_interactive_knob(ui, id, col_width, label, &text, norm, radius, def_norm);
+    if let Some(n) = changed_norm {
+        *freq = (log_min + (log_max - log_min) * n).exp();
+        return true;
+    }
+    false
+}
+
+fn eval_eq_response_db(bands: &[EqBand; 8], freq: f32) -> f32 {
+    let log_f = freq.max(10.0).log10();
+    let mut db = 0.0_f32;
+    for b in bands {
+        if !b.enabled {
+            continue;
+        }
+        let log_b = b.frequency_hz.clamp(20.0, 22000.0).log10();
+        let diff = log_f - log_b;
+        let q = b.q.clamp(0.2, 12.0);
+        match b.filter {
+            EqFilter::HighPass => {
+                if freq < b.frequency_hz {
+                    let oct = (b.frequency_hz / freq.max(10.0)).log2();
+                    db -= (oct * 12.0).min(24.0);
+                }
+            }
+            EqFilter::LowPass => {
+                if freq > b.frequency_hz {
+                    let oct = (freq / b.frequency_hz.max(20.0)).log2();
+                    db -= (oct * 12.0).min(24.0);
+                }
+            }
+            EqFilter::LowShelf => {
+                let s = 1.0 / (1.0 + (diff * 4.5 * q.sqrt()).exp());
+                db += b.gain_db * s;
+            }
+            EqFilter::HighShelf => {
+                let s = 1.0 / (1.0 + (-diff * 4.5 * q.sqrt()).exp());
+                db += b.gain_db * s;
+            }
+            EqFilter::Bell => {
+                let w = 0.28 / q.sqrt();
+                db += b.gain_db * (-(diff / w).powi(2)).exp();
+            }
+        }
+    }
+    db.clamp(-18.0, 18.0)
+}
+
+pub fn draw_interactive_eq_graph(
+    ui: &mut Ui,
+    bands: &mut [EqBand; 8],
+    active_band: &mut usize,
+    width: f32,
+    height: f32,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+    let plot = rect.shrink2(Vec2::new(4.0, 6.0));
+    let log_min = 20.0_f32.log10();
+    let log_max = 20000.0_f32.log10();
+
+    let mut changed = false;
+    let freq_to_x = |f: f32| -> f32 {
+        let t = ((f.clamp(20.0, 20000.0).log10() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
+        plot.left() + plot.width() * t
+    };
+    let db_to_y = |db: f32| -> f32 {
+        let norm = 0.5 - (db / 36.0);
+        plot.top() + plot.height() * norm.clamp(0.05, 0.95)
+    };
+
+    if resp.clicked()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let mut best_i = *active_band;
+        let mut best_d = f32::MAX;
+        for (i, b) in bands.iter().enumerate() {
+            let bx = freq_to_x(b.frequency_hz);
+            let by = db_to_y(if matches!(b.filter, EqFilter::HighPass | EqFilter::LowPass) {
+                0.0
+            } else {
+                b.gain_db
+            });
+            let d = pos.distance(Pos2::new(bx, by));
+            if d < best_d {
+                best_d = d;
+                best_i = i;
+            }
+        }
+        *active_band = best_i;
+    }
+
+    if resp.dragged()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let b = &mut bands[*active_band.min(&mut 7)];
+        let tx = ((pos.x - plot.left()) / plot.width().max(1.0)).clamp(0.0, 1.0);
+        let new_f = 10.0_f32.powf(log_min + (log_max - log_min) * tx);
+        let ty = ((pos.y - plot.top()) / plot.height().max(1.0)).clamp(0.05, 0.95);
+        let new_db = ((0.5 - ty) * 36.0).clamp(-15.0, 15.0);
+        b.frequency_hz = new_f;
+        if !matches!(b.filter, EqFilter::HighPass | EqFilter::LowPass) {
+            b.gain_db = new_db;
+        }
+        b.enabled = true;
+        changed = true;
+    }
+
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+
+    for f in [100.0_f32, 500.0, 2000.0, 8000.0] {
+        let x = freq_to_x(f);
+        p.line_segment(
+            [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
+            Stroke::new(0.8, Color32::from_rgb(235, 240, 246)),
+        );
+    }
+
+    let mid_y = plot.center().y;
+    p.line_segment(
+        [Pos2::new(plot.left(), mid_y), Pos2::new(plot.right(), mid_y)],
+        Stroke::new(1.0, BORDER_SUBTLE),
+    );
+
+    let samples = 64;
+    let curve_pts: Vec<Pos2> = (0..=samples)
+        .map(|i| {
+            let t = i as f32 / samples as f32;
+            let f = 10.0_f32.powf(log_min + (log_max - log_min) * t);
+            let db = eval_eq_response_db(bands, f);
+            Pos2::new(plot.left() + plot.width() * t, db_to_y(db))
+        })
+        .collect();
+
+    let fill_color = Color32::from_rgba_unmultiplied(22, 132, 230, 24);
+    for pair in curve_pts.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        let poly = vec![
+            a,
+            b,
+            Pos2::new(b.x, plot.bottom()),
+            Pos2::new(a.x, plot.bottom()),
+        ];
+        p.add(Shape::convex_polygon(poly, fill_color, Stroke::NONE));
+    }
+    p.add(Shape::line(curve_pts, Stroke::new(2.0, ACCENT_BLUE)));
+
+    for (i, b) in bands.iter().enumerate() {
+        let bx = freq_to_x(b.frequency_hz);
+        let by = db_to_y(if matches!(b.filter, EqFilter::HighPass | EqFilter::LowPass) {
+            0.0
+        } else {
+            b.gain_db
+        });
+        let pos = Pos2::new(bx, by);
+        if i == *active_band {
+            p.circle_filled(pos, 7.0, Color32::from_rgba_unmultiplied(22, 132, 230, 42));
+            p.circle_filled(pos, 4.0, ACCENT_BLUE);
+        } else if b.enabled {
+            p.circle_filled(pos, 3.4, SURFACE_WHITE);
+            p.circle_stroke(pos, 3.4, Stroke::new(1.5, ACCENT_BLUE));
+        } else {
+            p.circle_filled(pos, 2.8, TEXT_FAINT);
+        }
+    }
+    changed
+}
+
+pub fn draw_reverb_waveform_params(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    size: f32,
+    damping: f32,
+    predelay_ms: f32,
+    mix: f32,
+) {
+    let (rect, _resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let p = ui.painter();
+
+    p.rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+
+    let inner = rect.shrink2(Vec2::new(10.0, 8.0));
+    let bar_count = 48;
+    let step = inner.width() / bar_count as f32;
+    let cy = inner.center().y;
+    let gap_frac = (predelay_ms / 180.0).clamp(0.03, 0.22);
+    let decay_rate = 4.6 - size.clamp(0.0, 1.0) * 3.0;
+    let gain_scale = 0.4 + mix.clamp(0.0, 1.0) * 0.6;
+
+    for i in 0..bar_count {
+        let t = i as f32 / (bar_count - 1) as f32;
+        let env = if t < gap_frac {
+            0.08
+        } else {
+            let x = (t - gap_frac) / (1.0 - gap_frac).max(0.1);
+            (1.0 - x * 0.65) * (0.2 + 0.8 * (-decay_rate * x).exp())
+        };
+        let mod_wave = 0.65 + 0.35 * ((i as f32 * (2.2 - damping * 0.8)).sin().abs());
+        let half_h = (inner.height() * 0.46 * env * mod_wave * gain_scale).max(2.0);
+        let x = inner.left() + i as f32 * step + step * 0.45;
+        let color = if t < gap_frac + 0.35 {
+            Color32::from_rgb(56, 138, 214)
+        } else {
+            Color32::from_rgb(132, 178, 224)
+        };
+        p.line_segment(
+            [Pos2::new(x, cy - half_h), Pos2::new(x, cy + half_h)],
+            Stroke::new(1.6, color),
+        );
+    }
+}
+
+pub fn draw_compressor_graph_params(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    threshold_db: f32,
+    ratio: f32,
+    makeup_db: f32,
+) {
+    let (rect, _resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let p = ui.painter();
+
+    p.rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+
+    let plot = rect.shrink2(Vec2::new(10.0, 10.0));
+    let start_pt = Pos2::new(plot.left(), plot.bottom());
+    let tr = Pos2::new(plot.right(), plot.top());
+    p.line_segment([start_pt, tr], Stroke::new(1.0, BORDER_SUBTLE));
+
+    let thresh_norm = ((threshold_db + 48.0) / 48.0).clamp(0.12, 0.88);
+    let ratio_clamped = ratio.clamp(1.0, 20.0);
+    let makeup_lift = (makeup_db / 48.0).clamp(-0.1, 0.25);
+
+    let eval_out = |in_norm: f32| -> f32 {
+        let out = if in_norm <= thresh_norm {
+            in_norm
+        } else {
+            thresh_norm + (in_norm - thresh_norm) / ratio_clamped
+        };
+        (out + makeup_lift).clamp(0.02, 0.98)
+    };
+
+    let p0 = Pos2::new(plot.left(), plot.bottom() - plot.height() * eval_out(0.0));
+    let knee_pt = Pos2::new(
+        plot.left() + plot.width() * thresh_norm,
+        plot.bottom() - plot.height() * eval_out(thresh_norm),
+    );
+    let end_pt = Pos2::new(plot.right(), plot.bottom() - plot.height() * eval_out(1.0));
+
+    let fill_color = Color32::from_rgba_unmultiplied(22, 132, 230, 18);
+    p.add(Shape::convex_polygon(
+        vec![
+            p0,
+            knee_pt,
+            Pos2::new(knee_pt.x, plot.bottom()),
+            Pos2::new(p0.x, plot.bottom()),
+        ],
+        fill_color,
+        Stroke::NONE,
+    ));
+    p.add(Shape::convex_polygon(
+        vec![
+            knee_pt,
+            end_pt,
+            Pos2::new(end_pt.x, plot.bottom()),
+            Pos2::new(knee_pt.x, plot.bottom()),
+        ],
+        fill_color,
+        Stroke::NONE,
+    ));
+
+    p.add(Shape::line(vec![p0, knee_pt, end_pt], Stroke::new(2.0, ACCENT_BLUE)));
+    p.circle_filled(knee_pt, 3.2, ACCENT_BLUE);
+
+    p.text(
+        Pos2::new(plot.left() + 4.0, plot.bottom() - 2.0),
+        Align2::LEFT_BOTTOM,
+        format!("{:.0} dB · {:.1}:1", threshold_db, ratio),
+        theme::font_mono(9.5),
+        TEXT_PRIMARY,
+    );
+}
+
+pub fn draw_clip_card(
+    painter: &Painter,
+    rect: Rect,
+    title: &str,
+    content: &ClipContent,
+    length_beats: f64,
+    active: bool,
+    locked: bool,
+    is_idea: bool,
+) {
+    let base_tint = if is_idea {
+        Color32::from_rgb(237, 233, 254)
+    } else if matches!(content, ClipContent::Audio { .. }) {
+        Color32::from_rgb(224, 242, 254)
+    } else {
+        ACCENT_BLUE_TINT
+    };
+    let bg = if active {
+        base_tint
+    } else {
+        base_tint.gamma_multiply(0.92)
+    };
+    let accent = if is_idea {
+        ACCENT_PURPLE
+    } else if matches!(content, ClipContent::Audio { .. }) {
+        ACCENT_CYAN
+    } else {
+        ACCENT_BLUE
+    };
+    let border = if active { accent } else { ACCENT_BLUE_BORDER };
+
+    painter.rect_filled(rect, CornerRadius::same(6), bg);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(if active { 1.5 } else { 1.1 }, border),
+        StrokeKind::Inside,
+    );
+
+    let title_clip = Rect::from_min_max(
+        Pos2::new(rect.left() + 5.0, rect.top() + 1.0),
+        Pos2::new(rect.right() - 5.0, (rect.top() + 15.0).min(rect.bottom())),
+    );
+    let title_label = if locked {
+        format!("🔒 {title}")
+    } else {
+        title.to_string()
+    };
+    painter.with_clip_rect(title_clip).text(
+        Pos2::new(rect.left() + 7.0, rect.top() + 8.0),
+        Align2::LEFT_CENTER,
+        title_label,
+        theme::font_semibold(9.5),
+        TEXT_PRIMARY,
+    );
+
+    let body = Rect::from_min_max(
+        Pos2::new(rect.left() + 5.0, rect.top() + 15.0),
+        Pos2::new(rect.right() - 5.0, rect.bottom() - 4.0),
+    );
+    if body.width() <= 6.0 || body.height() <= 4.0 {
+        return;
+    }
+
+    match content {
+        ClipContent::Midi { notes } => {
+            draw_midi_notes_preview(painter, body, notes, length_beats.max(0.25), accent);
+        }
+        ClipContent::Audio { peaks, .. } => {
+            draw_waveform_peaks_preview(painter, body, peaks, accent);
+        }
+    }
+}
+
+pub fn draw_midi_notes_preview(
+    painter: &Painter,
+    body: Rect,
+    notes: &[Note],
+    length_beats: f64,
+    color: Color32,
+) {
+    if notes.is_empty() {
+        return;
+    }
+    let min_p = notes.iter().map(|n| n.pitch).min().unwrap_or(48);
+    let max_p = notes
+        .iter()
+        .map(|n| n.pitch)
+        .max()
+        .unwrap_or(72)
+        .max(min_p + 12);
+    let span = (max_p - min_p).max(12) as f32;
+    let p_clip = painter.with_clip_rect(body);
+    for note in notes {
+        let x0 = body.left() + body.width() * (note.start_beat / length_beats) as f32;
+        let x1 = body.left()
+            + body.width() * ((note.start_beat + note.length_beats) / length_beats) as f32;
+        let y_norm = 1.0 - (note.pitch - min_p) as f32 / span;
+        let y = body.top() + y_norm * (body.height() - 3.0).max(2.0);
+        let nr = Rect::from_min_max(
+            Pos2::new(x0.max(body.left()), y),
+            Pos2::new((x1.max(x0 + 2.5)).min(body.right()), (y + 2.8).min(body.bottom())),
+        );
+        p_clip.rect_filled(nr, CornerRadius::same(1), color);
+    }
+}
+
+pub fn draw_waveform_peaks_preview(
+    painter: &Painter,
+    body: Rect,
+    peaks: &[f32],
+    color: Color32,
+) {
+    let p_clip = painter.with_clip_rect(body);
+    let cy = body.center().y;
+    let step = 3.2_f32;
+    let count = (body.width() / step).floor().max(1.0) as usize;
+    if peaks.is_empty() {
+        p_clip.line_segment(
+            [Pos2::new(body.left(), cy), Pos2::new(body.right(), cy)],
+            Stroke::new(1.0, color.gamma_multiply(0.5)),
+        );
+        return;
+    }
+    for i in 0..count {
+        let x = body.left() + i as f32 * step + 1.5;
+        let idx = (i * peaks.len()) / count.max(1);
+        let amp = peaks.get(idx).copied().unwrap_or(0.1).clamp(0.05, 1.0);
+        let h = (body.height() * 0.46 * amp).max(1.5);
+        p_clip.line_segment(
+            [Pos2::new(x, cy - h), Pos2::new(x, cy + h)],
+            Stroke::new(1.4, color),
+        );
+    }
+}
+
+pub fn icon_badge(
+    painter: &Painter,
+    rect: Rect,
+    bg: Color32,
+    border: Option<Color32>,
+    icon: &str,
+    icon_color: Color32,
+    icon_size: f32,
+    radius: u8,
+) {
+    painter.rect_filled(rect, CornerRadius::same(radius), bg);
+    if let Some(b) = border {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(radius),
+            Stroke::new(1.0, b),
+            StrokeKind::Inside,
+        );
+    }
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        icon,
+        theme::font_regular(icon_size),
+        icon_color,
+    );
+}

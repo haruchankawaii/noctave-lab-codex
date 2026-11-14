@@ -1,0 +1,580 @@
+pub mod arrange;
+pub mod bottom_dock;
+pub mod inspector;
+pub mod library;
+pub mod mixing;
+pub mod modals;
+pub mod top_bar;
+
+use crate::effects::{AudioEffect, EffectKind};
+use crate::model::{TrackKind};
+use crate::routing::MixerNode;
+use crate::theme;
+use crate::ui::{AudioView, BottomTab, DawUi, UiAction, UiPlugin, WorkspaceTab};
+use eframe::egui::{self, Color32, Stroke};
+use uuid::Uuid;
+
+pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec<UiAction> {
+    ui_state.reconcile_string_midi_focus();
+    let mut actions = Vec::new();
+
+    handle_shortcuts(ui_state, ctx, audio, &mut actions);
+
+    // 1. Top transport & header bar (54px)
+    top_bar::show(ui_state, ctx, audio, &mut actions);
+
+    // 2. Left library browser (220px)
+    if ui_state.show_library {
+        library::show(ui_state, ctx, audio, &mut actions);
+    }
+
+    // 3. Right track / channel inspector (248px)
+    if ui_state.show_inspector {
+        inspector::show(ui_state, ctx, audio, &mut actions);
+    }
+
+    // 4. Center workspace: stacked rounded cards (Arrange/Mixing card + Bottom Dock card)
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::BG_CANVAS)
+                .inner_margin(egui::Margin::same(12)),
+        )
+        .show(ctx, |ui| {
+            if let Some(err) = &audio.audio_error {
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(254, 242, 242))
+                    .stroke(egui::Stroke::new(1.0, theme::PLAYHEAD_RED))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(theme::text_semibold(
+                                "Audio Engine:",
+                                11.5,
+                                theme::PLAYHEAD_RED,
+                            ));
+                            ui.label(theme::text_regular(err, 11.5, theme::TEXT_PRIMARY));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if theme::outline_button(ui, "Audio Settings", 22.0).clicked() {
+                                        ui_state.audio_settings_open = true;
+                                        ui_state.sync_audio_draft(audio);
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(8.0);
+            }
+
+            if !ui_state.status_toast.is_empty() {
+                egui::Frame::NONE
+                    .fill(theme::ACCENT_BLUE_SOFT)
+                    .stroke(egui::Stroke::new(1.0, theme::ACCENT_BLUE_BORDER))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(theme::text_semibold(
+                                &ui_state.status_toast,
+                                11.5,
+                                theme::ACCENT_BLUE,
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Dismiss").clicked() {
+                                        ui_state.status_toast.clear();
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(8.0);
+            }
+
+            let full_rect = ui.available_rect_before_wrap();
+            let splitter_h = 10.0_f32;
+            let dock_id = egui::Id::new("workspace_bottom_dock_h");
+
+            if ui_state.show_bottom_dock {
+                let avail_h = full_rect.height().max(260.0);
+                let min_top_h = 190.0_f32.min((avail_h * 0.45).max(110.0));
+                let max_dock_h = (avail_h - splitter_h - min_top_h).max(120.0);
+                let min_dock_h = 140.0_f32.min(max_dock_h);
+                let mut dock_h = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<f32>(dock_id))
+                    .unwrap_or(285.0)
+                    .clamp(min_dock_h, max_dock_h);
+                let top_h = (avail_h - splitter_h - dock_h).max(80.0);
+
+                let top_rect = egui::Rect::from_min_size(
+                    full_rect.min,
+                    egui::vec2(full_rect.width(), top_h),
+                );
+                let split_rect = egui::Rect::from_min_size(
+                    egui::pos2(full_rect.left(), top_rect.bottom()),
+                    egui::vec2(full_rect.width(), splitter_h),
+                );
+                let dock_rect = egui::Rect::from_min_size(
+                    egui::pos2(full_rect.left(), split_rect.bottom()),
+                    egui::vec2(full_rect.width(), dock_h),
+                );
+
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(top_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        ui.set_clip_rect(top_rect);
+                        match ui_state.workspace {
+                            WorkspaceTab::Arrange | WorkspaceTab::Ideas => {
+                                arrange::show(ui_state, ui, audio, &mut actions);
+                            }
+                            WorkspaceTab::Mixing => {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("mixing_panel_vscroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        mixing::show(ui_state, ui, audio, &mut actions);
+                                    });
+                            }
+                        }
+                    },
+                );
+
+                let split_resp = ui.interact(
+                    split_rect,
+                    egui::Id::new("workspace_dock_splitter"),
+                    egui::Sense::click_and_drag(),
+                );
+                if split_resp.hovered() || split_resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+                if split_resp.dragged() {
+                    dock_h = (dock_h - split_resp.drag_delta().y).clamp(min_dock_h, max_dock_h);
+                }
+                if split_resp.double_clicked() {
+                    dock_h = 285.0_f32.clamp(min_dock_h, max_dock_h);
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(dock_id, dock_h));
+
+                let active_split = split_resp.hovered() || split_resp.dragged();
+                let grip_rect = egui::Rect::from_center_size(
+                    split_rect.center(),
+                    egui::vec2(if active_split { 64.0 } else { 44.0 }, 3.0),
+                );
+                ui.painter().rect_filled(
+                    grip_rect,
+                    egui::CornerRadius::same(2),
+                    if split_resp.dragged() {
+                        crate::theme::ACCENT_BLUE
+                    } else if split_resp.hovered() {
+                        crate::theme::TEXT_MUTED
+                    } else {
+                        crate::theme::BORDER_STRONG
+                    },
+                );
+
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(dock_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        ui.set_clip_rect(dock_rect);
+                        bottom_dock::show(ui_state, ui, audio, &mut actions);
+                    },
+                );
+
+                ui.advance_cursor_after_rect(full_rect);
+            } else {
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(full_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        ui.set_clip_rect(full_rect);
+                        match ui_state.workspace {
+                            WorkspaceTab::Arrange | WorkspaceTab::Ideas => {
+                                arrange::show(ui_state, ui, audio, &mut actions);
+                            }
+                            WorkspaceTab::Mixing => {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("mixing_panel_vscroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        mixing::show(ui_state, ui, audio, &mut actions);
+                                    });
+                            }
+                        }
+                    },
+                );
+                ui.advance_cursor_after_rect(full_rect);
+            }
+        });
+
+    // 5. Floating modals (Settings, Tuner, Chord Map, Separation, Transcription, Assistants, Cache, Help)
+    modals::show(ui_state, ctx, audio, &mut actions);
+
+    actions
+}
+
+fn handle_shortcuts(
+    ui_state: &mut DawUi,
+    ctx: &egui::Context,
+    audio: &AudioView,
+    actions: &mut Vec<UiAction>,
+) {
+    let text_focused = ctx.wants_keyboard_input();
+
+    let (undo_pressed, redo_pressed, save_pressed, space_pressed, delete_pressed) =
+        ctx.input(|i| {
+            let cmd = i.modifiers.command || i.modifiers.ctrl;
+            let undo = cmd && !i.modifiers.shift && i.key_pressed(egui::Key::Z);
+            let redo = (cmd && i.key_pressed(egui::Key::Y))
+                || (cmd && i.modifiers.shift && i.key_pressed(egui::Key::Z));
+            let save = cmd && i.key_pressed(egui::Key::S);
+            let space = !text_focused && i.key_pressed(egui::Key::Space);
+            let del = !text_focused
+                && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
+            (undo, redo, save, space, del)
+        });
+
+    if undo_pressed && !text_focused && ui_state.undo() {
+        actions.push(UiAction::ProjectChanged);
+    } else if redo_pressed && !text_focused && ui_state.redo() {
+        actions.push(UiAction::ProjectChanged);
+    }
+
+    if save_pressed {
+        actions.push(UiAction::Save);
+    }
+
+    if space_pressed {
+        if audio.playing {
+            actions.push(UiAction::Pause);
+        } else {
+            actions.push(UiAction::Play);
+        }
+    }
+
+    if delete_pressed {
+        if ui_state.bottom_tab == BottomTab::Clip && !ui_state.selected_note_indices.is_empty() {
+            if let Some(clip_id) = ui_state.selected_clip
+                && let Some(clip) = ui_state.project.find_clip(clip_id)
+                && !clip.locked
+            {
+                let indices = ui_state.selected_note_indices.clone();
+                ui_state.checkpoint();
+                if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
+                    && let crate::model::ClipContent::Midi { notes } = &mut clip_mut.content
+                {
+                    for idx in indices.into_iter().rev() {
+                        if idx < notes.len() {
+                            notes.remove(idx);
+                        }
+                    }
+                    ui_state.selected_note_indices.clear();
+                    ui_state.project_changed();
+                    actions.push(UiAction::ProjectChanged);
+                }
+            }
+        } else if let Some(clip_id) = ui_state.selected_clip {
+            ui_state.checkpoint();
+            if ui_state.project.remove_clip(clip_id).is_ok() {
+                ui_state.selected_clip = None;
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+        }
+    }
+
+    // Computer QWERTY musical keyboard when no text box has focus and a MIDI track is selected/armed
+    if !text_focused {
+        let target_track = ui_state
+            .selected_track
+            .filter(|id| {
+                ui_state
+                    .project
+                    .find_track(*id)
+                    .is_some_and(|t| t.kind == TrackKind::Midi)
+            })
+            .or_else(|| {
+                ui_state
+                    .project
+                    .tracks
+                    .iter()
+                    .find(|t| t.kind == TrackKind::Midi && (t.armed || t.monitor))
+                    .map(|t| t.id)
+            });
+
+        if let Some(track) = target_track {
+            let no_mods = ctx.input(|i| !i.modifiers.ctrl && !i.modifiers.command && !i.modifiers.alt);
+            if no_mods {
+                const MAP: [(egui::Key, i32); 13] = [
+                    (egui::Key::A, 0),
+                    (egui::Key::W, 1),
+                    (egui::Key::S, 2),
+                    (egui::Key::E, 3),
+                    (egui::Key::D, 4),
+                    (egui::Key::F, 5),
+                    (egui::Key::T, 6),
+                    (egui::Key::G, 7),
+                    (egui::Key::Y, 8),
+                    (egui::Key::H, 9),
+                    (egui::Key::U, 10),
+                    (egui::Key::J, 11),
+                    (egui::Key::K, 12),
+                ];
+                let base = i32::from(ui_state.keyboard_octave + 1) * 12;
+                let events: Vec<(egui::Key, u8, bool)> = ctx.input(|i| {
+                    let mut out = Vec::new();
+                    for (key, offset) in MAP {
+                        let pitch = (base + offset).clamp(0, 127) as u8;
+                        if i.key_pressed(key) {
+                            out.push((key, pitch, true));
+                        } else if i.key_released(key) {
+                            out.push((key, pitch, false));
+                        }
+                    }
+                    out
+                });
+                for (key, pitch, down) in events {
+                    if down {
+                        if let std::collections::hash_map::Entry::Vacant(e) =
+                            ui_state.held_keyboard_notes.entry(key)
+                        {
+                            e.insert((track, pitch));
+                            actions.push(UiAction::NoteOn {
+                                track,
+                                note: pitch,
+                                velocity: ui_state.default_note_velocity,
+                            });
+                        }
+                    } else if let Some((held_track, held_pitch)) =
+                        ui_state.held_keyboard_notes.remove(&key)
+                    {
+                        actions.push(UiAction::NoteOff {
+                            track: held_track,
+                            note: held_pitch,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn add_native_effect(
+    ui_state: &mut DawUi,
+    node: MixerNode,
+    kind: EffectKind,
+    actions: &mut Vec<UiAction>,
+) {
+    ui_state.checkpoint();
+    let effect = AudioEffect::new(kind);
+    let effect_id = effect.id;
+    let added = match node {
+        MixerNode::Track(id) => {
+            if let Some(track) = ui_state.project.find_track_mut(id) {
+                track.effects.push(effect);
+                track.render_cache = None;
+                true
+            } else {
+                false
+            }
+        }
+        MixerNode::Bus(id) => {
+            if let Some(bus) = ui_state.project.routing.find_bus_mut(id) {
+                bus.effects.push(effect);
+                true
+            } else {
+                false
+            }
+        }
+        MixerNode::Master => {
+            ui_state.project.master_effects.push(effect);
+            true
+        }
+    };
+    if added {
+        ui_state.project_changed();
+        ui_state.select_effect(node, effect_id);
+        actions.push(UiAction::ProjectChanged);
+    }
+}
+
+pub fn add_vst_effect(
+    ui_state: &mut DawUi,
+    node: MixerNode,
+    plugin: &UiPlugin,
+    actions: &mut Vec<UiAction>,
+) {
+    let plugin_ref = crate::model::PluginRef {
+        path: plugin.path.clone(),
+        class_id: plugin.class_id.clone(),
+        name: plugin.name.clone(),
+        state: Vec::new(),
+        parameters: Default::default(),
+    };
+    let index = match node {
+        MixerNode::Track(id) => ui_state
+            .project
+            .find_track(id)
+            .map(|t| t.effects.len())
+            .unwrap_or(0),
+        MixerNode::Bus(id) => ui_state
+            .project
+            .routing
+            .find_bus(id)
+            .map(|b| b.effects.len())
+            .unwrap_or(0),
+        MixerNode::Master => ui_state.project.master_effects.len(),
+    };
+    actions.push(UiAction::LoadEffectPlugin {
+        target: node,
+        plugin: plugin_ref,
+        index,
+    });
+    ui_state.show_bottom_dock = true;
+    ui_state.bottom_tab = BottomTab::Efek;
+}
+
+pub fn mixer_node_label(project: &crate::model::Project, node: MixerNode) -> String {
+    match node {
+        MixerNode::Track(id) => project
+            .find_track(id)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| "Track".into()),
+        MixerNode::Bus(id) => project
+            .routing
+            .find_bus(id)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| "Bus".into()),
+        MixerNode::Master => "Master".into(),
+    }
+}
+
+pub fn active_mixer_node(ui_state: &DawUi) -> MixerNode {
+    if let Some(node) = ui_state.selected_mixer_node {
+        let valid = match node {
+            MixerNode::Track(id) => ui_state.project.find_track(id).is_some(),
+            MixerNode::Bus(id) => ui_state.project.routing.find_bus(id).is_some(),
+            MixerNode::Master => true,
+        };
+        if valid {
+            return node;
+        }
+    }
+    ui_state
+        .selected_track
+        .map(MixerNode::Track)
+        .unwrap_or(MixerNode::Master)
+}
+
+pub fn remove_effect(
+    ui_state: &mut DawUi,
+    node: MixerNode,
+    effect_id: Uuid,
+    actions: &mut Vec<UiAction>,
+) {
+    ui_state.checkpoint();
+    let removed = match node {
+        MixerNode::Track(id) => ui_state.project.find_track_mut(id).is_some_and(|t| {
+            let before = t.effects.len();
+            t.effects.retain(|e| e.id != effect_id);
+            if t.effects.len() != before {
+                t.render_cache = None;
+                true
+            } else {
+                false
+            }
+        }),
+        MixerNode::Bus(id) => ui_state.project.routing.find_bus_mut(id).is_some_and(|b| {
+            let before = b.effects.len();
+            b.effects.retain(|e| e.id != effect_id);
+            b.effects.len() != before
+        }),
+        MixerNode::Master => {
+            let before = ui_state.project.master_effects.len();
+            ui_state.project.master_effects.retain(|e| e.id != effect_id);
+            ui_state.project.master_effects.len() != before
+        }
+    };
+    if removed {
+        if ui_state
+            .selected_effect
+            .is_some_and(|t| t.node == node && t.effect == effect_id)
+        {
+            ui_state.selected_effect = None;
+        }
+        ui_state.project_changed();
+        actions.push(UiAction::ProjectChanged);
+    }
+}
+
+pub fn hairline_sep(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(1.0, 20.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 0.0, theme::BORDER_SUBTLE);
+}
+
+pub fn effect_short_name(effect: &AudioEffect) -> String {
+    match &effect.settings {
+        crate::effects::EffectSettings::Vst3 { plugin } => plugin.name.clone(),
+        other => other.kind().name().to_string(),
+    }
+}
+
+pub fn effect_icon(kind: EffectKind) -> &'static str {
+    use crate::phosphor::regular as icons;
+    match kind {
+        EffectKind::Eq => icons::EQUALIZER,
+        EffectKind::Reverb => icons::WAVES,
+        EffectKind::Delay => icons::TIMER,
+        EffectKind::Chorus => icons::WAVE_SINE,
+        EffectKind::Compressor => icons::GAUGE,
+        EffectKind::Saturation => icons::FIRE_SIMPLE,
+        EffectKind::Distortion => icons::LIGHTNING,
+        EffectKind::Overdrive => icons::FIRE,
+        EffectKind::Fuzz => icons::WAVE_SQUARE,
+        EffectKind::SuperThin => icons::FUNNEL,
+        EffectKind::Limiter => icons::SHIELD_CHECK,
+        EffectKind::Gain => icons::FADERS,
+        EffectKind::StereoWidth => icons::ARROWS_OUT_LINE_HORIZONTAL,
+        EffectKind::GuitarFocus => icons::GUITAR,
+        EffectKind::GuitarDenoise => icons::SPARKLE,
+        EffectKind::PitchShift => icons::ARROWS_DOWN_UP,
+        EffectKind::Vst3 => icons::PLUG,
+    }
+}
+
+pub fn meter_bar(ui: &mut egui::Ui, peak: f32, width: f32, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(width, height), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 3.0, Color32::from_rgb(226, 232, 240));
+    let frac = peak.clamp(0.0, 1.0);
+    if frac > 0.005 {
+        let fill = egui::Rect::from_min_max(
+            rect.min,
+            egui::Pos2::new(rect.left() + rect.width() * frac, rect.bottom()),
+        );
+        let color = if peak > 0.92 {
+            theme::PLAYHEAD_RED
+        } else if peak > 0.72 {
+            theme::ACCENT_AMBER
+        } else {
+            theme::ACCENT_GREEN
+        };
+        p.rect_filled(fill, 3.0, color);
+    }
+    p.rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(0.8, theme::BORDER_SUBTLE),
+        egui::StrokeKind::Inside,
+    );
+}
