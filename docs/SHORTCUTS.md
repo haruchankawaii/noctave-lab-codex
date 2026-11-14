@@ -1,13 +1,14 @@
-# Menggunakan aplikasi DAW
+# Menggunakan aplikasi DAW (`noctave-lab-gemini`)
 
-Nama DAW masih sementara. Aplikasi native memakai tema charcoal dan mint serta
-tiga workspace yang berbagi satu transport dan proyek.
+> **Status UI `noctave-lab-gemini`:** Implementasi native di branch/repo ini menggunakan antarmuka **Sky UI** (`src/views/*`, tema terang *sky blue* dengan aksen biru) di atas engine backend **`noctave_lab` 0.30.0**. Sebagian alur/shortcut pada dokumen baseline `noctave_lab` di bawah sudah tersedia di `src/views/*`, dan sebagian lain **belum terhubung ke UI baru** (ditandai eksplisit pada tiap bagian terkait dan dirangkum di [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)).
+
+Aplikasi native memakai tiga workspace (**Arrange / Ideas / Mixing**) yang berbagi satu transport dan proyek.
 
 ## Mulai dari proyek kosong
 
 1. Buka ikon **Settings**, pilih output dan input, lalu **Apply audio settings**.
-2. Gunakan menu **+ Track** untuk audio, MIDI, atau layer ide. File audio dan
-   MIDI juga bisa diimpor lewat menu File.
+2. Gunakan tombol **+ MIDI** atau **+ Audio** (menu File juga mendukung impor audio/MIDI).
+   *Catatan `noctave-lab-gemini`: pembuatan layer ide kosong (`TrackKind::Idea`) langsung dari UI Arrange belum tersedia; tab **Ideas** saat ini memfilter layer ide / preview yang sudah ada di proyek.*
 3. Untuk audio, pilih track lalu aktifkan ikon lingkaran **Arm**. Aktifkan ikon speaker **Monitor** hanya bila
    monitoring input diperlukan. Gunakan headphone saat monitoring mikrofon.
 4. Tekan **Record** atau **R**. Aplikasi memberi hitungan klik selama satu bar
@@ -241,29 +242,23 @@ Panduan lengkap ada di [Audio effects](AUDIO_EFFECTS.md).
 
 ## Keyboard
 
-- **Space**: pause / play dari checkpoint yang dipilih, termasuk setelah mengatur fader Mix.
-  Tombol **Stop** kembali ke checkpoint mulai; default awal lagu.
-- Klik ruler/overview: pilih checkpoint mulai baru, misalnya bar 8. Play berikutnya
-  dimulai dari sana setelah Stop maupun Pause.
-- **Home**: reset checkpoint dan playhead ke awal lagu.
-- **R**: record / end take pada track yang armed.
-- **Ctrl+S**: save; **Ctrl+Shift+S**: save as.
-- **Ctrl+O**: open; **Ctrl+N**: new project.
+**Terhubung di `noctave-lab-gemini` (`src/views/mod.rs`):**
+
+- **Space**: play / pause transport (saat tidak fokus di input teks).
+- **Ctrl+S**: simpan proyek.
 - **Ctrl+Z**: undo; **Ctrl+Shift+Z** atau **Ctrl+Y**: redo.
-- **Ctrl+C / Ctrl+X**: copy / cut seleksi not atau clip sesuai area yang aktif.
-- **Ctrl+V**: paste tepat pada garis playhead lagu; posisi klik kanan dan snap
-  tidak menggeser hasil paste. Offset antar not/clip tetap dipertahankan.
-- **Ctrl+D**: duplicate clip terpilih.
-- **Ctrl+E**: split clip terpilih pada playhead.
-- **Ctrl+A** di piano roll: pilih semua not.
-- **Delete / Backspace**: hapus not terpilih saat fokus piano roll; hapus clip saat fokus arrangement.
-- **Ctrl+K**: command search.
-- **Escape**: tutup dialog dan all notes off.
-- **Alt + drag**: bypass snap.
-- **A W S E D F T G Y H U J**: mainkan satu oktaf pada track MIDI terpilih.
+- **Delete / Backspace**: hapus seleksi aktif (not di piano roll atau clip di arrangement, saat tidak fokus di input teks).
+- **Panah (Arrow Up / Down / Left / Right)**: pindahkan not terpilih di piano roll.
+- **A W S E D F T G Y H U J K**: mainkan satu oktaf kromatik (+ oktav C atas) pada track MIDI terpilih (saat tidak fokus di input teks).
+- **Ctrl + Scroll**: zoom horizontal timeline/piano roll sekitar posisi kursor.
+
+**Belum terhubung / berbeda di `src/views/*` (`noctave-lab-gemini`):**
+
+- **Ctrl+O** tertera di label menu **File → Open Project... (`src/views/top_bar.rs`)**, namun belum ditangani di handler keyboard `src/views/mod.rs`.
+- **Ctrl+N**, **Ctrl+Shift+S**, **Ctrl+C / Ctrl+X / Ctrl+V**, **Ctrl+D**, **Ctrl+E**, **Ctrl+A**, **Ctrl+K**, **R** (record), **Home**, dan **Escape / Panic** belum ditangani di `handle_shortcuts` `src/views/mod.rs`.
+- Modal bantuan (`Help`) di `src/views/modals.rs` masih menampilkan teks `"Z..M & Q..U"` dan `"- / +"` (oktav), padahal mapping aktual di `src/views/mod.rs` adalah `A..K` (`W,E,T,Y,U`) dan belum ada handler tombol untuk mengubah `keyboard_octave`.
 
 Shortcut editing tidak berjalan ketika sedang mengetik pada field teks.
-Menu **View → Keyboard shortcuts** menampilkan daftar yang sama di aplikasi.
 
 ## Menutup aplikasi
 
@@ -311,7 +306,11 @@ ruler mengatur playhead lagu. Memilih satu senar menghubungkan controller
 sampai **All strings** dipilih, termasuk ketika pindah tab atau track lain.
 Batas nada tetap sesuai tuning/fret senar yang terhubung.
 
-## Tempo automation
+## Tempo automation *(belum ada UI di `noctave-lab-gemini`)*
+
+> **Status port `noctave-lab-gemini`:** Model/backend (`project.tempo_timeline()` / `tempo_points` di `src/model.rs`) dan engine audio/ekspor tetap menyimpan serta membaca data tempo automation, namun lane UI interaktif di bawah Harmony (seperti pada `noctave_lab/src/ui/tempo_lane.rs`) **belum diporting ke `src/views/*`**. Nilai time signature proyek (mis. `4/4`, `6/8`) sudah dapat diedit dari popup transport header dan menyinkronkan grid Arrange/Piano Roll.
+
+Rincian perilaku lane pada baseline `noctave_lab`:
 
 Lane **Tempo** berada tepat di bawah Harmony. Double-click garis untuk menambah
 titik pada posisi klik, atau **+ Point** untuk menambah di playhead. Drag titik

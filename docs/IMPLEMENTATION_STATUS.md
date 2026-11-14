@@ -1,8 +1,59 @@
-# Status implementasi
+# Status implementasi (`noctave-lab-gemini`)
 
-Catatan revisi UI: tab Sound telah dihapus dan rack kini berada di tab Effects
-editor bawah. Lihat [Sky UI native](SKY_UI.md) untuk perilaku terbaru; rincian
-0.30.0 di bawah mencatat kondisi saat rilis tersebut dibuat.
+## Status & Audit `noctave-lab-gemini` (Port Sky UI di atas Backend 0.30.0)
+
+Repository ini (`noctave-lab-gemini`) memadukan **engine audio, DSP, VST3, dan modul komposisi dari `noctave_lab` v0.30.0** dengan **implementasi antarmuka Sky UI baru** di `src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, dan `src/phosphor_codepoints.rs`.
+
+### 1. Posisi Tahap Pengembangan Saat Ini
+
+Mengacu pada kerangka [Design Plan](design/DESIGN_PLAN.md) dan baseline [Sky UI](SKY_UI.md):
+
+- **Backend / Engine (Fase 1–24 `noctave_lab`):** **Sudah lengkap dan terbawa utuh.** Sebanyak **80 file backend** di `src/` identik byte-for-byte dengan `noctave_lab` (WASAPI/ASIO, hosting VST3, `Noctave Synth`, `Noctave Drums`, 16 efek native, Auto-Freeze/Cache, Raw Ideas, Harmony, Chord Map, Song/Accompaniment, Bass, Rhythm/Rapid Kick, Guitar Focus/Denoise, Pitch Shift, Mixer Routing, Mix/Auto-Mix/Master Assistant, Export, Separation, dan Transcription). Hanya **4 file penghubung** yang disesuaikan (`src/lib.rs`, `src/audio.rs`, `src/main.rs`, `src/ui.rs`).
+- **Frontend UI (`src/views/*`):** Berada pada **Tahap Integrasi UI Baru (Sky UI Port Phase)** — menggantikan 34 modul `noctave_lab/src/ui/*.rs` dengan 12 modul UI bertema Sky Blue. Workflow utama DAW sudah berjalan dan dapat dikompilasi (`Arrange`, filter `Ideas`, console `Mixing`, panel `Instrument`, `Effects` stacked cards, `Harmony`/`Bass`/`Song`/`Rhythm` tab bawah, editor Piano Roll dengan draw/trim/marquee/arrow-keys, `Ctrl+scroll` zoom, `time signature` editable, drag-and-drop Library ke track, modal `Chord Map`/`Tuner`/`Export`/`Settings`/`Help`).
+- **Yang belum dicapai:** **Parity fitur penuh UI `noctave_lab` 0.30.0** dan **tahap release-hardening** (test UI otomatis, kebersihan Clippy `-D warnings`, kompilasi `--all-features`, serta bundling `dist/`).
+
+### 2. Hasil Verifikasi Aktual `noctave-lab-gemini`
+
+| Pemeriksaan | Hasil Aktual | Pembanding Upstream `noctave_lab` 0.30.0 |
+|---|---|---|
+| `cargo test --lib -- --test-threads=4` | **732 passed, 0 failed, 21 ignored** (122.09s) | Bagian dari 1.263 tes full suite |
+| `cargo test --bin noctave-lab` | **147 passed, 0 failed, 9 ignored** (27.46s) | Bagian dari 1.263 tes full suite |
+| Unit test di layer UI (`src/views/*.rs`) | **0 `#[test]`** | 362 tes UI library (`noctave_lab/src/ui/*`) |
+| `cargo clippy --bin noctave-lab` | `bin` bersih, **`lib` menghasilkan 216 warning** (+ *future-incompat* `f32: From<f64>`) | Bersih dengan `-D warnings` |
+| `cargo clippy --all-targets --all-features` | **Gagal kompilasi (`E0061`)** di `src/humming_guide_ui.rs:53` | Bersih dengan `-D warnings` |
+
+*(Catatan: pada run paralel tanpa `--test-threads=4`, tes `src/audio_chord_preview.rs:540` pernah gagal fluky; dengan `--test-threads=4`, seluruh 879 tes aktif lulus tanpa error.)*
+
+### 3. Kekurangan & Gap yang Ditemukan
+
+1. **Build `--all-features` / `ui-screenshot` Rusak (`src/humming_guide_ui.rs:53`):**
+   - `src/humming_guide_ui.rs:53:21` memanggil `self.ui.prepare_library_search_screenshot("BBC")`, sedangkan definisi di `src/ui.rs:1780:12` adalah `pub fn prepare_library_search_screenshot(&mut self)` (0 argumen). Target `--all-features` dan tool screenshot panduan/regresi gagal dikompilasi sebelum ini diperbaiki.
+2. **Belum Ada Unit Test UI & 216 Warning Clippy:**
+   - `src/views/*.rs` memiliki **0 unit test** (dibanding 289 baris `#[test]` / 362 tes UI di upstream).
+   - Target `lib` memicu 216 warning Clippy plus warning *future-incompat* Rust (`float_literal_f32_fallback` `f32: From<f64>` di `src/theme.rs`, dll.).
+3. **Meter Non-Master Mixing Bersifat Sintetis (`src/views/mixing.rs:903-909`):**
+   - Untuk channel selain `MixerNode::Master`, `src/views/mixing.rs` menghitung `((*gain) * 0.45 * audio.peak_left.max(audio.peak_right)).clamp(0.0, 1.0)` dari peak Master — bukan telemetry playback per channel dan tidak menampilkan tanda `—` seperti kontrak di [Sky UI](SKY_UI.md).
+4. **10 Varian `UiAction` Backend Belum Terhubung di `src/views/*.rs`:**
+   - Varian `UiAction` berikut sudah didefinisikan di `src/ui.rs` dan ditangani oleh `src/main.rs`, tetapi belum pernah dikonstruksi di UI mana pun:
+     `ImportSeparationResults`, `AddIdeaPreviewInstrument`, `AddExternalDrumPad`, `Panic`, `AnalyzeIdeaStack`, `ResetRhythmEdits`, `StopAutoMixPreview`, `StopMasterPreview`, `ApplyAutoMaster`, `ResetMaster`.
+5. **Fitur & Kontrol UI `noctave_lab` yang Belum Ada di `src/views/*`:**
+   - **Pembuatan Layer Ide (`TrackKind::Idea`) & Idea Stack Fusion:** Toolbar [arrange.rs](../src/views/arrange.rs) hanya memiliki tombol `+ MIDI` dan `+ Audio` (termasuk saat membuka workspace **Ideas**), sehingga user belum bisa membuat track ide kosong dari UI atau memicu `AnalyzeIdeaStack`.
+   - **Tempo Automation Lane & Song Overview:** `project.tempo_timeline()` / `tempo_points` ada di [model.rs](../src/model.rs), namun lane tempo dan toggle *Overview and tempo automation* belum tersedia di `src/views/*`.
+   - **MT-PowerDrumKit Timeline Pad Sublanes:** Panel drum eksternal di `bottom_dock.rs` baru menyediakan kontrol rack/preset/audisi pad, tanpa sublane pad di Arrange dan tanpa `AddExternalDrumPad`.
+   - **Sidechain Routing UI:** `AudioView::effect_sidechain_supported` disiapkan oleh `src/main.rs`, tetapi belum dirender di kartu efek/inspector `src/views/*`.
+   - **Status Count-in & Low-Latency Recording:** Field `count_in_beats_remaining`, `low_latency_recording_active`, dan `low_latency_bypassed_effects` diisi di `src/main.rs`, tetapi belum ditampilkan di UI.
+   - **Shortcut Keyboard Terbatas & Modal Help Tidak Sinkron:** `handle_shortcuts` di `src/views/mod.rs` hanya mendukung `Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`, `Ctrl+S`, `Space`, `Delete`/`Backspace`, panah not, dan QWERTY `A,W,S,E,D,F,T,G,Y,H,U,J,K`. Belum mendukung `Ctrl+O` (yang justru tertulis di label menu `top_bar.rs`), `Ctrl+N`, `Ctrl+Shift+S`, `Ctrl+C`/`X`/`V`, `Ctrl+D`, `Ctrl+E`, `Ctrl+A`, `Ctrl+K`, `R`, `Home`, maupun `Escape`/Panic. Selain itu, modal Help (`src/views/modals.rs:1085`) keliru menyebut `"Z..M & Q..U"` serta `"- / +"` padahal mapping aktual adalah `A..K` dan belum ada shortcut pengubah `keyboard_octave`.
+   - **Kontrol Timing Audio Take & Detail Song/Master/AutoMix/Rhythm:** UI koreksi residual timing take per clip (`audio_timing.rs` di `noctave_lab`) belum ada; tab `Song` belum menampilkan slider `complexity` / `familiarity` / `tension` maupun aktivitas bass/drum; panel `Auto-Mix` dan `Master Assistant` kehilangan kontrol stop/apply/reset (`StopAutoMixPreview`, `StopMasterPreview`, `ApplyAutoMaster`, `ResetMaster`).
+6. **Issue Open/Deferred Bawaan Engine Tetap Terbuka:**
+   - **AUDIO-001** (pemisahan input mic/gitar DS-ORCA), **[AUDIO-002](issues/AUDIO-002_BBC_MULTI_INSTANCE.md)** (BBC Symphony Orchestra multi-instance), dan **[MIDI-001](issues/MIDI-001_AUDIO_TO_MIDI_ACCURACY.md)** (akurasi transkripsi audio-to-MIDI) tetap berstatus terbuka/ditunda.
+
+---
+
+## Catatan Historis Upstream `noctave_lab` (Rilis 0.30.0 dan Sebelumnya)
+
+Catatan revisi UI upstream: tab Sound telah dihapus dan rack kini berada di tab Effects
+editor bawah. Lihat [Sky UI native](SKY_UI.md) untuk perbedaan antara kondisi aktual `noctave-lab-gemini` dan baseline 0.30.0. Rincian
+0.30.0 di bawah mencatat kondisi saat rilis upstream tersebut dibuat di repository asal `noctave_lab`.
 
 Versi **0.30.0** mengintegrasikan layout Sky ringkas ke aplikasi native.
 Navigasi Arrange/Ideas/Mixing/Sound dan transport berada di header; Library

@@ -1,6 +1,8 @@
 # Sky UI — native integration and PDF design revision
 
-Versi 0.30.0 membawa komposisi Sky yang ringkas dari studi HTML/CSS ke aplikasi
+> **Status di `noctave-lab-gemini`:** Berbeda dari modul `noctave_lab/src/ui/*` pada dokumen historis 0.30.0 di bawah, repository `noctave-lab-gemini` mengimplementasikan **Sky UI baru di `src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, dan `src/phosphor_codepoints.rs`** di atas 80 modul engine/backend `noctave_lab` 0.30.0. Catatan tambahan dan perbedaan implementasi aktual ditandai per bagian di bawah; rincian audit lengkap ada di [Status implementasi](IMPLEMENTATION_STATUS.md).
+
+Versi 0.30.0 (upstream `noctave_lab`) membawa komposisi Sky yang ringkas dari studi HTML/CSS ke aplikasi
 native Rust/egui. Revisi berikutnya mengikuti desain PDF untuk header, Mixing,
 dan editor Instrument, dengan font Manrope serta angka JetBrains Mono.
 Native Ideas mempertahankan alur Raw Ideas yang sudah terhubung. Rack efek berada
@@ -42,12 +44,15 @@ Inspector kanan menyesuaikan workspace:
 **Song structure** pada popover transport membuka editor Song yang terhubung
 ke proyek. Kontrol key memilih key/mode untuk alat harmony; nada yang sudah direkam
 tetap memakai pitch aslinya.
-**Add track** berada setelah lane terakhir di Arrange. Kontrol dan menu aplikasi
-tambahan tersedia di menu nama aplikasi. Overview lagu dan lane tempo
-automation bersifat opsional melalui **Overview and tempo automation** di menu
-**…** pada Arrange; keduanya tidak memenuhi timeline secara permanen.
+**Add track** pada `noctave_lab` berada setelah lane terakhir di Arrange, sedangkan di **`noctave-lab-gemini` (`src/views/arrange.rs`)** toolbar Arrange menyediakan **+ MIDI** dan **+ Audio** (tombol pembuatan layer **+ Idea** belum tersedia). Kontrol dan menu aplikasi tambahan tersedia di menu **Noctave Lab**, dan nilai **time signature** (`4/4`, `6/8`, dll.) pada transport popup header dapat diedit langsung dan menyinkronkan grid Arrange/Piano Roll.
+
+> **Belum terporting ke `src/views/*`:** **Overview dan lane tempo automation**, indikator status **count-in** (`count_in_beats_remaining`) dan bypass efek latensi rendah saat recording (`low_latency_recording_active`), serta sebagian besar shortcut keyboard lanjutan (lihat [SHORTCUTS.md](SHORTCUTS.md)).
 
 ## Editor clip MIDI
+
+Pada **`noctave-lab-gemini` (`src/views/bottom_dock.rs` dan `src/views/mod.rs`)**, mode **Pointer** pada piano roll mendukung klik untuk menggambar not, resize tepi kiri/kanan not, *marquee box selection* saat menahan & menyeret kursor pada area kosong, serta pemindahan not terpilih dengan drag mouse maupun tombol arah (`Arrow Up/Down/Left/Right`). **Ctrl + Scroll** melakukan zoom horizontal pada grid piano roll dan timeline Arrange.
+
+Catatan perilaku baseline `noctave_lab` 0.30.0:
 
 Piano roll memakai satu canvas selebar editor. **Properties** dan **Tools**
 berada di menu **…**, sehingga panel pengaturan tidak memotong area not.
@@ -121,35 +126,40 @@ dan mastering dibuka sebagai panel review sesuai permintaan dan tetap memakai
 analisis/render yang sudah ada. Detail semantik routing dan batasnya ada di
 [Mixer routing](MIXER_ROUTING.md).
 
-Meter native menampilkan **output Master dan input audio live yang tersedia**.
-Channel yang belum memiliki telemetry playback menampilkan tanda `—`; versi
-ini tidak menambahkan meter playback per track/bus. Meter yang bergerak dalam
-prototype HTML adalah ilustrasi desain, bukan bukti telemetry engine baru.
+Meter native pada engine saat ini menyediakan **output Master dan input audio live yang tersedia**.
+Pada desain baseline `noctave_lab` 0.30.0, channel strip non-Master menampilkan tanda `—` karena telemetry playback per track/bus belum tersedia.
+**Catatan audit `noctave-lab-gemini` (`src/views/mixing.rs`):** strip non-Master saat ini menampilkan bar meter sintetis hasil penskalaan peak Master dengan gain fader (`gain * 0.45 * master_peak`), bukan telemetry playback per channel dan bukan tanda `—`. Meter pada prototype HTML tetap hanya ilustrasi desain.
+
+Mixer pada `noctave-lab-gemini` belum menautkan tombol **StopAutoMixPreview**, **StopMasterPreview**, **ApplyAutoMaster**, maupun **ResetMaster** pada panel review Auto-Mix / Master Assistant.
 
 ## Effects dan efek gitar
 
 Tab **Effects** pada editor bawah menampilkan efek rack dalam kartu berurutan
-yang dapat digeser horizontal. Kontrol efek native tersedia langsung di setiap
-kartu; kartu memiliki bypass, hapus, dan kontrol urutan. Urutan efek, parameter,
-preset, penghapusan, dan perpindahan insert tetap melalui transaksi rack.
-Pemilihan target track, bus, atau Master tidak mengganti sumber audio/MIDI.
+yang dapat digeser horizontal. Di **`noctave-lab-gemini` (`src/views/bottom_dock.rs`)**, setiap kartu efek memakai susunan vertikal ringkas (header di atas → visualisasi efek di tengah → knob kontrol di bawah) sesuai revisi PDF/user, dengan bypass, menu opsi/preset, hapus, dan pindah urutan kiri/kanan. Setiap efek pada Library juga memiliki ikon kategori/tipe masing-masing, serta mendukung drag-and-drop instrumen/efek ke track.
+
+Parameter generik VST3 hanya dibaca untuk satu efek terpilih pada satu waktu (hingga 16 parameter dalam grid 2 kolom di kartu VST3, plus tombol **Open Plug-in Window**). Namun, kontrol **sidechain routing** (`effect_sidechain_supported`) **belum ditautkan ke UI `src/views/`** pada `noctave-lab-gemini`.
 
 Guitar Denoise, Guitar Focus, drive/distortion, EQ, Pitch Shift, reverb, dan
 efek native lainnya tetap mengendalikan DSP nyata. Perintah Guitar tone yang
 sudah ada mempertahankan tindakan insert Denoise, Clear Octave, dan penggantian
-rack Shoegaze Clarity beserta Undo-nya. Setiap kartu VST3 menyediakan tombol
-editor vendor. Parameter generik VST3 hanya dibaca untuk satu efek terpilih
-pada satu waktu; kartu VST lain perlu dipilih untuk menampilkan kontrol generiknya.
+rack Shoegaze Clarity beserta Undo-nya.
 
 Grafik efek merupakan visualisasi konfigurasi/kontrol, bukan spectrum analyzer
-live atau pengukuran kualitas suara. Status bypass sementara saat recording
-tetap mengikuti mode recording yang ada; membuka Effects tidak menonaktifkan
-proteksi latensi tersebut. Lihat [Audio effects](AUDIO_EFFECTS.md),
+live atau pengukuran kualitas suara. Lihat [Audio effects](AUDIO_EFFECTS.md),
 [Guitar effects](GUITAR_EFFECTS.md), dan [Instrument controls](INSTRUMENT_CONTROLS.md).
 
 ## Prototype, cakupan native, dan batas validasi
 
-Revisi desain PDF telah diperiksa melalui **362 tes UI library**, lalu
+**Status verifikasi `noctave-lab-gemini` saat ini (perbedaan terhadap upstream 0.30.0):**
+
+- Suite UI baru `src/views/*.rs` saat ini memiliki **0 unit test UI** (seluruh 34 file modul UI lama di `noctave_lab/src/ui/*` beserta unit test-nya telah diganti oleh `src/views/*`, `theme.rs`, `widgets.rs`, dan `phosphor*.rs`).
+- `cargo clippy --bin noctave-lab` menghasilkan **216 warning** pada target `lib` (target bin bersih tanpa warning), serta warning *future-incompat* `f32: From<f64>`.
+- `cargo clippy --all-targets --all-features` dan build `--features ui-screenshot` **gagal kompilasi** karena mismatch aritas pada `src/humming_guide_ui.rs:53` yang memanggil `self.ui.prepare_library_search_screenshot("BBC")`, sedangkan `src/ui.rs:1780` mendefinisikannya tanpa parameter (`&mut self`).
+- Hasil re-run unit test backend & core app di repo ini dicatat langsung pada [Status implementasi](IMPLEMENTATION_STATUS.md).
+
+**Catatan historis pemeriksaan kode upstream `noctave_lab` 0.30.0 (sebelum port `noctave-lab-gemini`):**
+
+Revisi desain PDF pada repository asal (`noctave_lab`) telah diperiksa melalui **362 tes UI library**, lalu
 **14 tes Mixing** dijalankan kembali setelah perataan label strip. Semuanya
 lulus. Clippy seluruh target/fitur bersih dengan `-D warnings`.
 Preview native terbaru tersedia di
