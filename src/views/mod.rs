@@ -1370,3 +1370,245 @@ fn draw_library_drag_ghost(ctx: &egui::Context, payload: &LibraryDragPayload) {
             );
         });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AudioInputSource, Clip, ClipContent, Note};
+    use crate::routing::add_bus;
+    use crate::tempo::{TempoCurve, TempoPoint};
+    use crate::ui::AssistantModal;
+
+    fn run_frame(
+        ctx: &egui::Context,
+        ui: &mut DawUi,
+        audio: &AudioView,
+        key: Option<(egui::Modifiers, egui::Key)>,
+    ) -> Vec<UiAction> {
+        let mut actions = Vec::new();
+        let (modifiers, events) = match key {
+            Some((mods, k)) => (
+                mods,
+                vec![egui::Event::Key {
+                    key: k,
+                    physical_key: Some(k),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: mods,
+                }],
+            ),
+            None => (egui::Modifiers::NONE, Vec::new()),
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, 900.0),
+            )),
+            focused: true,
+            modifiers,
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            actions = show(ui, ctx, audio);
+        });
+        actions
+    }
+
+    #[test]
+    fn sky_ui_renders_arrange_ideas_and_mixing_without_panic() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+        for tab in [WorkspaceTab::Arrange, WorkspaceTab::Ideas, WorkspaceTab::Mixing] {
+            ui.workspace = tab;
+            let _ = run_frame(&ctx, &mut ui, &audio, None);
+        }
+    }
+
+    #[test]
+    fn mixer_channel_meter_honesty_policy() {
+        let mut ui = DawUi::new();
+        let audio_tid = ui.project.add_track(TrackKind::Audio);
+        let midi_tid = ui.project.add_track(TrackKind::Midi);
+        let idea_tid = ui.project.add_track(TrackKind::Idea);
+        let bus_id = add_bus(&mut ui.project, "Verb").expect("add bus");
+
+        let audio = AudioView {
+            peak_left: 0.72,
+            peak_right: 0.41,
+            input_peak: 0.33,
+            input_peak_channels: [0.55, 0.25],
+            ..Default::default()
+        };
+
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Master, &ui.project, &audio),
+            (0.72, 0.41, true)
+        );
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Track(audio_tid), &ui.project, &audio),
+            (0.0, 0.0, false)
+        );
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Track(midi_tid), &ui.project, &audio),
+            (0.0, 0.0, false)
+        );
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Bus(bus_id), &ui.project, &audio),
+            (0.0, 0.0, false)
+        );
+
+        ui.project.find_track_mut(audio_tid).unwrap().armed = true;
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Track(audio_tid), &ui.project, &audio),
+            (0.55, 0.55, true)
+        );
+
+        ui.project.find_track_mut(audio_tid).unwrap().audio_input = Some(AudioInputSource::Stereo);
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Track(audio_tid), &ui.project, &audio),
+            (0.55, 0.25, true)
+        );
+
+        ui.project.find_track_mut(idea_tid).unwrap().monitor = true;
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Track(idea_tid), &ui.project, &audio),
+            (0.55, 0.55, true)
+        );
+    }
+
+    #[test]
+    fn tempo_automation_lane_renders_and_evaluates() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.workspace = WorkspaceTab::Arrange;
+        ui.show_tempo_lane = true;
+        ui.project
+            .tempo_map
+            .push(TempoPoint::new(0.0, 120.0, TempoCurve::Linear));
+        ui.project
+            .tempo_map
+            .push(TempoPoint::new(4.0, 160.0, TempoCurve::Linear));
+
+        let mid_bpm = ui.project.tempo_timeline().tempo_at(2.0);
+        assert!((mid_bpm - 140.0).abs() < 1e-6, "got {mid_bpm}");
+
+        let _ = run_frame(&ctx, &mut ui, &AudioView::default(), None);
+    }
+
+    #[test]
+    fn shortcuts_clipboard_and_clip_ops() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let mut audio = AudioView::default();
+
+        // Escape closes modals, clears note selection, and emits Panic
+        ui.tuner_open = true;
+        ui.chord_map.open = true;
+        ui.help_open = true;
+        ui.cache_open = true;
+        ui.audio_settings_open = true;
+        ui.assistant_modal = AssistantModal::AutoMix;
+        ui.selected_note_indices.insert(0);
+        let actions = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::NONE, egui::Key::Escape)));
+        assert!(!ui.tuner_open);
+        assert!(!ui.chord_map.open);
+        assert!(!ui.help_open);
+        assert!(!ui.cache_open);
+        assert!(!ui.audio_settings_open);
+        assert!(matches!(ui.assistant_modal, AssistantModal::None));
+        assert!(ui.selected_note_indices.is_empty());
+        assert!(actions.contains(&UiAction::Panic));
+
+        // Home seeks to beat 0 and resets playback start
+        let actions = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::NONE, egui::Key::Home)));
+        assert!(actions.contains(&UiAction::SetPlaybackStart(0.0)));
+        assert!(actions.contains(&UiAction::Seek(0.0)));
+
+        // Octave - / +
+        let oct0 = ui.keyboard_octave;
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::NONE, egui::Key::Minus)));
+        assert_eq!(ui.keyboard_octave, (oct0 - 1).clamp(1, 7));
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::NONE, egui::Key::Plus)));
+        assert_eq!(ui.keyboard_octave, oct0.clamp(1, 7));
+
+        // Setup a dedicated MIDI track + 4-beat clip for Ctrl+D, Ctrl+E, Ctrl+C/V
+        let midi_tid = ui.project.add_track(TrackKind::Midi);
+        let clip_id = Uuid::new_v4();
+        ui.project.find_track_mut(midi_tid).unwrap().clips.push(Clip {
+            id: clip_id,
+            name: "Test MIDI".into(),
+            start_beat: 0.0,
+            length_beats: 4.0,
+            source_offset_beats: 0.0,
+            locked: false,
+            source_clip: None,
+            content: ClipContent::Midi {
+                notes: vec![Note {
+                    pitch: 60,
+                    start_beat: 0.5,
+                    length_beats: 1.0,
+                    velocity: 0.8,
+                    string_position: None,
+                }],
+            },
+        });
+        ui.select_clip(clip_id);
+
+        // Ctrl+D duplicates clip when no notes are selected
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::D)));
+        assert_eq!(ui.project.find_track(midi_tid).unwrap().clips.len(), 2);
+
+        // Select original clip and split at beat 2.0 via Ctrl+E
+        ui.select_clip(clip_id);
+        audio.position_beats = 2.0;
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::E)));
+        assert_eq!(ui.project.find_track(midi_tid).unwrap().clips.len(), 3);
+
+        // Ctrl+C then Ctrl+V pastes clip at beat 8.0
+        ui.select_clip(clip_id);
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::C)));
+        assert!(ui.clip_clipboard.is_some());
+        audio.position_beats = 8.0;
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::V)));
+        assert_eq!(ui.project.find_track(midi_tid).unwrap().clips.len(), 4);
+        assert!(
+            ui.project
+                .find_track(midi_tid)
+                .unwrap()
+                .clips
+                .iter()
+                .any(|c| (c.start_beat - 8.0).abs() < 1e-6)
+        );
+
+        // Ctrl+A selects all notes in BottomTab::Clip, Ctrl+C/V copies & pastes note at playhead
+        ui.select_clip(clip_id);
+        ui.show_bottom_dock = true;
+        ui.bottom_tab = BottomTab::Clip;
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::A)));
+        assert_eq!(ui.selected_note_indices.len(), 1);
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::C)));
+        assert_eq!(ui.note_clipboard.len(), 1);
+        audio.position_beats = 1.5;
+        let _ = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::V)));
+        if let ClipContent::Midi { notes } = &ui.project.find_clip(clip_id).unwrap().content {
+            assert_eq!(notes.len(), 2);
+            assert!((notes[1].start_beat - 1.5).abs() < 1e-6);
+        } else {
+            panic!("expected MIDI clip");
+        }
+    }
+
+    #[test]
+    fn prepare_library_search_screenshot_sets_search_state() {
+        let mut ui = DawUi::new();
+        ui.prepare_library_search_screenshot("BBC");
+        assert_eq!(ui.workspace, WorkspaceTab::Arrange);
+        assert!(ui.show_library);
+        assert_eq!(ui.library_search, "BBC");
+
+        ui.prepare_library_search_screenshot("");
+        assert_eq!(ui.library_search, "EQ");
+    }
+}
