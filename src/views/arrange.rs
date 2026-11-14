@@ -1369,6 +1369,73 @@ pub fn show(
                             Stroke::new(1.0, BORDER_SUBTLE),
                         );
                     }
+
+                    // Highlight drop target when dragging an instrument or effect from the left sidebar
+                    if let Some(payload) = super::get_library_drag(ui.ctx()) {
+                        if let Some(pt) = pointer_pos.filter(|p| tracks_viewport_rect.contains(*p)) {
+                            if let Some((tid, y0, y1)) = row_bounds
+                                .iter()
+                                .find(|(_, y0, y1)| pt.y >= *y0 && pt.y < *y1)
+                                .copied()
+                            {
+                                let drop_rect = Rect::from_min_max(
+                                    Pos2::new(grid_rect.left(), y0.max(tracks_viewport_rect.top())),
+                                    Pos2::new(timeline_right, y1.min(tracks_viewport_rect.bottom())),
+                                );
+                                if drop_rect.height() > 2.0 {
+                                    pt_vp.rect_filled(
+                                        drop_rect,
+                                        0.0,
+                                        ACCENT_BLUE.gamma_multiply(0.10),
+                                    );
+                                    pt_vp.rect_stroke(
+                                        drop_rect,
+                                        0.0,
+                                        Stroke::new(2.0, ACCENT_BLUE),
+                                        StrokeKind::Inside,
+                                    );
+                                }
+                                if !ui.input(|i| i.pointer.primary_down()) {
+                                    super::apply_library_payload_to_track(
+                                        ui_state, tid, payload, actions,
+                                    );
+                                    super::clear_library_drag(ui.ctx());
+                                }
+                            } else if payload.is_instrument() {
+                                let drop_y0 = cur_y.max(tracks_viewport_rect.top());
+                                if tracks_viewport_rect.bottom() > drop_y0 + 16.0 {
+                                    let drop_rect = Rect::from_min_max(
+                                        Pos2::new(grid_rect.left(), drop_y0),
+                                        Pos2::new(timeline_right, tracks_viewport_rect.bottom()),
+                                    );
+                                    pt_vp.rect_filled(
+                                        drop_rect,
+                                        0.0,
+                                        ACCENT_BLUE.gamma_multiply(0.08),
+                                    );
+                                    pt_vp.rect_stroke(
+                                        drop_rect,
+                                        0.0,
+                                        Stroke::new(1.5, ACCENT_BLUE),
+                                        StrokeKind::Inside,
+                                    );
+                                    pt_vp.text(
+                                        drop_rect.center(),
+                                        Align2::CENTER_CENTER,
+                                        format!("Drop to create new track with {}", payload.label()),
+                                        theme::font_semibold(12.0),
+                                        ACCENT_BLUE,
+                                    );
+                                    if !ui.input(|i| i.pointer.primary_down()) {
+                                        super::apply_library_payload_to_new_track(
+                                            ui_state, payload, actions,
+                                        );
+                                        super::clear_library_drag(ui.ctx());
+                                    }
+                                }
+                            }
+                        }
+                    }
                 },
             );
 

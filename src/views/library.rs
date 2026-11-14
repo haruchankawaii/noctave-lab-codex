@@ -180,6 +180,12 @@ pub fn show(
                                 ACCENT_BLUE_SOFT,
                                 ACCENT_BLUE,
                             );
+                            if r.drag_started() {
+                                super::set_library_drag(
+                                    ui.ctx(),
+                                    super::LibraryDragPayload::NativeSynth,
+                                );
+                            }
                             if r.clicked() {
                                 actions.push(UiAction::LoadNativeSynth {
                                     track: selected_midi_track,
@@ -229,6 +235,12 @@ pub fn show(
                                 Color32::from_rgb(237, 233, 254),
                                 ACCENT_PURPLE,
                             );
+                            if r.drag_started() {
+                                super::set_library_drag(
+                                    ui.ctx(),
+                                    super::LibraryDragPayload::NativeDrums,
+                                );
+                            }
                             if r.clicked() {
                                 actions.push(UiAction::LoadNativeDrums {
                                     track: selected_midi_track,
@@ -299,6 +311,12 @@ pub fn show(
                                 state: Vec::new(),
                                 parameters: Default::default(),
                             };
+                            if r.drag_started() {
+                                super::set_library_drag(
+                                    ui.ctx(),
+                                    super::LibraryDragPayload::VstInstrument(pref.clone()),
+                                );
+                            }
                             if r.clicked() {
                                 if let Some(tid) = selected_midi_track {
                                     actions.push(UiAction::LoadPlugin {
@@ -344,6 +362,12 @@ pub fn show(
                                 Color32::from_rgb(224, 242, 254),
                                 ACCENT_CYAN,
                             );
+                            if r.drag_started() {
+                                super::set_library_drag(
+                                    ui.ctx(),
+                                    super::LibraryDragPayload::NativeEffect(kind),
+                                );
+                            }
                             if r.clicked() {
                                 super::add_native_effect(ui_state, active_node, kind, actions);
                             }
@@ -369,6 +393,12 @@ pub fn show(
                                 Color32::from_rgb(224, 242, 254),
                                 ACCENT_CYAN,
                             );
+                            if r.drag_started() {
+                                super::set_library_drag(
+                                    ui.ctx(),
+                                    super::LibraryDragPayload::VstEffect(p.clone()),
+                                );
+                            }
                             if r.clicked() {
                                 super::add_vst_effect(ui_state, active_node, p, actions);
                             }
@@ -607,8 +637,18 @@ fn draw_library_row(
     badge_fg: Color32,
 ) -> egui::Response {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
-    if resp.hovered() {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click_and_drag());
+    if resp.dragged() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), ACCENT_BLUE_SOFT);
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(8),
+            Stroke::new(1.5, ACCENT_BLUE),
+            StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         ui.painter()
             .rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
         ui.painter().rect_stroke(

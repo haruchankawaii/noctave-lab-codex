@@ -189,6 +189,46 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
                     },
                 );
 
+                if let Some(payload) = get_library_drag(ctx) {
+                    let over_dock = ctx
+                        .input(|i| i.pointer.latest_pos())
+                        .is_some_and(|pt| dock_rect.contains(pt));
+                    if over_dock {
+                        ui.painter().rect_filled(
+                            dock_rect,
+                            egui::CornerRadius::same(10),
+                            theme::ACCENT_BLUE.gamma_multiply(0.06),
+                        );
+                        ui.painter().rect_stroke(
+                            dock_rect,
+                            egui::CornerRadius::same(10),
+                            Stroke::new(2.0, theme::ACCENT_BLUE),
+                            egui::StrokeKind::Inside,
+                        );
+                        if !ctx.input(|i| i.pointer.primary_down()) {
+                            if payload.is_instrument() {
+                                if let Some(tid) = ui_state.selected_track {
+                                    apply_library_payload_to_track(ui_state, tid, payload, &mut actions);
+                                } else {
+                                    apply_library_payload_to_new_track(ui_state, payload, &mut actions);
+                                }
+                            } else {
+                                let node = active_mixer_node(ui_state);
+                                match payload {
+                                    LibraryDragPayload::NativeEffect(kind) => {
+                                        add_native_effect(ui_state, node, kind, &mut actions);
+                                    }
+                                    LibraryDragPayload::VstEffect(plugin) => {
+                                        add_vst_effect(ui_state, node, &plugin, &mut actions);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            clear_library_drag(ctx);
+                        }
+                    }
+                }
+
                 ui.advance_cursor_after_rect(full_rect);
             } else {
                 ui.scope_builder(
@@ -218,6 +258,16 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
 
     // 5. Floating modals (Settings, Tuner, Chord Map, Separation, Transcription, Assistants, Cache, Help)
     modals::show(ui_state, ctx, audio, &mut actions);
+
+    // 6. Active Library drag-and-drop ghost overlay + fallback cleanup
+    if let Some(payload) = get_library_drag(ctx) {
+        if ctx.input(|i| i.pointer.primary_down()) {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            draw_library_drag_ghost(ctx, &payload);
+        } else {
+            clear_library_drag(ctx);
+        }
+    }
 
     actions
 }
@@ -763,4 +813,258 @@ pub fn meter_bar(ui: &mut egui::Ui, peak: f32, width: f32, height: f32) {
         Stroke::new(0.8, theme::BORDER_SUBTLE),
         egui::StrokeKind::Inside,
     );
+}
+
+#[derive(Clone, Debug)]
+pub enum LibraryDragPayload {
+    NativeSynth,
+    NativeDrums,
+    VstInstrument(crate::model::PluginRef),
+    NativeEffect(EffectKind),
+    VstEffect(UiPlugin),
+}
+
+impl LibraryDragPayload {
+    pub fn label(&self) -> String {
+        match self {
+            Self::NativeSynth => "Noctave Synth".to_string(),
+            Self::NativeDrums => "Noctave Drums".to_string(),
+            Self::VstInstrument(p) => p.name.clone(),
+            Self::NativeEffect(k) => k.name().to_string(),
+            Self::VstEffect(p) => p.name.clone(),
+        }
+    }
+
+    pub fn subtitle(&self) -> &'static str {
+        match self {
+            Self::NativeSynth | Self::NativeDrums => "Instrument · Drop onto track",
+            Self::VstInstrument(_) => "VST3 Instrument · Drop onto track",
+            Self::NativeEffect(_) => "Audio Effect · Drop onto track",
+            Self::VstEffect(_) => "VST3 Effect · Drop onto track",
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        use crate::phosphor::regular as icons;
+        match self {
+            Self::NativeSynth => icons::PIANO_KEYS,
+            Self::NativeDrums => icons::METRONOME,
+            Self::VstInstrument(_) => icons::PLUG,
+            Self::NativeEffect(k) => effect_icon(*k),
+            Self::VstEffect(_) => icons::SLIDERS,
+        }
+    }
+
+    pub fn is_instrument(&self) -> bool {
+        matches!(
+            self,
+            Self::NativeSynth | Self::NativeDrums | Self::VstInstrument(_)
+        )
+    }
+}
+
+const LIBRARY_DRAG_KEY: &str = "library_drag_payload";
+
+pub fn set_library_drag(ctx: &egui::Context, payload: LibraryDragPayload) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(LIBRARY_DRAG_KEY), Some(payload)));
+}
+
+pub fn get_library_drag(ctx: &egui::Context) -> Option<LibraryDragPayload> {
+    ctx.data(|d| {
+        d.get_temp::<Option<LibraryDragPayload>>(egui::Id::new(LIBRARY_DRAG_KEY))
+            .flatten()
+    })
+}
+
+pub fn clear_library_drag(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new(LIBRARY_DRAG_KEY),
+            None::<LibraryDragPayload>,
+        )
+    });
+}
+
+pub fn apply_library_payload_to_new_track(
+    ui_state: &mut DawUi,
+    payload: LibraryDragPayload,
+    actions: &mut Vec<UiAction>,
+) {
+    match payload {
+        LibraryDragPayload::NativeSynth => {
+            actions.push(UiAction::LoadNativeSynth {
+                track: None,
+                settings: crate::synth::SynthSettings::default(),
+            });
+            ui_state.show_bottom_dock = true;
+            ui_state.bottom_tab = BottomTab::Instrumen;
+        }
+        LibraryDragPayload::NativeDrums => {
+            actions.push(UiAction::LoadNativeDrums {
+                track: None,
+                settings: Box::new(crate::drums::DrumPreset::NaturalStudio.settings()),
+            });
+            ui_state.show_bottom_dock = true;
+            ui_state.bottom_tab = BottomTab::Instrumen;
+        }
+        LibraryDragPayload::VstInstrument(plugin) => {
+            actions.push(UiAction::AddInstrumentTrack { plugin });
+            ui_state.show_bottom_dock = true;
+            ui_state.bottom_tab = BottomTab::Instrumen;
+        }
+        LibraryDragPayload::NativeEffect(kind) => {
+            let node = active_mixer_node(ui_state);
+            add_native_effect(ui_state, node, kind, actions);
+        }
+        LibraryDragPayload::VstEffect(plugin) => {
+            let node = active_mixer_node(ui_state);
+            add_vst_effect(ui_state, node, &plugin, actions);
+        }
+    }
+}
+
+pub fn apply_library_payload_to_track(
+    ui_state: &mut DawUi,
+    track_id: Uuid,
+    payload: LibraryDragPayload,
+    actions: &mut Vec<UiAction>,
+) {
+    ui_state.select_track(track_id);
+    let is_midi = ui_state
+        .project
+        .find_track(track_id)
+        .is_some_and(|t| t.kind == TrackKind::Midi);
+    match payload {
+        LibraryDragPayload::NativeSynth => {
+            if is_midi {
+                actions.push(UiAction::LoadNativeSynth {
+                    track: Some(track_id),
+                    settings: crate::synth::SynthSettings::default(),
+                });
+            } else {
+                ui_state.status_toast =
+                    "Instruments can only be dropped onto MIDI tracks. Created a new MIDI track instead."
+                        .to_string();
+                actions.push(UiAction::LoadNativeSynth {
+                    track: None,
+                    settings: crate::synth::SynthSettings::default(),
+                });
+            }
+            ui_state.show_bottom_dock = true;
+            ui_state.bottom_tab = BottomTab::Instrumen;
+        }
+        LibraryDragPayload::NativeDrums => {
+            if is_midi {
+                actions.push(UiAction::LoadNativeDrums {
+                    track: Some(track_id),
+                    settings: Box::new(crate::drums::DrumPreset::NaturalStudio.settings()),
+                });
+            } else {
+                ui_state.status_toast =
+                    "Instruments can only be dropped onto MIDI tracks. Created a new MIDI track instead."
+                        .to_string();
+                actions.push(UiAction::LoadNativeDrums {
+                    track: None,
+                    settings: Box::new(crate::drums::DrumPreset::NaturalStudio.settings()),
+                });
+            }
+            ui_state.show_bottom_dock = true;
+            ui_state.bottom_tab = BottomTab::Instrumen;
+        }
+        LibraryDragPayload::VstInstrument(plugin) => {
+            if is_midi {
+                actions.push(UiAction::LoadPlugin {
+                    track: track_id,
+                    plugin,
+                });
+            } else {
+                ui_state.status_toast =
+                    "Instruments can only be dropped onto MIDI tracks. Created a new MIDI track instead."
+                        .to_string();
+                actions.push(UiAction::AddInstrumentTrack { plugin });
+            }
+            ui_state.show_bottom_dock = true;
+            ui_state.bottom_tab = BottomTab::Instrumen;
+        }
+        LibraryDragPayload::NativeEffect(kind) => {
+            add_native_effect(ui_state, MixerNode::Track(track_id), kind, actions);
+        }
+        LibraryDragPayload::VstEffect(plugin) => {
+            add_vst_effect(ui_state, MixerNode::Track(track_id), &plugin, actions);
+        }
+    }
+}
+
+fn draw_library_drag_ghost(ctx: &egui::Context, payload: &LibraryDragPayload) {
+    let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
+        return;
+    };
+    let origin = pos + egui::vec2(14.0, 10.0);
+    let card_w = 216.0_f32;
+    let card_h = 42.0_f32;
+    let is_inst = payload.is_instrument();
+    let badge_bg = if is_inst {
+        theme::ACCENT_BLUE_SOFT
+    } else {
+        Color32::from_rgb(224, 242, 254)
+    };
+    let badge_fg = if is_inst {
+        theme::ACCENT_BLUE
+    } else {
+        theme::ACCENT_CYAN
+    };
+
+    egui::Area::new(egui::Id::new("library_drag_ghost"))
+        .order(egui::Order::Tooltip)
+        .interactable(false)
+        .fixed_pos(origin)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(
+                egui::Vec2::new(card_w, card_h),
+                egui::Sense::hover(),
+            );
+            let p = ui.painter();
+            p.rect_filled(
+                rect.translate(egui::vec2(0.0, 2.0)),
+                egui::CornerRadius::same(9),
+                Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+            );
+            p.rect_filled(rect, egui::CornerRadius::same(9), theme::SURFACE_WHITE);
+            p.rect_stroke(
+                rect,
+                egui::CornerRadius::same(9),
+                Stroke::new(1.5, theme::ACCENT_BLUE),
+                egui::StrokeKind::Inside,
+            );
+            let badge_rect = egui::Rect::from_min_size(
+                egui::Pos2::new(rect.left() + 7.0, rect.center().y - 14.0),
+                egui::Vec2::splat(28.0),
+            );
+            crate::widgets::icon_badge(
+                p,
+                badge_rect,
+                badge_bg,
+                None,
+                payload.icon(),
+                badge_fg,
+                14.0,
+                7,
+            );
+            let tx = badge_rect.right() + 8.0;
+            let p_clip = p.with_clip_rect(rect.shrink(4.0));
+            p_clip.text(
+                egui::Pos2::new(tx, rect.top() + 8.0),
+                egui::Align2::LEFT_TOP,
+                payload.label(),
+                theme::font_semibold(12.0),
+                theme::TEXT_PRIMARY,
+            );
+            p_clip.text(
+                egui::Pos2::new(tx, rect.top() + 23.0),
+                egui::Align2::LEFT_TOP,
+                payload.subtitle(),
+                theme::font_regular(10.0),
+                theme::ACCENT_BLUE,
+            );
+        });
 }
