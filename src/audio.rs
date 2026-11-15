@@ -3813,6 +3813,80 @@ impl Renderer {
         }
         self.midi_recording_tracks = tracks;
     }
+    fn automation_stereo_gain_pan(gain: f32, pan: f32) -> [f32; 2] {
+        let p = pan.clamp(-1.0, 1.0);
+        let l = if p > 0.0 { 1.0 - p } else { 1.0 };
+        let r = if p < 0.0 { 1.0 + p } else { 1.0 };
+        [gain * l, gain * r]
+    }
+
+    fn fill_fx_mix_samples(
+        lanes: &[crate::automation::AutomationLane],
+        effect_id: Uuid,
+        beats: &[f64],
+        out: &mut [f32],
+    ) -> bool {
+        let Some(lane) = lanes.iter().find(|lane| {
+            !lane.bypassed
+                && !lane.points.is_empty()
+                && lane.target == crate::automation::AutomationTarget::FxMix { effect: effect_id }
+        }) else {
+            return false;
+        };
+        for (dst, &beat) in out.iter_mut().zip(beats.iter()) {
+            *dst = lane.value_at(beat, 1.0);
+        }
+        true
+    }
+
+    fn compute_node_gains(
+        lanes: &[crate::automation::AutomationLane],
+        base_gain: f32,
+        base_pan: f32,
+        beats: &[f64],
+        out: &mut [[f32; 2]],
+    ) -> bool {
+        let vol_lane = lanes.iter().find(|lane| {
+            !lane.bypassed
+                && !lane.points.is_empty()
+                && lane.target == crate::automation::AutomationTarget::Volume
+        });
+        let pan_lane = lanes.iter().find(|lane| {
+            !lane.bypassed
+                && !lane.points.is_empty()
+                && lane.target == crate::automation::AutomationTarget::Pan
+        });
+        if vol_lane.is_none() && pan_lane.is_none() {
+            return false;
+        }
+        for (dst, &beat) in out.iter_mut().zip(beats.iter()) {
+            let g = vol_lane.map_or(base_gain, |l| l.value_at(beat, base_gain));
+            let p = pan_lane.map_or(base_pan, |l| l.value_at(beat, base_pan));
+            *dst = Self::automation_stereo_gain_pan(g, p);
+        }
+        true
+    }
+
+    fn fill_send_samples(
+        lanes: &[crate::automation::AutomationLane],
+        bus_id: Uuid,
+        base_gain: f32,
+        beats: &[f64],
+        out: &mut [f32],
+    ) -> bool {
+        let Some(lane) = lanes.iter().find(|lane| {
+            !lane.bypassed
+                && !lane.points.is_empty()
+                && lane.target == crate::automation::AutomationTarget::Send { bus: bus_id }
+        }) else {
+            return false;
+        };
+        for (dst, &beat) in out.iter_mut().zip(beats.iter()) {
+            *dst = lane.value_at(beat, base_gain);
+        }
+        true
+    }
+
     fn render_chunk(
         &mut self,
         frames: usize,
@@ -4006,14 +4080,30 @@ impl Renderer {
                 routing.add_raw(track_index, &processed[..frames]);
                 continue;
             }
-            track.effects.process(
+            track.effects.process_with_mix(
                 &mut processed[..frames],
                 |_, _| false,
+                |effect_id, mix_out| {
+                    Self::fill_fx_mix_samples(
+                        &track.track.automation,
+                        effect_id,
+                        &beats[..frames],
+                        mix_out,
+                    )
+                },
                 self.tempo.tempo_at(self.position),
                 (start_seconds * self.rate as f64).round() as i64,
                 self.position,
                 self.playing,
             )?;
+            let mut auto_gains = [[track.track.gain * l, track.track.gain * r]; BLOCK];
+            let has_auto_gains = Self::compute_node_gains(
+                &track.track.automation,
+                track.track.gain,
+                track.track.pan,
+                &beats[..frames],
+                &mut auto_gains[..frames],
+            );
             let mut block_peak = [0.0_f32; 2];
             for i in 0..frames {
                 let frame = processed[i];
@@ -4025,10 +4115,12 @@ impl Renderer {
                     delayed
                 };
                 if audible {
-                    let contribution = [
-                        delayed[0] * track.track.gain * l,
-                        delayed[1] * track.track.gain * r,
-                    ];
+                    let [gl, gr] = if has_auto_gains {
+                        auto_gains[i]
+                    } else {
+                        [track.track.gain * l, track.track.gain * r]
+                    };
+                    let contribution = [delayed[0] * gl, delayed[1] * gr];
                     if contribution[0].is_finite() {
                         block_peak[0] = block_peak[0].max(contribution[0].abs());
                     }
@@ -4053,44 +4145,103 @@ impl Renderer {
             track.meter_peak = smooth_meter_peak(track.meter_peak, block_peak, frames, self.rate);
         }
         if let Some(routing) = &mut self.routing {
+            let master_vol_auto = self.effective_project.master_automation.iter().any(|lane| {
+                !lane.bypassed
+                    && !lane.points.is_empty()
+                    && lane.target == crate::automation::AutomationTarget::Volume
+            });
             for ordinal in 0..routing.plan.order.len() {
                 let index = routing.plan.order[ordinal];
                 let node = routing.plan.nodes[index];
                 let mut block = routing.input(index, frames);
-                if node == MixerNode::Master {
+                if node == MixerNode::Master && !master_vol_auto {
                     for frame in &mut block[..frames] {
                         for sample in frame {
                             *sample *= self.project.master_gain;
                         }
                     }
                 }
+                let node_auto: &[crate::automation::AutomationLane] = match node {
+                    MixerNode::Track(_) => &self.effective_project.tracks[index].automation,
+                    MixerNode::Bus(bus_id) => self
+                        .effective_project
+                        .routing
+                        .find_bus(bus_id)
+                        .map(|b| b.automation.as_slice())
+                        .unwrap_or(&[]),
+                    MixerNode::Master => &self.effective_project.master_automation,
+                };
                 let rack = match node {
                     MixerNode::Track(_) => &mut self.tracks[index].effects,
                     MixerNode::Bus(_) => &mut self.bus_effects[index - routing.plan.track_count].1,
                     MixerNode::Master => &mut self.master_effects,
                 };
-                rack.process(
+                rack.process_with_mix(
                     &mut block[..frames],
                     |effect, key| routing.key(index, effect, key),
+                    |effect_id, mix_out| {
+                        Self::fill_fx_mix_samples(node_auto, effect_id, &beats[..frames], mix_out)
+                    },
                     self.tempo.tempo_at(self.position),
                     (start_seconds * self.rate as f64).round() as i64,
                     self.position,
                     self.playing,
                 )?;
-                routing.finish_captured(index, &block[..frames], |source, i, contribution| {
-                    if let Some(capture) = &mut self.mix_capture
-                        && let Some(stem) = capture.tracks.get_mut(source).and_then(Option::as_mut)
-                    {
-                        let aligned = if stem.master_delay.is_empty() {
-                            contribution
+                let (base_gain, base_pan) = match node {
+                    MixerNode::Track(_) => (
+                        self.tracks[index].track.gain,
+                        self.tracks[index].track.pan,
+                    ),
+                    MixerNode::Bus(bus_id) => self
+                        .effective_project
+                        .routing
+                        .find_bus(bus_id)
+                        .map_or((1.0, 0.0), |b| (b.gain, b.pan)),
+                    MixerNode::Master => (
+                        if master_vol_auto {
+                            self.project.master_gain
                         } else {
-                            stem.master_delay.push_back(contribution);
-                            stem.master_delay.pop_front().unwrap_or([0.0; 2])
-                        };
-                        stem.frames[capture.offset + i][0] += aligned[0];
-                        stem.frames[capture.offset + i][1] += aligned[1];
-                    }
-                });
+                            1.0
+                        },
+                        0.0,
+                    ),
+                };
+                let mut auto_node_gains = [[1.0_f32; 2]; BLOCK];
+                let has_auto_node_gains = Self::compute_node_gains(
+                    node_auto,
+                    base_gain,
+                    base_pan,
+                    &beats[..frames],
+                    &mut auto_node_gains[..frames],
+                );
+                routing.finish_captured_automated(
+                    index,
+                    &block[..frames],
+                    has_auto_node_gains.then_some(&auto_node_gains[..frames]),
+                    |bus_id, base_send, send_out| {
+                        Self::fill_send_samples(
+                            node_auto,
+                            bus_id,
+                            base_send,
+                            &beats[..frames],
+                            send_out,
+                        )
+                    },
+                    |source, i, contribution| {
+                        if let Some(capture) = &mut self.mix_capture
+                            && let Some(stem) = capture.tracks.get_mut(source).and_then(Option::as_mut)
+                        {
+                            let aligned = if stem.master_delay.is_empty() {
+                                contribution
+                            } else {
+                                stem.master_delay.push_back(contribution);
+                                stem.master_delay.pop_front().unwrap_or([0.0; 2])
+                            };
+                            stem.frames[capture.offset + i][0] += aligned[0];
+                            stem.frames[capture.offset + i][1] += aligned[1];
+                        }
+                    },
+                );
             }
             for (node_idx, &node) in routing.plan.nodes.iter().enumerate() {
                 let mut block_peak = [0.0_f32; 2];
@@ -4168,19 +4319,52 @@ impl Renderer {
             }
         }
         if self.routing.is_none() {
-            for frame in &mut output[..frames] {
-                for sample in frame {
-                    *sample *= self.project.master_gain;
+            let master_vol_auto = self.effective_project.master_automation.iter().any(|lane| {
+                !lane.bypassed
+                    && !lane.points.is_empty()
+                    && lane.target == crate::automation::AutomationTarget::Volume
+            });
+            if !master_vol_auto {
+                for frame in &mut output[..frames] {
+                    for sample in frame {
+                        *sample *= self.project.master_gain;
+                    }
                 }
             }
-            self.master_effects.process(
+            self.master_effects.process_with_mix(
                 &mut output[..frames],
                 |_, _| false,
+                |effect_id, mix_out| {
+                    Self::fill_fx_mix_samples(
+                        &self.effective_project.master_automation,
+                        effect_id,
+                        &beats[..frames],
+                        mix_out,
+                    )
+                },
                 self.tempo.tempo_at(self.position),
                 (start_seconds * self.rate as f64).round() as i64,
                 self.position,
                 self.playing,
             )?;
+            let mut master_gains = [[1.0_f32; 2]; BLOCK];
+            let has_master_gain_pan = Self::compute_node_gains(
+                &self.effective_project.master_automation,
+                if master_vol_auto {
+                    self.project.master_gain
+                } else {
+                    1.0
+                },
+                0.0,
+                &beats[..frames],
+                &mut master_gains[..frames],
+            );
+            if has_master_gain_pan {
+                for (frame, &[gl, gr]) in output[..frames].iter_mut().zip(&master_gains[..frames]) {
+                    frame[0] *= gl;
+                    frame[1] *= gr;
+                }
+            }
         }
         if let Some(capture) = &mut self.mix_capture {
             capture.nonfinite_master |= output[..frames]
@@ -11933,5 +12117,136 @@ mod tests {
         renderer.publish_channel_meters(&shared);
         assert_eq!(renderer.track_meter_peak(active_id), Some([0.0, 0.0]));
         assert_eq!(renderer.bus_meter_peak(bus_id), Some([0.0, 0.0]));
+    }
+
+    #[test]
+    fn automation_lanes_modulate_volume_pan_send_and_fx_mix_cleanly() {
+        let mut project = Project::new();
+        project.bpm = 120.0;
+        let track_id = project.add_track(TrackKind::Midi);
+        let fx = crate::effects::AudioEffect {
+            id: Uuid::new_v4(),
+            enabled: true,
+            settings: crate::effects::EffectSettings::Gain { gain_db: 12.0 },
+        };
+        let fx_id = fx.id;
+        let bus_id = crate::routing::add_bus(&mut project, "Verb Bus").unwrap();
+        crate::routing::add_send(&mut project, MixerNode::Track(track_id), bus_id).unwrap();
+
+        {
+            let track = project.find_track_mut(track_id).unwrap();
+            track.native_instrument = Some(crate::synth::NativeInstrument::Synth(Default::default()));
+            track.effects.push(fx);
+            track.clips.push(crate::model::Clip::midi(
+                "Note",
+                0.0,
+                4.0,
+                vec![crate::model::Note {
+                    pitch: 60,
+                    start_beat: 0.0,
+                    length_beats: 4.0,
+                    velocity: 0.85,
+                    string_position: None,
+                }],
+            ));
+            // Beat 0 -> 1: volume fades from 0.0 (silent) up to 1.0
+            let mut vol_lane = crate::automation::AutomationLane::new(
+                crate::automation::AutomationTarget::Volume,
+            );
+            vol_lane.insert_or_update_point(
+                0.0,
+                0.0,
+                crate::automation::AutomationCurve::Step,
+                None,
+            );
+            vol_lane.insert_or_update_point(
+                1.0,
+                1.0,
+                crate::automation::AutomationCurve::Linear,
+                None,
+            );
+            // At beat 1, pan is hard right (+1.0), so L channel drops while R channel plays.
+            let mut pan_lane = crate::automation::AutomationLane::new(
+                crate::automation::AutomationTarget::Pan,
+            );
+            pan_lane.insert_or_update_point(
+                1.0,
+                1.0,
+                crate::automation::AutomationCurve::Step,
+                None,
+            );
+            // FX Mix: 0% wet at beat 0..2, 100% wet at beat 2+ (+12 dB utility gain)
+            let mut fx_lane = crate::automation::AutomationLane::new(
+                crate::automation::AutomationTarget::FxMix { effect: fx_id },
+            );
+            fx_lane.insert_or_update_point(
+                0.0,
+                0.0,
+                crate::automation::AutomationCurve::Step,
+                None,
+            );
+            fx_lane.insert_or_update_point(
+                2.0,
+                1.0,
+                crate::automation::AutomationCurve::Step,
+                None,
+            );
+            // Send gain to bus: 0.0 until beat 1.0, 1.0 thereafter
+            let mut send_lane = crate::automation::AutomationLane::new(
+                crate::automation::AutomationTarget::Send { bus: bus_id },
+            );
+            send_lane.insert_or_update_point(
+                0.0,
+                0.0,
+                crate::automation::AutomationCurve::Step,
+                None,
+            );
+            send_lane.insert_or_update_point(
+                1.0,
+                1.0,
+                crate::automation::AutomationCurve::Step,
+                None,
+            );
+            track.automation = vec![vol_lane, pan_lane, fx_lane, send_lane];
+        }
+
+        let mut renderer = Renderer::new(project, Path::new("."), 8_000).unwrap();
+        renderer.play();
+
+        // Beat 0.0..0.5 (4000 frames @ 8kHz, 120 BPM = 2 beats/sec -> 0.5 beat = 2000 frames)
+        let mut early = vec![[0.0; 2]; 2_000];
+        renderer.render(&[], &mut early).unwrap();
+        let early_peak = early
+            .iter()
+            .flatten()
+            .fold(0.0_f32, |a, b| a.max(b.abs()));
+        assert!(early_peak < 1e-4, "expected silent beat 0..0.5 under 0.0 volume step, got {early_peak}");
+        assert_eq!(renderer.bus_meter_peak(bus_id), Some([0.0, 0.0]));
+
+        // Advance to beat 1.0 (another 2000 frames)
+        let mut ramp = vec![[0.0; 2]; 2_000];
+        renderer.render(&[], &mut ramp).unwrap();
+
+        // Render beats 1.0..1.5 (pan = +1.0 hard right, track output audible + send audible)
+        let mut pan_right = vec![[0.0; 2]; 2_000];
+        renderer.render(&[], &mut pan_right).unwrap();
+        let (peak_l, peak_r) = pan_right.iter().fold((0.0_f32, 0.0_f32), |(l, r), f| {
+            (l.max(f[0].abs()), r.max(f[1].abs()))
+        });
+        assert!(peak_r > 0.05 && peak_r > peak_l * 3.0, "expected right-dominant signal at beat 1, got L={peak_l}, R={peak_r}");
+        let bus_peak = renderer.bus_meter_peak(bus_id).unwrap();
+        assert!(
+            bus_peak[1] > 0.01 && bus_peak[0] < 1e-4,
+            "expected right-only automated send signal on bus after beat 1, got {bus_peak:?}"
+        );
+
+        // Render beats 2.0..2.5 where FXMix switches from 0.0 (dry) to 1.0 (+12 dB wet)
+        let mut pre_fx = vec![[0.0; 2]; 2_000];
+        renderer.render(&[], &mut pre_fx).unwrap();
+        let mut wet_fx = vec![[0.0; 2]; 2_000];
+        renderer.render(&[], &mut wet_fx).unwrap();
+        let dry_r = pre_fx.iter().fold(0.0_f32, |m, f| m.max(f[1].abs()));
+        let wet_r = wet_fx.iter().fold(0.0_f32, |m, f| m.max(f[1].abs()));
+        assert!(wet_r > dry_r * 1.8, "expected +12 dB FXMix wet boost after beat 2: dry={dry_r}, wet={wet_r}");
     }
 }

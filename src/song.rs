@@ -359,6 +359,37 @@ pub fn duplicate_section(
         copy.length_beats = to - from;
         next.harmony.push(copy);
     }
+    for track in &mut next.tracks {
+        if let Some(original) = project.tracks.iter().find(|t| t.id == track.id) {
+            let locked_by_clips =
+                !original.clips.is_empty() && original.clips.iter().all(|clip| clip.locked);
+            if !locked_by_clips {
+                crate::automation::duplicate_section_lanes(
+                    &mut track.automation,
+                    source.start_beat,
+                    source.length_beats,
+                    start_beat,
+                    Some(id),
+                );
+            }
+        }
+    }
+    for bus in &mut next.routing.buses {
+        crate::automation::duplicate_section_lanes(
+            &mut bus.automation,
+            source.start_beat,
+            source.length_beats,
+            start_beat,
+            Some(id),
+        );
+    }
+    crate::automation::duplicate_section_lanes(
+        &mut next.master_automation,
+        source.start_beat,
+        source.length_beats,
+        start_beat,
+        Some(id),
+    );
     next.sections
         .sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat));
     next.harmony
@@ -909,5 +940,40 @@ mod tests {
         );
         assert!(!generated.clips[0].effective_notes().is_empty());
         copy.validate().unwrap();
+    }
+
+    #[test]
+    fn duplicate_section_copies_structure_aware_automation_points() {
+        let mut project = Project::new();
+        let track_id = project.add_track(TrackKind::Midi);
+        let src = section(0.0, 8.0);
+        let src_id = src.id;
+        project.sections.push(src);
+        let mut lane =
+            crate::automation::AutomationLane::new(crate::automation::AutomationTarget::Volume);
+        lane.insert_or_update_point(
+            0.0,
+            0.25,
+            crate::automation::AutomationCurve::Linear,
+            Some(src_id),
+        );
+        lane.insert_or_update_point(
+            4.0,
+            1.5,
+            crate::automation::AutomationCurve::Linear,
+            Some(src_id),
+        );
+        project.find_track_mut(track_id).unwrap().automation.push(lane);
+
+        let (dup, dup_id) =
+            duplicate_section(&project, src_id, 16.0, SectionVariation::Exact).unwrap();
+        let track = dup.find_track(track_id).unwrap();
+        assert!((track.automation[0].value_at(16.0, 1.0) - 0.25).abs() < 1e-5);
+        assert!((track.automation[0].value_at(20.0, 1.0) - 1.5).abs() < 1e-5);
+        assert!(track.automation[0]
+            .points
+            .iter()
+            .any(|p| p.section == Some(dup_id) && (p.beat - 20.0).abs() < 1e-5));
+        dup.validate().unwrap();
     }
 }

@@ -637,6 +637,7 @@ pub fn preview_project(
     isolated.tracks = preview.tracks.clone();
     clear_source_links(&mut isolated);
     isolated.master_effects.clear();
+    isolated.master_automation.clear();
     isolated.loop_region = None;
     isolated.validate()?;
     Ok(isolated)

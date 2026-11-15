@@ -18,6 +18,8 @@ pub(super) struct AudioRack {
     entries: Vec<Entry>,
     messages: Vec<String>,
     key: [[f32; 2]; BLOCK],
+    dry_buf: [[f32; 2]; BLOCK],
+    mix_buf: [f32; BLOCK],
     strict: bool,
 }
 
@@ -76,6 +78,8 @@ impl AudioRack {
             entries: Vec::new(),
             messages: Vec::new(),
             key: [[0.0; 2]; BLOCK],
+            dry_buf: [[0.0; 2]; BLOCK],
+            mix_buf: [1.0; BLOCK],
             strict: false,
         }
     }
@@ -281,7 +285,21 @@ impl AudioRack {
     pub fn process(
         &mut self,
         frames: &mut [[f32; 2]],
+        fill_key: impl FnMut(Uuid, &mut [[f32; 2]]) -> bool,
+        bpm: f64,
+        sample_position: i64,
+        beat: f64,
+        playing: bool,
+    ) -> Result<(), String> {
+        self.process_with_mix(frames, fill_key, |_, _| false, bpm, sample_position, beat, playing)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn process_with_mix(
+        &mut self,
+        frames: &mut [[f32; 2]],
         mut fill_key: impl FnMut(Uuid, &mut [[f32; 2]]) -> bool,
+        mut fill_mix: impl FnMut(Uuid, &mut [f32]) -> bool,
         bpm: f64,
         sample_position: i64,
         beat: f64,
@@ -293,13 +311,19 @@ impl AudioRack {
         if frames.is_empty() {
             return Ok(());
         }
+        let n = frames.len();
         for entry in &mut self.entries {
             if !entry.effect.enabled {
                 continue;
             }
-            self.key[..frames.len()].fill([0.0; 2]);
-            let connected = fill_key(entry.effect.id, &mut self.key[..frames.len()]);
-            let key = connected.then_some(&self.key[..frames.len()]);
+            let has_mix_auto = fill_mix(entry.effect.id, &mut self.mix_buf[..n]);
+            if has_mix_auto {
+                self.dry_buf[..n].copy_from_slice(frames);
+            }
+            self.key[..n].fill([0.0; 2]);
+            let connected = fill_key(entry.effect.id, &mut self.key[..n]);
+            let key = connected.then_some(&self.key[..n]);
+            let mut processed = true;
             match &mut entry.processor {
                 Insert::Native(chain) => chain.process_with_sidechain(frames, key),
                 Insert::External(external) if !external.failed => {
@@ -315,21 +339,25 @@ impl AudioRack {
                             external.reference.name
                         ));
                     }
-                    if let Some(loaded) = &mut external.ready
-                        && let Err(error) =
+                    if let Some(loaded) = &mut external.ready {
+                        if let Err(error) =
                             loaded
                                 .plugin
                                 .process(frames, key, bpm, sample_position, beat, playing)
-                    {
-                        external.failed = true;
-                        let message = format!(
-                            "{} is bypassed after a process error: {error}",
-                            external.reference.name
-                        );
-                        if self.strict {
-                            return Err(message);
+                        {
+                            external.failed = true;
+                            processed = false;
+                            let message = format!(
+                                "{} is bypassed after a process error: {error}",
+                                external.reference.name
+                            );
+                            if self.strict {
+                                return Err(message);
+                            }
+                            self.messages.push(message);
                         }
-                        self.messages.push(message);
+                    } else {
+                        processed = false;
                     }
                 }
                 Insert::External(external) if self.strict => {
@@ -338,7 +366,17 @@ impl AudioRack {
                         external.reference.name
                     ));
                 }
-                Insert::External(_) => {}
+                Insert::External(_) => {
+                    processed = false;
+                }
+            }
+            if has_mix_auto && processed {
+                for (i, frame) in frames.iter_mut().enumerate() {
+                    let wet = self.mix_buf[i].clamp(0.0, 1.0);
+                    let dry = 1.0 - wet;
+                    frame[0] = self.dry_buf[i][0] * dry + frame[0] * wet;
+                    frame[1] = self.dry_buf[i][1] * dry + frame[1] * wet;
+                }
             }
         }
         Ok(())

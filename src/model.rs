@@ -142,6 +142,8 @@ pub struct Project {
     pub master_gain: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub master_effects: Vec<crate::effects::AudioEffect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub master_automation: Vec<crate::automation::AutomationLane>,
     /// Bus/group outputs, sends and detector keys. Empty legacy projects retain
     /// their original direct-to-master playback and document representation.
     #[serde(
@@ -262,6 +264,8 @@ pub struct Track {
     /// Optional string editor layout. MIDI pitches remain the audible source of truth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub string_layout: Option<StringLayout>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<crate::automation::AutomationLane>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -505,6 +509,7 @@ impl Project {
             loop_region: None,
             master_gain: 1.0,
             master_effects: Vec::new(),
+            master_automation: Vec::new(),
             routing: Default::default(),
             raw_ideas: Vec::new(),
         }
@@ -653,6 +658,26 @@ impl Project {
                 section.design.parent = None;
             }
         }
+        let buses: std::collections::HashSet<_> =
+            self.routing.buses.iter().map(|bus| bus.id).collect();
+        for track in &mut self.tracks {
+            let effects: std::collections::HashSet<_> =
+                track.effects.iter().map(|effect| effect.id).collect();
+            crate::automation::prune_lanes(&mut track.automation, &buses, &effects, &sections);
+        }
+        for bus in &mut self.routing.buses {
+            let effects: std::collections::HashSet<_> =
+                bus.effects.iter().map(|effect| effect.id).collect();
+            crate::automation::prune_lanes(&mut bus.automation, &buses, &effects, &sections);
+        }
+        let master_effects: std::collections::HashSet<_> =
+            self.master_effects.iter().map(|effect| effect.id).collect();
+        crate::automation::prune_lanes(
+            &mut self.master_automation,
+            &buses,
+            &master_effects,
+            &sections,
+        );
     }
 
     /// A portable copy changes paths while keeping audio identity and timing.
@@ -1395,6 +1420,37 @@ impl Project {
             finite_positive(section.length_beats, "Section length")?;
         }
         crate::song::validate_sections(&self.sections)?;
+        let known_buses: Vec<Uuid> = self.routing.buses.iter().map(|bus| bus.id).collect();
+        let known_sections: Vec<Uuid> = self.sections.iter().map(|sec| sec.id).collect();
+        for track in &self.tracks {
+            let known_effects: Vec<Uuid> = track.effects.iter().map(|e| e.id).collect();
+            crate::automation::validate_lanes(
+                &track.automation,
+                &known_buses,
+                &known_effects,
+                &known_sections,
+                &mut ids,
+            )?;
+        }
+        for bus in &self.routing.buses {
+            let known_effects: Vec<Uuid> = bus.effects.iter().map(|e| e.id).collect();
+            crate::automation::validate_lanes(
+                &bus.automation,
+                &known_buses,
+                &known_effects,
+                &known_sections,
+                &mut ids,
+            )?;
+        }
+        let known_master_effects: Vec<Uuid> =
+            self.master_effects.iter().map(|e| e.id).collect();
+        crate::automation::validate_lanes(
+            &self.master_automation,
+            &known_buses,
+            &known_master_effects,
+            &known_sections,
+            &mut ids,
+        )?;
         let mut idea_sources = std::collections::HashSet::new();
         for idea in &self.raw_ideas {
             if !idea_sources.insert(idea.source) {
@@ -1872,6 +1928,7 @@ impl Track {
             render_cache: None,
             auto_freeze_allowed: true,
             string_layout: None,
+            automation: Vec::new(),
         }
     }
 

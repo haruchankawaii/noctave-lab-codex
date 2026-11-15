@@ -123,6 +123,8 @@ pub struct MixerBus {
     pub effects: Vec<AudioEffect>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<MixerSend>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<crate::automation::AutomationLane>,
 }
 
 impl MixerBus {
@@ -137,6 +139,7 @@ impl MixerBus {
             solo: false,
             effects: Vec::new(),
             sends: Vec::new(),
+            automation: Vec::new(),
         }
     }
 }
@@ -599,6 +602,19 @@ pub fn remove_bus(project: &mut Project, id: Uuid) -> Result<(), String> {
         }
         candidate.routing.sidechains.retain(|key| {
             key.source != MixerNode::Bus(id) && key.target.node != MixerNode::Bus(id)
+        });
+        for track in &mut candidate.tracks {
+            track.automation.retain(|lane| {
+                !matches!(lane.target, crate::automation::AutomationTarget::Send { bus } if bus == id)
+            });
+        }
+        for bus in &mut candidate.routing.buses {
+            bus.automation.retain(|lane| {
+                !matches!(lane.target, crate::automation::AutomationTarget::Send { bus } if bus == id)
+            });
+        }
+        candidate.master_automation.retain(|lane| {
+            !matches!(lane.target, crate::automation::AutomationTarget::Send { bus } if bus == id)
         });
         Ok(())
     })

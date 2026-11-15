@@ -569,6 +569,7 @@ fn isolated_track(project: &Project, id: Uuid) -> Project {
     let mut isolated = project.clone();
     isolated.master_gain = 1.0;
     isolated.master_effects.clear();
+    isolated.master_automation.clear();
     isolated.loop_region = None;
     for track in &mut isolated.tracks {
         let child_of_target = crate::external_drum_rack::shared_lane_source(project, track.id)
@@ -707,6 +708,7 @@ mod tests {
             let mut dry = project.clone();
             dry.master_gain = 1.0;
             dry.master_effects.clear();
+            dry.master_automation.clear();
             let mix = directory.path().join(format!("mix-{quality:?}.wav"));
             crate::audio::render_export_wav_with_cancel(
                 &dry,
@@ -836,6 +838,7 @@ mod tests {
             let mut premaster = project.clone();
             premaster.master_gain = 1.0;
             premaster.master_effects.clear();
+            premaster.master_automation.clear();
             let mix_path = directory.path().join(format!("premaster-{quality:?}.wav"));
             crate::audio::render_export_wav_with_cancel(
                 &premaster,

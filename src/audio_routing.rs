@@ -15,6 +15,7 @@ struct AudioLink {
     gain: f32,
     tap: SendTap,
     enabled: bool,
+    is_output: bool,
     delay: VecDeque<[f32; 2]>,
 }
 struct KeyLink {
@@ -113,6 +114,7 @@ impl RoutingRuntime {
                     gain: 1.0,
                     tap: SendTap::PostFader,
                     enabled: true,
+                    is_output: true,
                     delay: VecDeque::new(),
                 });
             }
@@ -123,6 +125,7 @@ impl RoutingRuntime {
                     gain: send.gain,
                     tap: send.tap,
                     enabled: send.enabled,
+                    is_output: false,
                     delay: VecDeque::new(),
                 });
             }
@@ -336,25 +339,32 @@ impl RoutingRuntime {
     }
     #[cfg(test)]
     pub fn finish(&mut self, node: usize, frames: &[[f32; 2]]) {
-        self.finish_captured(node, frames, |_, _, _| {});
+        self.finish_captured_automated(node, frames, None, |_, _, _| false, |_, _, _| {});
     }
-    /// Exact contributions reaching Master, after the edge's delay and solo
-    /// gating. Capturing an upstream child instead would double-count groups
-    /// and cannot reproduce nonlinear shared bus processing.
-    pub fn finish_captured(
+
+    pub fn finish_captured_automated(
         &mut self,
         node: usize,
         frames: &[[f32; 2]],
+        node_gains: Option<&[[f32; 2]]>,
+        mut fill_send_gain: impl FnMut(Uuid, f32, &mut [f32]) -> bool,
         mut capture: impl FnMut(usize, usize, [f32; 2]),
     ) {
         let audible =
             !self.muted[node] && (!self.solo || self.before_solo[node] || self.after_solo[node]);
         for (index, &frame) in frames.iter().enumerate() {
             self.pre[node][index] = if audible { frame } else { [0.0; 2] };
-            self.post[node][index] = std::array::from_fn(|channel| {
-                self.pre[node][index][channel] * self.gains[node][channel]
-            });
+            let g = node_gains
+                .and_then(|g| g.get(index))
+                .copied()
+                .unwrap_or(self.gains[node]);
+            self.post[node][index] = [
+                self.pre[node][index][0] * g[0],
+                self.pre[node][index][1] * g[1],
+            ];
         }
+        let mut send_buf = [0.0_f32; BLOCK];
+        let count = frames.len();
         for edge in self
             .links
             .iter_mut()
@@ -363,15 +373,23 @@ impl RoutingRuntime {
             let selected = !self.solo
                 || (self.before_solo[node] && self.before_solo[edge.destination])
                 || (self.after_solo[node] && self.after_solo[edge.destination]);
+            let has_send_auto = !edge.is_output
+                && matches!(self.plan.nodes[edge.destination], MixerNode::Bus(_))
+                && if let MixerNode::Bus(bus_id) = self.plan.nodes[edge.destination] {
+                    fill_send_gain(bus_id, edge.gain, &mut send_buf[..count])
+                } else {
+                    false
+                };
             let source = match edge.tap {
                 SendTap::PreFader => &self.pre[node],
                 SendTap::PostFader => &self.post[node],
             };
-            for (index, frame) in source[..frames.len()].iter().enumerate() {
+            for (index, frame) in source[..count].iter().enumerate() {
+                let g = if has_send_auto { send_buf[index] } else { edge.gain };
                 let contribution = delayed(
                     &mut edge.delay,
                     if selected {
-                        frame.map(|sample| sample * edge.gain)
+                        [frame[0] * g, frame[1] * g]
                     } else {
                         [0.0; 2]
                     },

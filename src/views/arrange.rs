@@ -54,7 +54,16 @@ enum TimelineDragKind {
     TempoPointDrag {
         point_id: Uuid,
     },
+    AutomationPointDrag {
+        track_id: Uuid,
+        lane_id: Uuid,
+        point_id: Uuid,
+        y_top: f32,
+        y_bot: f32,
+    },
 }
+
+const AUTO_LANE_H: f32 = 52.0;
 
 #[derive(Clone, Copy, Debug)]
 struct TrackResizeDrag {
@@ -281,11 +290,17 @@ pub fn show(
                 visible_tracks
                     .iter()
                     .map(|(_, t)| {
-                        track_heights
+                        let clip_h = track_heights
                             .get(&t.id)
                             .copied()
                             .unwrap_or(default_track_h)
-                            .clamp(min_track_h, max_track_h)
+                            .clamp(min_track_h, max_track_h);
+                        let auto_h = if t.automation.iter().any(|l| l.visible) {
+                            AUTO_LANE_H
+                        } else {
+                            0.0
+                        };
+                        clip_h + auto_h
                     })
                     .sum()
             };
@@ -727,6 +742,7 @@ pub fn show(
                     if ui.button("Delete Section").clicked() {
                         ui_state.checkpoint();
                         ui_state.project.sections.retain(|s| s.id != sec.id);
+                        ui_state.project.prune_raw_ideas();
                         if ui_state.selected_section == Some(sec.id) {
                             ui_state.selected_section = None;
                         }
@@ -1225,13 +1241,21 @@ pub fn show(
 
                     let mut cur_y = tracks_top - vscroll_y;
                     for (row_idx, (_, track)) in visible_tracks.iter().enumerate() {
-                        let th = track_heights
+                        let clip_h = track_heights
                             .get(&track.id)
                             .copied()
                             .unwrap_or(default_track_h)
                             .clamp(min_track_h, max_track_h);
+                        let active_auto_lane = track.automation.iter().find(|l| l.visible).cloned();
+                        let auto_h = if active_auto_lane.is_some() {
+                            AUTO_LANE_H
+                        } else {
+                            0.0
+                        };
+                        let _th = clip_h + auto_h;
                         let y0 = cur_y;
-                        let y1 = y0 + th;
+                        let clip_y1 = y0 + clip_h;
+                        let y1 = clip_y1 + auto_h;
                         cur_y = y1;
                         row_bounds.push((track.id, y0, y1));
 
@@ -1244,15 +1268,16 @@ pub fn show(
                         let row_selected = ui_state.selected_track == Some(track.id);
                         let full_header_rect = Rect::from_min_max(
                             Pos2::new(grid_rect.left(), y0),
-                            Pos2::new(timeline_left, y1),
+                            Pos2::new(timeline_left, clip_y1),
                         );
+                        let vis_clip_y1 = clip_y1.min(tracks_viewport_rect.bottom());
                         let vis_header_rect = Rect::from_min_max(
                             Pos2::new(grid_rect.left(), vis_y0),
-                            Pos2::new(timeline_left, vis_y1),
+                            Pos2::new(timeline_left, vis_clip_y1.max(vis_y0)),
                         );
                         let vis_lane_rect = Rect::from_min_max(
                             Pos2::new(timeline_left, vis_y0),
-                            Pos2::new(timeline_right, vis_y1),
+                            Pos2::new(timeline_right, vis_clip_y1.max(vis_y0)),
                         );
 
                         // Row divider line
@@ -1304,7 +1329,7 @@ pub fn show(
                         };
                         let stripe = Rect::from_min_size(
                             Pos2::new(full_header_rect.left() + 6.0, y0 + 7.0),
-                            Vec2::new(4.0, (th - 14.0).max(8.0)),
+                            Vec2::new(4.0, (clip_h - 14.0).max(8.0)),
                         );
                         pt_vp.rect_filled(stripe, CornerRadius::same(2), bar_color);
 
@@ -1428,6 +1453,52 @@ pub fn show(
                             ui_state.project_changed();
                             actions.push(UiAction::ProjectChanged);
                         }
+                        bx += 20.0;
+
+                        let pill_rect_a = Rect::from_min_size(Pos2::new(bx, btn_y), btn_size)
+                            .intersect(tracks_viewport_rect);
+                        let auto_open = active_auto_lane.is_some();
+                        let has_auto_data = track.automation.iter().any(|l| !l.points.is_empty());
+                        if pill_rect_a.height() >= 4.0 {
+                            let a_resp = mini_header_pill(
+                                ui,
+                                pill_rect_a,
+                                ui.id().with(("a_btn", track.id)),
+                                "A",
+                                auto_open,
+                                ACCENT_BLUE,
+                            );
+                            if !auto_open && has_auto_data {
+                                pt_vp.circle_filled(
+                                    Pos2::new(pill_rect_a.right() - 3.0, pill_rect_a.top() + 3.0),
+                                    2.0,
+                                    ACCENT_AMBER,
+                                );
+                            }
+                            let a_clicked = a_resp
+                                .on_hover_text("Toggle parameter automation lane")
+                                .clicked();
+                            if a_clicked {
+                                ui_state.checkpoint();
+                                if let Some(t) = ui_state.project.find_track_mut(track.id) {
+                                    if t.automation.iter().any(|l| l.visible) {
+                                        for lane in &mut t.automation {
+                                            lane.visible = false;
+                                        }
+                                    } else if let Some(first) = t.automation.first_mut() {
+                                        first.visible = true;
+                                    } else {
+                                        t.automation.push(
+                                            crate::automation::AutomationLane::new(
+                                                crate::automation::AutomationTarget::Volume,
+                                            ),
+                                        );
+                                    }
+                                }
+                                ui_state.project_changed();
+                                actions.push(UiAction::ProjectChanged);
+                            }
+                        }
                         bx += 22.0;
 
                         let sub_txt = if track.kind == TrackKind::Midi {
@@ -1446,7 +1517,7 @@ pub fn show(
                         let sub_right_pad = if tr_has_meter { 16.0 } else { 6.0 };
                         let sub_clip = Rect::from_min_max(
                             Pos2::new(bx, btn_y),
-                            Pos2::new(full_header_rect.right() - sub_right_pad, y1 - 2.0),
+                            Pos2::new(full_header_rect.right() - sub_right_pad, clip_y1 - 2.0),
                         );
                         pt_vp.with_clip_rect(sub_clip).text(
                             Pos2::new(bx, btn_y + 8.5),
@@ -1456,9 +1527,9 @@ pub fn show(
                             TEXT_MUTED,
                         );
 
-                        if tr_has_meter && vis_y1 > btn_y + 6.0 {
+                        if tr_has_meter && vis_clip_y1 > btn_y + 6.0 {
                             let m_top = btn_y.max(vis_y0 + 1.0);
-                            let m_bot = (y1 - 4.0).min(vis_y1 - 2.0);
+                            let m_bot = (clip_y1 - 4.0).min(vis_y1 - 2.0);
                             let m_span = (m_bot - m_top).max(4.0);
                             let m_x = full_header_rect.right() - 12.0;
                             for (ch, pk) in [tr_l, tr_r].into_iter().enumerate() {
@@ -1523,7 +1594,7 @@ pub fn show(
                             let vx1 = cx1.min(timeline_right).max(vx0 + 6.0);
                             let full_crect = Rect::from_min_max(
                                 Pos2::new(vx0, y0 + 3.0),
-                                Pos2::new(vx1, y1 - 4.0),
+                                Pos2::new(vx1, clip_y1 - 4.0),
                             );
                             let vis_crect = full_crect.intersect(tracks_tl_rect);
                             if vis_crect.height() < 4.0 || vis_crect.width() < 4.0 {
@@ -1662,6 +1733,35 @@ pub fn show(
                             .unwrap_or_else(|| ((audio.position_beats / bpb).floor().max(0.0)) * bpb);
                         lane_context_menu(ui_state, &lane_resp, track, ctx_beat, bpb, actions);
 
+                        if let Some(active_lane) = &active_auto_lane {
+                            let auto_ctx = AutoSubLaneCtx {
+                                track_id: track.id,
+                                header_left: grid_rect.left(),
+                                timeline_left,
+                                timeline_right,
+                                clip_y1,
+                                row_bottom: y1,
+                                viewport_rect: tracks_viewport_rect,
+                                timeline_rect: tracks_tl_rect,
+                                ppb,
+                                scroll_beats: ui_state.timeline_scroll_beats,
+                                snap_on,
+                                snap_beats: ui_state.snap_beats,
+                                pointer_pos,
+                            };
+                            draw_track_automation_row(
+                                ui_state,
+                                ui,
+                                &pt_vp,
+                                &pt_tl,
+                                audio,
+                                &auto_ctx,
+                                active_lane,
+                                &mut active_drag,
+                                actions,
+                            );
+                        }
+
                         // Track bottom-edge vertical resize seam (expands/shrinks individual MIDI or Audio tracks)
                         if y1 >= tracks_viewport_rect.top() + 6.0
                             && y1 <= tracks_viewport_rect.bottom() + 2.0
@@ -1691,7 +1791,7 @@ pub fn show(
                                 && let Some(pt) = pointer_pos {
                                     active_track_resize = Some(TrackResizeDrag {
                                         track_id: track.id,
-                                        start_h: th,
+                                        start_h: clip_h,
                                         start_y: pt.y,
                                     });
                                 }
@@ -1800,7 +1900,8 @@ pub fn show(
                         TimelineDragKind::ClipMove { .. }
                         | TimelineDragKind::SectionMove { .. }
                         | TimelineDragKind::HarmonyMove { .. }
-                        | TimelineDragKind::TempoPointDrag { .. } => {
+                        | TimelineDragKind::TempoPointDrag { .. }
+                        | TimelineDragKind::AutomationPointDrag { .. } => {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                         }
                         TimelineDragKind::ClipResizeLeft { .. }
@@ -1881,12 +1982,26 @@ pub fn show(
                                     snap_on,
                                     ui_state.snap_beats,
                                 );
-                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
-                                    && !s.locked {
+                                let old_start = ui_state
+                                    .project
+                                    .sections
+                                    .iter()
+                                    .find(|s| s.id == sec_id && !s.locked)
+                                    .map(|s| s.start_beat);
+                                if let Some(prev_start) = old_start {
+                                    if let Some(s) =
+                                        ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
+                                    {
                                         s.start_beat = new_start;
-                                        ui_state.project_changed();
-                                        actions.push(UiAction::ProjectChanged);
                                     }
+                                    shift_project_section_automation(
+                                        &mut ui_state.project,
+                                        sec_id,
+                                        new_start - prev_start,
+                                    );
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
                             }
                             TimelineDragKind::SectionResizeRight {
                                 sec_id,
@@ -1898,25 +2013,59 @@ pub fn show(
                                     ui_state.snap_beats,
                                 );
                                 let len = (end_b - anchor_start).max(0.5);
-                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
-                                    && !s.locked {
+                                let old = ui_state
+                                    .project
+                                    .sections
+                                    .iter()
+                                    .find(|s| s.id == sec_id && !s.locked)
+                                    .map(|s| (s.start_beat, s.length_beats));
+                                if let Some((old_start, old_len)) = old {
+                                    if let Some(s) =
+                                        ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
+                                    {
                                         s.length_beats = len;
-                                        ui_state.project_changed();
-                                        actions.push(UiAction::ProjectChanged);
                                     }
+                                    scale_project_section_automation(
+                                        &mut ui_state.project,
+                                        sec_id,
+                                        old_start,
+                                        old_len,
+                                        old_start,
+                                        len,
+                                    );
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
                             }
                             TimelineDragKind::SectionResizeLeft { sec_id, anchor_end } => {
                                 let max_start = (anchor_end - 0.5).max(0.0);
                                 let new_start = snap_round(raw_beat, snap_on, ui_state.snap_beats)
                                     .clamp(0.0, max_start);
                                 let new_len = (anchor_end - new_start).max(0.5);
-                                if let Some(s) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
-                                    && !s.locked {
+                                let old = ui_state
+                                    .project
+                                    .sections
+                                    .iter()
+                                    .find(|s| s.id == sec_id && !s.locked)
+                                    .map(|s| (s.start_beat, s.length_beats));
+                                if let Some((old_start, old_len)) = old {
+                                    if let Some(s) =
+                                        ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
+                                    {
                                         s.start_beat = new_start;
                                         s.length_beats = new_len;
-                                        ui_state.project_changed();
-                                        actions.push(UiAction::ProjectChanged);
                                     }
+                                    scale_project_section_automation(
+                                        &mut ui_state.project,
+                                        sec_id,
+                                        old_start,
+                                        old_len,
+                                        new_start,
+                                        new_len,
+                                    );
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
                             }
                             TimelineDragKind::HarmonyMove {
                                 ev_id,
@@ -1992,6 +2141,38 @@ pub fn show(
                                             .partial_cmp(&b.beat)
                                             .unwrap_or(std::cmp::Ordering::Equal)
                                     });
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
+                            }
+                            TimelineDragKind::AutomationPointDrag {
+                                track_id,
+                                lane_id,
+                                point_id,
+                                y_top,
+                                y_bot,
+                            } => {
+                                let y_span = (y_bot - y_top).max(1.0);
+                                let norm = ((y_bot - pt.y) / y_span).clamp(0.0, 1.0);
+                                let mut target_beat =
+                                    snap_round(raw_beat, snap_on, ui_state.snap_beats).max(0.0);
+                                if let Some(track) = ui_state.project.find_track_mut(track_id)
+                                    && let Some(lane) =
+                                        track.automation.iter_mut().find(|l| l.id == lane_id)
+                                {
+                                    while lane.points.iter().any(|p| {
+                                        p.id != point_id && (p.beat - target_beat).abs() < 0.01
+                                    }) {
+                                        target_beat += 0.0625;
+                                    }
+                                    let new_val = lane.target.denormalize(norm);
+                                    if let Some(point) =
+                                        lane.points.iter_mut().find(|p| p.id == point_id)
+                                    {
+                                        point.beat = target_beat;
+                                        point.value = new_val;
+                                    }
+                                    lane.sort_points();
                                     ui_state.project_changed();
                                     actions.push(UiAction::ProjectChanged);
                                 }
@@ -2569,4 +2750,557 @@ fn snap_round(beat: f64, enabled: bool, grid: f64) -> f64 {
         let g = grid.max(0.0625);
         ((beat / g).round().max(0.0)) * g
     }
+}
+
+struct AutoSubLaneCtx {
+    track_id: Uuid,
+    header_left: f32,
+    timeline_left: f32,
+    timeline_right: f32,
+    clip_y1: f32,
+    row_bottom: f32,
+    viewport_rect: Rect,
+    timeline_rect: Rect,
+    ppb: f32,
+    scroll_beats: f32,
+    snap_on: bool,
+    snap_beats: f64,
+    pointer_pos: Option<Pos2>,
+}
+
+fn automation_section_at(sections: &[SongSection], beat: f64) -> Option<Uuid> {
+    sections
+        .iter()
+        .find(|s| beat >= s.start_beat - 1e-6 && beat <= s.start_beat + s.length_beats + 1e-6)
+        .map(|s| s.id)
+}
+
+fn automation_target_display(
+    target: crate::automation::AutomationTarget,
+    project: &crate::model::Project,
+    track_id: Uuid,
+) -> String {
+    match target {
+        crate::automation::AutomationTarget::Volume => "Volume".to_string(),
+        crate::automation::AutomationTarget::Pan => "Pan".to_string(),
+        crate::automation::AutomationTarget::Send { bus } => {
+            let name = project
+                .routing
+                .find_bus(bus)
+                .map(|b| b.name.as_str())
+                .unwrap_or("Bus");
+            format!("Send: {name}")
+        }
+        crate::automation::AutomationTarget::FxMix { effect } => {
+            let name = project
+                .find_track(track_id)
+                .and_then(|t| t.effects.iter().find(|e| e.id == effect))
+                .map(|e| e.kind().name())
+                .unwrap_or("FX");
+            format!("Mix: {name}")
+        }
+    }
+}
+
+fn available_track_automation_targets(
+    project: &crate::model::Project,
+    track_id: Uuid,
+) -> Vec<crate::automation::AutomationTarget> {
+    use crate::automation::AutomationTarget;
+    let mut list = vec![AutomationTarget::Volume, AutomationTarget::Pan];
+    if let Some(route) = project.routing.track_route(track_id) {
+        for send in &route.sends {
+            let tgt = AutomationTarget::Send { bus: send.bus };
+            if !list.contains(&tgt) {
+                list.push(tgt);
+            }
+        }
+    }
+    if let Some(track) = project.find_track(track_id) {
+        for fx in &track.effects {
+            let tgt = AutomationTarget::FxMix { effect: fx.id };
+            if !list.contains(&tgt) {
+                list.push(tgt);
+            }
+        }
+        for lane in &track.automation {
+            if !list.contains(&lane.target) {
+                list.push(lane.target);
+            }
+        }
+    }
+    list
+}
+
+fn shift_project_section_automation(
+    project: &mut crate::model::Project,
+    section_id: Uuid,
+    delta_beats: f64,
+) {
+    for track in &mut project.tracks {
+        crate::automation::shift_section_points(&mut track.automation, section_id, delta_beats);
+    }
+    for bus in &mut project.routing.buses {
+        crate::automation::shift_section_points(&mut bus.automation, section_id, delta_beats);
+    }
+    crate::automation::shift_section_points(
+        &mut project.master_automation,
+        section_id,
+        delta_beats,
+    );
+}
+
+fn scale_project_section_automation(
+    project: &mut crate::model::Project,
+    section_id: Uuid,
+    old_start: f64,
+    old_len: f64,
+    new_start: f64,
+    new_len: f64,
+) {
+    for track in &mut project.tracks {
+        crate::automation::scale_section_points(
+            &mut track.automation,
+            section_id,
+            old_start,
+            old_len,
+            new_start,
+            new_len,
+        );
+    }
+    for bus in &mut project.routing.buses {
+        crate::automation::scale_section_points(
+            &mut bus.automation,
+            section_id,
+            old_start,
+            old_len,
+            new_start,
+            new_len,
+        );
+    }
+    crate::automation::scale_section_points(
+        &mut project.master_automation,
+        section_id,
+        old_start,
+        old_len,
+        new_start,
+        new_len,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_track_automation_row(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    pt_vp: &egui::Painter,
+    pt_tl: &egui::Painter,
+    audio: &AudioView,
+    ctx: &AutoSubLaneCtx,
+    lane: &crate::automation::AutomationLane,
+    active_drag: &mut Option<TimelineDragKind>,
+    actions: &mut Vec<UiAction>,
+) {
+    let vis_y0 = ctx.clip_y1.max(ctx.viewport_rect.top());
+    let vis_y1 = ctx.row_bottom.min(ctx.viewport_rect.bottom());
+    if vis_y1 <= vis_y0 + 2.0 {
+        return;
+    }
+    let full_hdr = Rect::from_min_max(
+        Pos2::new(ctx.header_left, ctx.clip_y1),
+        Pos2::new(ctx.timeline_left, ctx.row_bottom),
+    );
+    let vis_hdr = full_hdr.intersect(ctx.viewport_rect);
+    let full_lane = Rect::from_min_max(
+        Pos2::new(ctx.timeline_left, ctx.clip_y1),
+        Pos2::new(ctx.timeline_right, ctx.row_bottom),
+    );
+    let vis_lane = full_lane.intersect(ctx.timeline_rect);
+
+    pt_vp.rect_filled(full_hdr, 0.0, Color32::from_rgb(246, 249, 255));
+    pt_vp.line_segment(
+        [
+            Pos2::new(ctx.header_left, ctx.clip_y1),
+            Pos2::new(ctx.timeline_right, ctx.clip_y1),
+        ],
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
+    );
+    pt_tl.rect_filled(
+        full_lane,
+        0.0,
+        Color32::from_rgba_unmultiplied(248, 250, 252, 180),
+    );
+
+    if vis_hdr.height() >= 18.0 && vis_hdr.width() >= 60.0 {
+        let cur_val = lane.value_at(audio.position_beats, lane.target.default_value());
+        let cur_label = automation_target_display(lane.target, &ui_state.project, ctx.track_id);
+        let targets = available_track_automation_targets(&ui_state.project, ctx.track_id);
+        let inner_hdr = full_hdr.shrink2(Vec2::new(12.0, 4.0));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(inner_hdr)
+                .layout(egui::Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(vis_hdr);
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt(("arr_auto_tgt", ctx.track_id))
+                        .width(96.0)
+                        .selected_text(egui::RichText::new(&cur_label).size(10.0))
+                        .show_ui(ui, |ui| {
+                            for tgt in targets {
+                                let lbl = automation_target_display(
+                                    tgt,
+                                    &ui_state.project,
+                                    ctx.track_id,
+                                );
+                                if ui.selectable_label(tgt == lane.target, lbl).clicked() {
+                                    ui_state.checkpoint();
+                                    if let Some(track) = ui_state.project.find_track_mut(ctx.track_id)
+                                    {
+                                        for l in &mut track.automation {
+                                            l.visible = false;
+                                        }
+                                        let chosen =
+                                            crate::automation::ensure_lane_mut(&mut track.automation, tgt);
+                                        chosen.visible = true;
+                                    }
+                                    ui_state.project_changed();
+                                    actions.push(UiAction::ProjectChanged);
+                                }
+                            }
+                        });
+                    let byp_resp = theme::outline_button(
+                        ui,
+                        if lane.bypassed { "Byp" } else { "On" },
+                        18.0,
+                    );
+                    if byp_resp
+                        .on_hover_text("Bypass or enable this automation lane")
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        if let Some(track) = ui_state.project.find_track_mut(ctx.track_id)
+                            && let Some(l) = track.automation.iter_mut().find(|l| l.id == lane.id)
+                        {
+                            l.bypassed = !l.bypassed;
+                        }
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if theme::outline_button(ui, "+ Pt", 17.0)
+                        .on_hover_text("Add automation point at playhead")
+                        .clicked()
+                    {
+                        ui_state.checkpoint();
+                        let sec = automation_section_at(
+                            &ui_state.project.sections,
+                            audio.position_beats,
+                        );
+                        if let Some(track) = ui_state.project.find_track_mut(ctx.track_id)
+                            && let Some(l) = track.automation.iter_mut().find(|l| l.id == lane.id)
+                        {
+                            let v = l.value_at(audio.position_beats, l.target.default_value());
+                            l.insert_or_update_point(
+                                audio.position_beats,
+                                v,
+                                crate::automation::AutomationCurve::Linear,
+                                sec,
+                            );
+                        }
+                        ui_state.project_changed();
+                        actions.push(UiAction::ProjectChanged);
+                    }
+                    ui.label(theme::text_mono(
+                        lane.target.format_value(cur_val),
+                        10.0,
+                        if lane.bypassed {
+                            TEXT_FAINT
+                        } else {
+                            ACCENT_BLUE
+                        },
+                    ));
+                });
+            },
+        );
+    }
+
+    if vis_lane.width() < 8.0 || vis_lane.height() < 6.0 {
+        return;
+    }
+
+    let y_top = ctx.clip_y1 + 5.0;
+    let y_bot = ctx.row_bottom - 5.0;
+    let y_span = (y_bot - y_top).max(1.0);
+    let value_to_y = |v: f32| -> f32 { y_bot - lane.target.normalize(v) * y_span };
+    let y_to_value = |y: f32| -> f32 { lane.target.denormalize((y_bot - y) / y_span) };
+    let beat_to_x =
+        |b: f64| -> f32 { ctx.timeline_left + ((b as f32) - ctx.scroll_beats) * ctx.ppb };
+    let x_to_beat =
+        |x: f32| -> f64 { (ctx.scroll_beats + (x - ctx.timeline_left) / ctx.ppb).max(0.0) as f64 };
+
+    let lane_resp = ui.interact(
+        vis_lane,
+        ui.id().with(("arr_auto_lane", ctx.track_id, lane.id)),
+        Sense::click(),
+    );
+
+    let default_v = lane.target.default_value();
+    let default_y = value_to_y(default_v);
+    pt_tl.line_segment(
+        [
+            Pos2::new(ctx.timeline_left, default_y),
+            Pos2::new(ctx.timeline_right, default_y),
+        ],
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
+    );
+
+    let vis_start_b = x_to_beat(ctx.timeline_left);
+    let vis_end_b = x_to_beat(ctx.timeline_right);
+    let curve_col = if lane.bypassed {
+        TEXT_FAINT
+    } else {
+        ACCENT_BLUE
+    };
+
+    // Draw piecewise automation polyline across visible timeline beats
+    let mut curve_pts: Vec<Pos2> = Vec::new();
+    let x0_v = value_to_y(lane.value_at(vis_start_b, default_v));
+    curve_pts.push(Pos2::new(ctx.timeline_left, x0_v));
+    for (idx, pt) in lane.points.iter().enumerate() {
+        if pt.beat <= vis_start_b {
+            continue;
+        }
+        if pt.beat >= vis_end_b {
+            break;
+        }
+        let px = beat_to_x(pt.beat);
+        let py = value_to_y(pt.value);
+        if idx > 0 && lane.points[idx - 1].curve == crate::automation::AutomationCurve::Step {
+            let prev_y = value_to_y(lane.points[idx - 1].value);
+            curve_pts.push(Pos2::new(px, prev_y));
+        }
+        curve_pts.push(Pos2::new(px, py));
+    }
+    let end_y = value_to_y(lane.value_at(vis_end_b, default_v));
+    curve_pts.push(Pos2::new(ctx.timeline_right, end_y));
+
+    if curve_pts.len() >= 2 {
+        let fill_col = curve_col.gamma_multiply(0.10);
+        for pair in curve_pts.windows(2) {
+            let a = pair[0];
+            let b = pair[1];
+            pt_tl.add(egui::Shape::convex_polygon(
+                vec![a, b, Pos2::new(b.x, y_bot), Pos2::new(a.x, y_bot)],
+                fill_col,
+                Stroke::NONE,
+            ));
+        }
+        pt_tl.add(egui::Shape::line(curve_pts, Stroke::new(1.75_f32, curve_col)));
+    }
+
+    let mut any_pt_hovered = false;
+    for pt in &lane.points {
+        let px = beat_to_x(pt.beat);
+        if px < ctx.timeline_left - 8.0 || px > ctx.timeline_right + 8.0 {
+            continue;
+        }
+        let py = value_to_y(pt.value);
+        let pos = Pos2::new(px, py);
+        let hit = Rect::from_center_size(pos, Vec2::new(12.0, 12.0)).intersect(ctx.timeline_rect);
+        if hit.width() < 2.0 || hit.height() < 2.0 {
+            continue;
+        }
+        let pt_resp = ui.interact(
+            hit,
+            ui.id().with(("arr_auto_pt", lane.id, pt.id)),
+            Sense::click_and_drag(),
+        );
+        let is_hot = pt_resp.hovered() || pt_resp.dragged();
+        if is_hot {
+            any_pt_hovered = true;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        let stroke_col = if lane.bypassed {
+            TEXT_FAINT
+        } else if pt.section.is_some() {
+            ACCENT_AMBER
+        } else if pt.curve == crate::automation::AutomationCurve::Step {
+            ACCENT_PURPLE
+        } else {
+            ACCENT_BLUE
+        };
+        let rad = if is_hot { 4.2 } else { 3.2 };
+        pt_tl.circle_filled(pos, rad, SURFACE_WHITE);
+        pt_tl.circle_stroke(pos, rad, Stroke::new(1.75_f32, stroke_col));
+
+        if pt_resp.drag_started() {
+            ui_state.checkpoint();
+            *active_drag = Some(TimelineDragKind::AutomationPointDrag {
+                track_id: ctx.track_id,
+                lane_id: lane.id,
+                point_id: pt.id,
+                y_top,
+                y_bot,
+            });
+        }
+        let sec_tag = pt
+            .section
+            .and_then(|sid| ui_state.project.sections.iter().find(|s| s.id == sid))
+            .map(|s| format!(" · Section: {}", s.name))
+            .unwrap_or_default();
+        pt_resp.clone().on_hover_text(format!(
+            "{} @ beat {:.2} ({:?}{})\nDrag to move · Right-click for curve, section link, or delete",
+            lane.target.format_value(pt.value),
+            pt.beat,
+            pt.curve,
+            sec_tag
+        ));
+        pt_resp.context_menu(|ui| {
+            let is_linear = pt.curve == crate::automation::AutomationCurve::Linear;
+            if ui
+                .button(if is_linear {
+                    "Switch Curve to Step"
+                } else {
+                    "Switch Curve to Linear"
+                })
+                .clicked()
+            {
+                ui_state.checkpoint();
+                if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                    && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+                    && let Some(p) = l.points.iter_mut().find(|p| p.id == pt.id)
+                {
+                    p.curve = if is_linear {
+                        crate::automation::AutomationCurve::Step
+                    } else {
+                        crate::automation::AutomationCurve::Linear
+                    };
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                ui.close();
+            }
+            if pt.section.is_some() {
+                if ui.button("Unbind from Section").clicked() {
+                    ui_state.checkpoint();
+                    if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                        && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+                        && let Some(p) = l.points.iter_mut().find(|p| p.id == pt.id)
+                    {
+                        p.section = None;
+                    }
+                    ui_state.project_changed();
+                    actions.push(UiAction::ProjectChanged);
+                    ui.close();
+                }
+            } else if let Some(sec_id) = automation_section_at(&ui_state.project.sections, pt.beat)
+                && ui.button("Bind to Overlapping Section").clicked()
+            {
+                ui_state.checkpoint();
+                if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                    && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+                    && let Some(p) = l.points.iter_mut().find(|p| p.id == pt.id)
+                {
+                    p.section = Some(sec_id);
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                ui.close();
+            }
+            if ui.button("Reset to Default").clicked() {
+                ui_state.checkpoint();
+                if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                    && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+                    && let Some(p) = l.points.iter_mut().find(|p| p.id == pt.id)
+                {
+                    p.value = l.target.default_value();
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Delete Automation Point").clicked() {
+                ui_state.checkpoint();
+                if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                    && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+                {
+                    l.points.retain(|p| p.id != pt.id);
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                ui.close();
+            }
+        });
+    }
+
+    if lane_resp.double_clicked()
+        && !any_pt_hovered
+        && let Some(pos) = lane_resp.interact_pointer_pos()
+    {
+        let beat = snap_round(x_to_beat(pos.x), ctx.snap_on, ctx.snap_beats).max(0.0);
+        let val = y_to_value(pos.y);
+        let sec = automation_section_at(&ui_state.project.sections, beat);
+        ui_state.checkpoint();
+        if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+            && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+        {
+            l.insert_or_update_point(beat, val, crate::automation::AutomationCurve::Linear, sec);
+        }
+        ui_state.project_changed();
+        actions.push(UiAction::ProjectChanged);
+    }
+
+    let ctx_beat = ctx
+        .pointer_pos
+        .filter(|p| vis_lane.contains(*p))
+        .map(|p| x_to_beat(p.x))
+        .unwrap_or(audio.position_beats);
+    let _ = lane_resp.context_menu(|ui| {
+        if ui.button("Add Point at Cursor").clicked() {
+            let beat = snap_round(ctx_beat, ctx.snap_on, ctx.snap_beats).max(0.0);
+            let sec = automation_section_at(&ui_state.project.sections, beat);
+            ui_state.checkpoint();
+            if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+            {
+                let v = l.value_at(beat, l.target.default_value());
+                l.insert_or_update_point(beat, v, crate::automation::AutomationCurve::Linear, sec);
+            }
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if ui
+            .button(if lane.bypassed {
+                "Enable Automation Lane"
+            } else {
+                "Bypass Automation Lane"
+            })
+            .clicked()
+        {
+            ui_state.checkpoint();
+            if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+            {
+                l.bypassed = !l.bypassed;
+            }
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+        if !lane.points.is_empty() && ui.button("Clear All Points").clicked() {
+            ui_state.checkpoint();
+            if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
+                && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
+            {
+                l.points.clear();
+            }
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+    });
 }

@@ -556,6 +556,63 @@ fn draw_strip_shell(
                 theme::font_regular(10.0),
                 if selected { ACCENT_BLUE } else { accent },
             );
+            let auto_vol: Option<f32> = {
+                let channel_lanes: &[crate::automation::AutomationLane] = match node {
+                    MixerNode::Track(id) => ui_state
+                        .project
+                        .find_track(id)
+                        .map(|t| t.automation.as_slice())
+                        .unwrap_or(&[]),
+                    MixerNode::Bus(id) => ui_state
+                        .project
+                        .routing
+                        .find_bus(id)
+                        .map(|b| b.automation.as_slice())
+                        .unwrap_or(&[]),
+                    MixerNode::Master => &ui_state.project.master_automation,
+                };
+                let active_lanes: Vec<&crate::automation::AutomationLane> = channel_lanes
+                    .iter()
+                    .filter(|lane| !lane.bypassed && !lane.points.is_empty())
+                    .collect();
+                if !active_lanes.is_empty() {
+                    let badge_r = Rect::from_min_size(
+                        Pos2::new(ico_rect.right() + 5.0, top_r.center().y - 7.0),
+                        Vec2::new(34.0, 14.0),
+                    );
+                    ui.painter().rect_filled(badge_r, CornerRadius::same(4), theme::ACCENT_BLUE_SOFT);
+                    ui.painter().rect_stroke(
+                        badge_r,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        badge_r.center(),
+                        Align2::CENTER_CENTER,
+                        "AUTO",
+                        theme::font_semibold(7.5),
+                        ACCENT_BLUE,
+                    );
+                    let summary: Vec<String> = active_lanes
+                        .iter()
+                        .map(|lane| {
+                            let v = lane.value_at(audio.position_beats, lane.target.default_value());
+                            format!("{}: {}", lane.target.short_label(), lane.target.format_value(v))
+                        })
+                        .collect();
+                    ui.interact(badge_r, ui.id().with(("mix_auto_badge", node)), Sense::hover())
+                        .on_hover_text(format!("Active automation:\n{}", summary.join("\n")));
+                }
+                channel_lanes
+                    .iter()
+                    .find(|l| {
+                        !l.bypassed
+                            && !l.points.is_empty()
+                            && l.target == crate::automation::AutomationTarget::Volume
+                    })
+                    .map(|l| l.value_at(audio.position_beats, *gain))
+            };
             ui.painter().text(
                 Pos2::new(top_r.right(), top_r.center().y),
                 Align2::RIGHT_CENTER,
@@ -923,6 +980,17 @@ fn draw_strip_shell(
             );
             ui.painter()
                 .rect_filled(filled_rail, CornerRadius::same(2), ACCENT_BLUE);
+
+            if let Some(av) = auto_vol {
+                let ay = bot_y - (av / 2.0).clamp(0.0, 1.0) * span_y;
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(fader_slot_rect.center().x - 11.0, ay),
+                        Pos2::new(fader_slot_rect.center().x + 11.0, ay),
+                    ],
+                    Stroke::new(2.0_f32, Color32::from_rgb(245, 158, 11)),
+                );
+            }
 
             let thumb_rect = Rect::from_center_size(
                 Pos2::new(fader_slot_rect.center().x, knob_y),

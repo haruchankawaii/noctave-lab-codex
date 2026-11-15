@@ -970,6 +970,12 @@ pub fn remove_effect(
             let before = t.effects.len();
             t.effects.retain(|e| e.id != effect_id);
             if t.effects.len() != before {
+                t.automation.retain(|lane| {
+                    !matches!(
+                        lane.target,
+                        crate::automation::AutomationTarget::FxMix { effect } if effect == effect_id
+                    )
+                });
                 t.render_cache = None;
                 true
             } else {
@@ -979,12 +985,32 @@ pub fn remove_effect(
         MixerNode::Bus(id) => ui_state.project.routing.find_bus_mut(id).is_some_and(|b| {
             let before = b.effects.len();
             b.effects.retain(|e| e.id != effect_id);
-            b.effects.len() != before
+            if b.effects.len() != before {
+                b.automation.retain(|lane| {
+                    !matches!(
+                        lane.target,
+                        crate::automation::AutomationTarget::FxMix { effect } if effect == effect_id
+                    )
+                });
+                true
+            } else {
+                false
+            }
         }),
         MixerNode::Master => {
             let before = ui_state.project.master_effects.len();
             ui_state.project.master_effects.retain(|e| e.id != effect_id);
-            ui_state.project.master_effects.len() != before
+            if ui_state.project.master_effects.len() != before {
+                ui_state.project.master_automation.retain(|lane| {
+                    !matches!(
+                        lane.target,
+                        crate::automation::AutomationTarget::FxMix { effect } if effect == effect_id
+                    )
+                });
+                true
+            } else {
+                false
+            }
         }
     };
     if removed {
@@ -2074,5 +2100,47 @@ mod tests {
         });
         ui.master_selected_candidate = 0;
         let _ = run_frame(&ctx, &mut ui, &audio, None);
+    }
+
+    #[test]
+    fn arrange_and_mixing_render_parameter_automation_lanes_and_badges() {
+        let mut ui = DawUi::new();
+        let tid = ui.project.add_track(crate::model::TrackKind::Midi);
+        let sec = crate::model::SongSection::new("Verse", 0.0, 8.0);
+        let sec_id = sec.id;
+        ui.project.sections.push(sec);
+        let mut vol_lane = crate::automation::AutomationLane::new(
+            crate::automation::AutomationTarget::Volume,
+        );
+        vol_lane.insert_or_update_point(
+            0.0,
+            0.5,
+            crate::automation::AutomationCurve::Linear,
+            Some(sec_id),
+        );
+        vol_lane.insert_or_update_point(
+            4.0,
+            1.4,
+            crate::automation::AutomationCurve::Step,
+            Some(sec_id),
+        );
+        ui.project.find_track_mut(tid).unwrap().automation.push(vol_lane);
+
+        let ctx = egui::Context::default();
+        let mut audio = AudioView {
+            position_beats: 2.0,
+            ..AudioView::default()
+        };
+
+        ui.workspace = WorkspaceTab::Arrange;
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        ui.workspace = WorkspaceTab::Mixing;
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        audio.position_beats = 6.0;
+        ui.workspace = WorkspaceTab::Arrange;
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+        ui.project.validate().unwrap();
     }
 }
