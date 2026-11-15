@@ -713,6 +713,19 @@ pub fn show(
                     ui_state.selected_section = Some(sec.id);
                     ui_state.open_song();
                 }
+                let sec_freeze_info = ui_state.selected_track.and_then(|sel_tid| {
+                    ui_state.project.find_track(sel_tid).and_then(|t| {
+                        if t.kind == TrackKind::Midi && t.has_instrument() {
+                            let frozen = t.region_caches.iter().any(|rc| {
+                                rc.kind == crate::model::RegionCacheKind::Section
+                                    && rc.region_id == sec.id
+                            });
+                            Some((sel_tid, t.name.clone(), frozen))
+                        } else {
+                            None
+                        }
+                    })
+                });
                 s_resp.context_menu(|ui| {
                     if ui.button("Edit in Song Tab").clicked() {
                         ui_state.selected_section = Some(sec.id);
@@ -726,6 +739,30 @@ pub fn show(
                             variation: ui_state.song_variation,
                         });
                         ui.close();
+                    }
+                    if let Some((sel_tid, ref sel_name, has_sec_cache)) = sec_freeze_info {
+                        let label = if has_sec_cache {
+                            format!("Unfreeze Section ({sel_name})")
+                        } else {
+                            format!("Freeze Section ({sel_name})")
+                        };
+                        if ui.button(label).clicked() {
+                            if has_sec_cache {
+                                actions.push(UiAction::UnfreezeRegion {
+                                    track: sel_tid,
+                                    region_id: sec.id,
+                                });
+                            } else {
+                                actions.push(UiAction::FreezeRegion {
+                                    track: sel_tid,
+                                    kind: crate::model::RegionCacheKind::Section,
+                                    region_id: sec.id,
+                                    start_beat: sec.start_beat,
+                                    end_beat: sec.start_beat + sec.length_beats,
+                                });
+                            }
+                            ui.close();
+                        }
                     }
                     if ui
                         .button(if sec.locked { "Unlock Section" } else { "Lock Section" })
@@ -1611,6 +1648,34 @@ pub fn show(
                                 clip.locked,
                                 track.kind == TrackKind::Idea,
                             );
+                            if ui_state.project.clip_is_frozen(track, clip) {
+                                pt_tl.rect_stroke(
+                                    full_crect,
+                                    CornerRadius::same(6),
+                                    Stroke::new(1.0_f32, ACCENT_BLUE),
+                                    StrokeKind::Inside,
+                                );
+                                if vis_crect.width() >= 26.0 && vis_crect.height() >= 18.0 {
+                                    let badge = Rect::from_min_size(
+                                        Pos2::new(vis_crect.right() - 20.0, vis_crect.top() + 3.0),
+                                        Vec2::new(16.0, 14.0),
+                                    );
+                                    pt_tl.rect_filled(badge, CornerRadius::same(4), ACCENT_BLUE_SOFT);
+                                    pt_tl.rect_stroke(
+                                        badge,
+                                        CornerRadius::same(4),
+                                        Stroke::new(1.0_f32, ACCENT_BLUE_BORDER),
+                                        StrokeKind::Inside,
+                                    );
+                                    pt_tl.text(
+                                        badge.center(),
+                                        Align2::CENTER_CENTER,
+                                        icons::SNOWFLAKE,
+                                        egui::FontId::proportional(9.5),
+                                        ACCENT_BLUE,
+                                    );
+                                }
+                            }
 
                             let clip_resp = ui.interact(
                                 vis_crect,
@@ -2365,12 +2430,16 @@ fn track_header_context_menu(
             ui.close();
         }
         if track.kind == TrackKind::Midi {
-            if track.render_cache.is_some() {
-                if ui.button("Unfreeze Track").clicked() {
-                    actions.push(UiAction::UnfreezeTrack { track: tid });
-                    ui.close();
-                }
-            } else if track.has_instrument() && ui.button("Freeze Track").clicked() {
+            if (track.render_cache.is_some() || !track.region_caches.is_empty())
+                && ui.button("Unfreeze Track").clicked()
+            {
+                actions.push(UiAction::UnfreezeTrack { track: tid });
+                ui.close();
+            }
+            if track.render_cache.is_none()
+                && track.has_instrument()
+                && ui.button("Freeze Track").clicked()
+            {
                 actions.push(UiAction::FreezeTrack { track: tid });
                 ui.close();
             }
@@ -2506,8 +2575,22 @@ fn clip_context_menu(
     actions: &mut Vec<UiAction>,
 ) {
     let cid = clip.id;
+    let tid = track.id;
     let is_audio = matches!(clip.content, crate::model::ClipContent::Audio { .. });
     let is_locked = clip.locked;
+    let has_clip_cache = track
+        .region_caches
+        .iter()
+        .any(|rc| rc.kind == crate::model::RegionCacheKind::Clip && rc.region_id == cid);
+    let clip_is_frozen = ui_state.project.clip_is_frozen(track, clip);
+    let can_freeze_clip = !is_audio
+        && track.kind == TrackKind::Midi
+        && track.has_instrument()
+        && !clip.effective_notes().is_empty()
+        && !clip_is_frozen;
+    let clip_frozen_elsewhere = !has_clip_cache && clip_is_frozen;
+    let clip_start_beat = clip.start_beat;
+    let clip_end_beat = clip.end_beat();
     resp.context_menu(|ui| {
         ui.set_min_width(195.0);
         ui.label(theme::text_semibold(&clip.name, 11.5, TEXT_PRIMARY));
@@ -2550,6 +2633,28 @@ fn clip_context_menu(
             ui_state.project_changed();
             actions.push(UiAction::ProjectChanged);
             ui.close();
+        }
+        if has_clip_cache {
+            if ui.button("Unfreeze Clip").clicked() {
+                actions.push(UiAction::UnfreezeRegion {
+                    track: tid,
+                    region_id: cid,
+                });
+                ui.close();
+            }
+        } else if can_freeze_clip {
+            if ui.button("Freeze Clip").clicked() {
+                actions.push(UiAction::FreezeRegion {
+                    track: tid,
+                    kind: crate::model::RegionCacheKind::Clip,
+                    region_id: cid,
+                    start_beat: clip_start_beat,
+                    end_beat: clip_end_beat,
+                });
+                ui.close();
+            }
+        } else if clip_frozen_elsewhere {
+            ui.add_enabled(false, egui::Button::new("Frozen by Track/Section"));
         }
         if is_audio {
             ui.separator();

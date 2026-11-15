@@ -1,9 +1,47 @@
 //! Background cache integration. File ownership and hashing stay on workers.
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RegionJobMeta {
+    pub kind: noctave_lab::model::RegionCacheKind,
+    pub region_id: Uuid,
+    pub start_beat: f64,
+    pub end_beat: f64,
+}
+
+impl RegionJobMeta {
+    fn from_job(job: &cache::AutoFreezeJob) -> Option<Self> {
+        match job {
+            cache::AutoFreezeJob::Track { .. } => None,
+            cache::AutoFreezeJob::Region(cand) => Some(Self {
+                kind: cand.kind,
+                region_id: cand.region_id,
+                start_beat: cand.start_beat,
+                end_beat: cand.end_beat,
+            }),
+        }
+    }
+
+    fn into_job(track_id: Uuid, signature: String, region: Option<Self>) -> cache::AutoFreezeJob {
+        match region {
+            None => cache::AutoFreezeJob::Track {
+                track_id,
+                signature,
+            },
+            Some(meta) => cache::AutoFreezeJob::Region(cache::RegionCandidate {
+                track_id,
+                kind: meta.kind,
+                region_id: meta.region_id,
+                start_beat: meta.start_beat,
+                end_beat: meta.end_beat,
+                signature,
+            }),
+        }
+    }
+}
+
 pub(super) struct AutoRender {
-    track: Uuid,
-    signature: String,
+    job: cache::AutoFreezeJob,
     cancel: Arc<AtomicBool>,
 }
 
@@ -149,16 +187,30 @@ impl App {
                 .find_track(id)
                 .is_some_and(|t| cache::eligible_track(&self.ui.project, t, self.ui.selected_track))
     }
+    fn job_signature(&self, track: Uuid, region: Option<RegionJobMeta>) -> Option<String> {
+        let tr = self.ui.project.find_track(track)?;
+        match region {
+            None => Some(self.ui.project.render_signature(tr)),
+            Some(meta) => Some(self.ui.project.region_render_signature(
+                tr,
+                meta.kind,
+                meta.region_id,
+                meta.start_beat,
+                meta.end_beat,
+            )),
+        }
+    }
     pub(super) fn tick_cache(&mut self) {
         if let Some(active) = &self.cache_runtime.active {
+            let track_id = active.job.track_id();
+            let region = RegionJobMeta::from_job(&active.job);
             let invalid = self.cache_busy()
                 && !matches!(self.snapshot, Some(SnapshotAction::AutoFreeze { .. }))
-                || !self.auto_track_safe(active.track)
+                || !self.auto_track_safe(track_id)
                 || self
-                    .ui
-                    .project
-                    .find_track(active.track)
-                    .is_none_or(|t| self.ui.project.render_signature(t) != active.signature);
+                    .job_signature(track_id, region)
+                    .as_deref()
+                    != Some(active.job.signature());
             if invalid {
                 active.cancel.store(true, Ordering::Relaxed);
             }
@@ -191,68 +243,91 @@ impl App {
         {
             return;
         }
-        if let Some(id) =
+        if let Some(job) =
             self.cache_runtime
                 .planner
-                .next(&self.ui.project, self.ui.selected_track, false, now)
+                .next_job(&self.ui.project, self.ui.selected_track, false, now)
         {
-            let signature = self
-                .ui
-                .project
-                .render_signature(self.ui.project.find_track(id).unwrap());
+            let id = job.track_id();
+            let signature = job.signature().to_owned();
+            let region = RegionJobMeta::from_job(&job);
             if !self.auto_track_safe(id) {
-                self.cache_runtime.planner.cancelled(id, &signature, now);
+                self.cache_runtime.planner.cancelled_job(&job, now);
                 return;
             }
             self.cache_runtime.active = Some(AutoRender {
-                track: id,
-                signature: signature.clone(),
+                job,
                 cancel: Arc::new(AtomicBool::new(false)),
             });
             if let Some(engine) = &self.engine {
                 self.snapshot = Some(SnapshotAction::AutoFreeze {
                     track: id,
                     signature,
+                    region,
                 });
                 engine.request_states();
             } else {
-                self.finish_auto_snapshot(id, &signature);
+                self.finish_auto_snapshot(id, &signature, region);
             }
         }
     }
-    pub(super) fn finish_auto_snapshot(&mut self, track: Uuid, signature: &str) {
+    pub(super) fn finish_auto_snapshot(
+        &mut self,
+        track: Uuid,
+        signature: &str,
+        region: Option<RegionJobMeta>,
+    ) {
         let valid = self.cache_runtime.active.as_ref().is_some_and(|a| {
-            a.track == track && a.signature == signature && !a.cancel.load(Ordering::Relaxed)
+            a.job.track_id() == track
+                && a.job.signature() == signature
+                && RegionJobMeta::from_job(&a.job) == region
+                && !a.cancel.load(Ordering::Relaxed)
         }) && !self.cache_busy()
             && self.auto_track_safe(track)
-            && self
-                .ui
-                .project
-                .find_track(track)
-                .is_some_and(|t| self.ui.project.render_signature(t) == signature);
+            && self.job_signature(track, region).as_deref() == Some(signature);
         if valid {
-            self.start_cache_render(track, true);
+            self.start_cache_render_region(track, region, true);
         } else {
+            let job = self
+                .cache_runtime
+                .active
+                .take()
+                .map_or_else(|| RegionJobMeta::into_job(track, signature.to_owned(), region), |a| a.job);
             self.cache_runtime
                 .planner
-                .cancelled(track, signature, self.cache_runtime.now_ms());
-            self.cache_runtime.active = None;
+                .cancelled_job(&job, self.cache_runtime.now_ms());
         }
     }
-    pub(super) fn fail_auto_snapshot(&mut self, track: Uuid, signature: &str, error: &str) {
-        if let Some(active) = self.cache_runtime.active.take() {
-            active.cancel.store(true, Ordering::Relaxed);
-        }
-        self.cache_runtime.planner.completed(
-            track,
-            signature,
+    pub(super) fn fail_auto_snapshot(
+        &mut self,
+        track: Uuid,
+        signature: &str,
+        region: Option<RegionJobMeta>,
+        error: &str,
+    ) {
+        let job = self
+            .cache_runtime
+            .active
+            .take()
+            .map(|a| {
+                a.cancel.store(true, Ordering::Relaxed);
+                a.job
+            })
+            .unwrap_or_else(|| RegionJobMeta::into_job(track, signature.to_owned(), region));
+        self.cache_runtime.planner.completed_job(
+            &job,
             &Err(error.to_owned()),
             self.cache_runtime.now_ms(),
         );
         self.cache_runtime.status =
             format!("State snapshot failed; instrument remains live: {error}");
     }
-    pub(super) fn start_cache_render(&mut self, id: Uuid, auto: bool) {
+    pub(super) fn start_cache_render_region(
+        &mut self,
+        id: Uuid,
+        region: Option<RegionJobMeta>,
+        auto: bool,
+    ) {
         if !self.freezing.is_empty() || self.cache_runtime.maintenance {
             return;
         }
@@ -278,33 +353,53 @@ impl App {
             self.message = "Assign an instrument and create MIDI before freezing this track".into();
             return;
         }
-        let signature = self.ui.project.render_signature(track);
+        let Some(signature) = self.job_signature(id, region) else {
+            self.message = "Selected region has no renderable MIDI content".into();
+            return;
+        };
         let project_id = self.ui.project.id;
-        let mut project = self.ui.project.clone();
-        // The cache is before mixer routing; retained buses and detector routes
-        // can reference other tracks which are absent from this isolated source.
+        let mut project = if let Some(meta) = region {
+            let Some(sliced) = self.ui.project.slice_project_for_region(
+                id,
+                meta.kind,
+                meta.region_id,
+                meta.start_beat,
+                meta.end_beat,
+            ) else {
+                self.message = "Selected region has no renderable MIDI content".into();
+                return;
+            };
+            sliced
+        } else {
+            let mut isolated = self.ui.project.clone();
+            // The cache is before mixer routing; retained buses and detector routes
+            // can reference other tracks which are absent from this isolated source.
+            isolated.routing = Default::default();
+            let lanes: HashSet<_> = track
+                .external_drum_rack
+                .as_ref()
+                .filter(|rack| rack.enabled && rack.shared_instance)
+                .map(|rack| {
+                    rack.bindings
+                        .iter()
+                        .filter_map(|binding| {
+                            noctave_lab::external_drum_rack::owned_pad(&self.ui.project, id, binding)
+                                .map(|lane| lane.id)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            isolated
+                .tracks
+                .retain(|t| t.id == id || lanes.contains(&t.id));
+            isolated
+        };
         project.routing = Default::default();
-        let lanes: HashSet<_> = track
-            .external_drum_rack
-            .as_ref()
-            .filter(|rack| rack.enabled && rack.shared_instance)
-            .map(|rack| {
-                rack.bindings
-                    .iter()
-                    .filter_map(|binding| {
-                        noctave_lab::external_drum_rack::owned_pad(&self.ui.project, id, binding)
-                            .map(|lane| lane.id)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        project
-            .tracks
-            .retain(|t| t.id == id || lanes.contains(&t.id));
         project.prune_raw_ideas();
         project.master_gain = 1.0;
         let track = project.find_track_mut(id).unwrap();
         track.render_cache = None;
+        track.region_caches.clear();
         track.gain = 1.0;
         track.pan = 0.0;
         track.muted = false;
@@ -328,8 +423,17 @@ impl App {
             .retain(|c| Arc::strong_count(c) > 1);
         self.render_cancellations.push(cancelled.clone());
         self.freezing.insert(id);
-        self.cache_runtime.planner.mark_rendering(id, &signature);
-        self.cache_runtime.status = format!("Rendering {track_name} before track/master effects…");
+        let job = RegionJobMeta::into_job(id, signature.clone(), region);
+        self.cache_runtime.planner.mark_rendering_job(&job);
+        self.cache_runtime.status = if let Some(meta) = region {
+            let kind_label = match meta.kind {
+                noctave_lab::model::RegionCacheKind::Clip => "clip",
+                noctave_lab::model::RegionCacheKind::Section => "section",
+            };
+            format!("Rendering {track_name} ({kind_label}) before track/master effects…")
+        } else {
+            format!("Rendering {track_name} before track/master effects…")
+        };
         self.message = self.cache_runtime.status.clone();
         let (tx, rx) = mpsc::channel();
         self.jobs.push(rx);
@@ -348,19 +452,31 @@ impl App {
                     return Err("Background render cancelled".into());
                 }
                 let allocation = store.allocate(storage)?;
-                let rendered = audio::render_track_cache_with_cancel(
-                    &project,
-                    &dir,
-                    &allocation.path,
-                    rate,
-                    &cancelled,
-                )
-                .and_then(|_| model::load_wave(&allocation.path))
-                .map(|wave| {
-                    project
-                        .tempo_timeline()
-                        .beat_at_seconds(wave.duration_seconds())
-                });
+                let rendered = if let Some(meta) = region {
+                    audio::render_region_cache_with_cancel(
+                        &project,
+                        &dir,
+                        &allocation.path,
+                        meta.start_beat,
+                        meta.end_beat,
+                        rate,
+                        &cancelled,
+                    )
+                } else {
+                    audio::render_track_cache_with_cancel(
+                        &project,
+                        &dir,
+                        &allocation.path,
+                        rate,
+                        &cancelled,
+                    )
+                    .and_then(|_| model::load_wave(&allocation.path))
+                    .map(|wave| {
+                        project
+                            .tempo_timeline()
+                            .beat_at_seconds(wave.duration_seconds())
+                    })
+                };
                 let length = match rendered {
                     Ok(length) if !cancelled.load(Ordering::Relaxed) => length,
                     other => {
@@ -393,6 +509,7 @@ impl App {
                 project: project_id,
                 track: id,
                 signature,
+                region,
                 auto,
                 cancelled: cancelled.load(Ordering::Relaxed),
                 record,
@@ -408,6 +525,7 @@ impl App {
         project: Uuid,
         track: Uuid,
         signature: String,
+        region: Option<RegionJobMeta>,
         auto: bool,
         cancelled: bool,
         record: Option<cache::OwnedCacheRecord>,
@@ -419,18 +537,16 @@ impl App {
         }
         self.freezing.remove(&track);
         self.cache_runtime.usage = used;
+        let job = RegionJobMeta::into_job(track, signature.clone(), region);
         if auto {
             self.cache_runtime.active = None;
             if cancelled {
-                self.cache_runtime.planner.cancelled(
-                    track,
-                    &signature,
-                    self.cache_runtime.now_ms(),
-                );
+                self.cache_runtime
+                    .planner
+                    .cancelled_job(&job, self.cache_runtime.now_ms());
             } else {
-                self.cache_runtime.planner.completed(
-                    track,
-                    &signature,
+                self.cache_runtime.planner.completed_job(
+                    &job,
                     &result.as_ref().map(|_| ()).map_err(Clone::clone),
                     self.cache_runtime.now_ms(),
                 );
@@ -439,32 +555,52 @@ impl App {
         let safe = project == self.ui.project.id
             && !self.closing
             && self.close_request.is_none()
-            && self
-                .ui
-                .project
-                .find_track(track)
-                .is_some_and(|t| self.ui.project.render_signature(t) == signature)
+            && self.job_signature(track, region).as_deref() == Some(signature.as_str())
             && (!auto || !cancelled && self.auto_track_safe(track) && !self.cache_busy());
         match (result, record) {
-            (Ok(length_beats), Some(record)) if safe => {
+            (Ok(end_or_length_beats), Some(record)) if safe => {
                 if !auto {
                     self.ui.checkpoint();
                 }
                 if let Some(target) = self.ui.project.find_track_mut(track) {
-                    target.render_cache = Some(TrackRenderCache {
-                        path: record.path.to_string_lossy().into_owned(),
-                        signature,
-                        length_beats,
-                        storage: record.storage,
-                    });
+                    if let Some(meta) = region {
+                        target.render_cache = None;
+                        target.region_caches.retain(|rc| {
+                            !(rc.kind == meta.kind && rc.region_id == meta.region_id)
+                        });
+                        target
+                            .region_caches
+                            .push(noctave_lab::model::RegionRenderCache {
+                                id: Uuid::new_v4(),
+                                kind: meta.kind,
+                                region_id: meta.region_id,
+                                path: record.path.to_string_lossy().into_owned(),
+                                signature,
+                                start_beat: meta.start_beat,
+                                end_beat: meta.end_beat,
+                                render_end_beat: end_or_length_beats,
+                                storage: record.storage,
+                            });
+                    } else {
+                        target.render_cache = Some(TrackRenderCache {
+                            path: record.path.to_string_lossy().into_owned(),
+                            signature,
+                            length_beats: end_or_length_beats,
+                            storage: record.storage,
+                        });
+                        target.region_caches.clear();
+                    }
                 }
                 // Auto cache is derived runtime state, not an editorial Undo step.
                 if !auto {
                     self.ui.project_changed();
                 }
                 self.sync_needed = true;
-                self.cache_runtime.status =
-                    "Cached playback ready; MIDI and instrument state preserved.".into();
+                self.cache_runtime.status = if region.is_some() {
+                    "Cached region ready; untouched regions and MIDI preserved.".into()
+                } else {
+                    "Cached playback ready; MIDI and instrument state preserved.".into()
+                };
                 if !auto {
                     self.message = self.cache_runtime.status.clone();
                 }
@@ -480,6 +616,11 @@ impl App {
                     "Render cancelled or source changed; instrument remains live.".into()
             }
         }
+        self.cache_runtime.planner.observe(
+            &self.ui.project,
+            self.ui.selected_track,
+            self.cache_runtime.now_ms(),
+        );
     }
     fn maintenance_worker(
         &mut self,
@@ -500,13 +641,18 @@ impl App {
         self.cache_runtime.inspected = true;
         let dir = self.directory.clone();
         let session = self.cache_runtime.session;
-        let refs: Vec<_> = self
+        let mut refs: Vec<_> = self
             .ui
             .project
             .tracks
             .iter()
             .filter_map(|t| t.render_cache.as_ref().map(|c| (t.id, c.path.clone())))
             .collect();
+        for t in &self.ui.project.tracks {
+            for rc in &t.region_caches {
+                refs.push((t.id, rc.path.clone()));
+            }
+        }
         self.cache_runtime.status = "Checking generated cache ownership and recovery…".into();
         self.maintenance_worker(move || {
             let store = if dir.join(".noctave-cache").exists() {
@@ -567,7 +713,7 @@ impl App {
             self.cache_runtime.pending_save = Some(path);
             return true;
         }
-        let refs: Vec<_> = self
+        let mut refs: Vec<_> = self
             .ui
             .project
             .tracks
@@ -582,6 +728,21 @@ impl App {
                     .map(|c| (t.id, c.path.clone()))
             })
             .collect();
+        for t in &self.ui.project.tracks {
+            for rc in &t.region_caches {
+                if rc.storage == cache::CacheStorage::Session
+                    && self.ui.project.region_render_signature(
+                        t,
+                        rc.kind,
+                        rc.region_id,
+                        rc.start_beat,
+                        rc.end_beat,
+                    ) == rc.signature
+                {
+                    refs.push((t.id, rc.path.clone()));
+                }
+            }
+        }
         if refs.is_empty() {
             return false;
         }
@@ -623,11 +784,16 @@ impl App {
                 previous,
             }) => {
                 for (id, path) in missing {
-                    if let Some(t) = self.ui.project.find_track_mut(id)
-                        && t.render_cache.as_ref().is_some_and(|c| c.path == path)
-                    {
-                        t.render_cache = None;
-                        self.sync_needed = true;
+                    if let Some(t) = self.ui.project.find_track_mut(id) {
+                        if t.render_cache.as_ref().is_some_and(|c| c.path == path) {
+                            t.render_cache = None;
+                            self.sync_needed = true;
+                        }
+                        let before = t.region_caches.len();
+                        t.region_caches.retain(|rc| rc.path != path);
+                        if t.region_caches.len() != before {
+                            self.sync_needed = true;
+                        }
                     }
                 }
                 self.cache_runtime.usage = usage;
@@ -659,13 +825,20 @@ impl App {
                     return;
                 }
                 for (id, original, record) in updates {
-                    if let Some(t) = self.ui.project.find_track_mut(id)
-                        && let Some(c) = &mut t.render_cache
-                        && c.path == original
-                        && c.signature == record.signature
-                    {
-                        c.path = record.path.to_string_lossy().into_owned();
-                        c.storage = cache::CacheStorage::Persistent;
+                    if let Some(t) = self.ui.project.find_track_mut(id) {
+                        if let Some(c) = &mut t.render_cache
+                            && c.path == original
+                            && c.signature == record.signature
+                        {
+                            c.path = record.path.to_string_lossy().into_owned();
+                            c.storage = cache::CacheStorage::Persistent;
+                        }
+                        for rc in &mut t.region_caches {
+                            if rc.path == original && rc.signature == record.signature {
+                                rc.path = record.path.to_string_lossy().into_owned();
+                                rc.storage = cache::CacheStorage::Persistent;
+                            }
+                        }
                     }
                 }
                 self.cache_runtime.usage = usage;
@@ -727,6 +900,36 @@ impl App {
         false
     }
     pub(super) fn cache_status(&self) -> noctave_lab::ui::UiCacheStatus {
+        let mut region_summaries = HashMap::new();
+        for t in self
+            .ui
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Midi)
+        {
+            if self.ui.project.cache_settings.granularity != cache::CacheGranularity::Track
+                && let Some((frozen_count, total_count)) =
+                    self.cache_runtime.planner.region_summary(t.id)
+                && total_count > 0
+            {
+                let noun = if self.ui.project.cache_settings.granularity
+                    == cache::CacheGranularity::Section
+                {
+                    "sections"
+                } else {
+                    "clips"
+                };
+                region_summaries
+                    .insert(t.id, format!("{frozen_count}/{total_count} {noun} frozen"));
+            } else if !t.region_caches.is_empty() {
+                let valid = self.ui.project.valid_region_caches(t).len();
+                if valid > 0 {
+                    let plural = if valid == 1 { "" } else { "s" };
+                    region_summaries.insert(t.id, format!("{valid} region{plural} frozen"));
+                }
+            }
+        }
         noctave_lab::ui::UiCacheStatus {
             status: self.cache_runtime.status.clone(),
             used_bytes: self.cache_runtime.usage.0,
@@ -750,6 +953,7 @@ impl App {
                     (t.id, state)
                 })
                 .collect(),
+            region_summaries,
         }
     }
 }

@@ -533,6 +533,7 @@ pub enum EngineEvent {
         reference: crate::model::PluginRef,
         state: Vec<u8>,
     },
+    LoopbackMeasured(Result<crate::recording_timing::LoopbackMeasurement, String>),
 }
 enum Command {
     Effect(effect_control::EffectCommand),
@@ -586,6 +587,8 @@ enum Command {
     Record(Uuid, PathBuf, f64),
     StopRecord(std::time::Instant),
     MidiRecordingTracks(HashSet<Uuid>),
+    StartLoopbackTest,
+    CancelLoopbackTest,
     Barrier(Sender<()>),
     #[cfg(feature = "ui-screenshot")]
     StallForValidation(Duration),
@@ -1857,6 +1860,17 @@ impl Engine {
         })
     }
     /// An asynchronous barrier keeps close handling responsive while recording finalizes.
+    pub fn start_loopback_test(&self) -> Result<(), String> {
+        if self._input.is_none() || self.shared.input_channels.load(Ordering::Relaxed) == 0 {
+            return Err("No active audio input device; connect or enable a loopback input first.".into());
+        }
+        self.commands
+            .send(Command::StartLoopbackTest)
+            .map_err(|error| error.to_string())
+    }
+    pub fn cancel_loopback_test(&self) {
+        let _ = self.commands.send(Command::CancelLoopbackTest);
+    }
     pub fn barrier(&self) -> Receiver<()> {
         let (tx, rx) = bounded(1);
         let _ = self.commands.send(Command::Barrier(tx));
@@ -2686,6 +2700,55 @@ impl Renderer {
                 });
             let mut cached = available_cache.clone().filter(|_| !live);
             let mut frozen = cached.is_some();
+            let region_caches = if cached.is_none()
+                && !(live && track.native_instrument.is_none())
+            {
+                project
+                    .valid_region_caches(original_track)
+                    .into_iter()
+                    .filter_map(|rc| {
+                        let path = if Path::new(&rc.path).is_absolute() {
+                            PathBuf::from(&rc.path)
+                        } else {
+                            directory.join(&rc.path)
+                        };
+                        let wave = assets
+                            .get(&path)
+                            .cloned()
+                            .or_else(|| load_wave(&path).ok().map(Arc::new));
+                        wave.map(|wave| (rc.clone(), path, wave))
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let frozen_clip_ids: HashSet<Uuid> = region_caches
+                .iter()
+                .filter(|(rc, _, _)| rc.kind == crate::model::RegionCacheKind::Clip)
+                .map(|(rc, _, _)| rc.region_id)
+                .collect();
+            let frozen_section_ranges: Vec<(f64, f64)> = region_caches
+                .iter()
+                .filter(|(rc, _, _)| rc.kind == crate::model::RegionCacheKind::Section)
+                .map(|(rc, _, _)| (rc.start_beat, rc.end_beat))
+                .collect();
+            let has_unfrozen_midi = track.clips.iter().any(|clip| {
+                if frozen_clip_ids.contains(&clip.id) {
+                    return false;
+                }
+                clip.effective_notes().iter().any(|note| {
+                    if note.velocity <= 0.0 || note.length_beats <= 0.0 {
+                        return false;
+                    }
+                    let abs_start = clip.start_beat + note.start_beat;
+                    !frozen_section_ranges
+                        .iter()
+                        .any(|&(s, e)| abs_start >= s - 1e-9 && abs_start < e - 1e-9)
+                })
+            });
+            if !live && !frozen && !region_caches.is_empty() && !has_unfrozen_midi {
+                frozen = true;
+            }
             let mut previous = if same_project {
                 old.remove(&track.id)
             } else {
@@ -3009,6 +3072,16 @@ impl Renderer {
                     wave,
                 });
             }
+            for (rc, path, wave) in region_caches {
+                used.insert(path.clone());
+                assets.insert(path, wave.clone());
+                rt.audio.push(AudioAsset {
+                    start: rc.start_beat,
+                    end: rc.render_end_beat,
+                    offset_seconds: 0.0,
+                    wave,
+                });
+            }
             for clip in track.clips.iter().filter(|_| !frozen) {
                 match &clip.content {
                     ClipContent::Audio { path, .. } => {
@@ -3043,6 +3116,9 @@ impl Renderer {
                         }
                     }
                     ClipContent::Midi { .. } => {
+                        if frozen_clip_ids.contains(&clip.id) {
+                            continue;
+                        }
                         let sequence_track = original_track
                             .external_drum_rack
                             .as_ref()
@@ -3060,22 +3136,29 @@ impl Renderer {
                             })
                             .unwrap_or(track.id);
                         for note in clip.effective_notes() {
+                            let abs_start = clip.start_beat + note.start_beat;
+                            if frozen_section_ranges
+                                .iter()
+                                .any(|&(s, e)| abs_start >= s - 1e-9 && abs_start < e - 1e-9)
+                            {
+                                continue;
+                            }
                             rt.events.push(MidiEvent {
-                                beat: clip.start_beat + note.start_beat,
+                                beat: abs_start,
                                 note: note.pitch,
                                 velocity: note.velocity,
                                 on: true,
                                 voice_id: next_voice_id,
-                                release_beat: clip.start_beat + note.start_beat + note.length_beats,
+                                release_beat: abs_start + note.length_beats,
                                 sequence_track,
                             });
                             rt.events.push(MidiEvent {
-                                beat: clip.start_beat + note.start_beat + note.length_beats,
+                                beat: abs_start + note.length_beats,
                                 note: note.pitch,
                                 velocity: 0.0,
                                 on: false,
                                 voice_id: next_voice_id,
-                                release_beat: clip.start_beat + note.start_beat + note.length_beats,
+                                release_beat: abs_start + note.length_beats,
                                 sequence_track,
                             });
                             next_voice_id += 1;
@@ -4854,6 +4937,132 @@ fn fail_worker_count_in(
         });
     }
 }
+struct LoopbackProbeSession {
+    probe: Vec<f32>,
+    pre_silence_remaining: usize,
+    emit_offset: usize,
+    reference_play_at: Option<std::time::Instant>,
+    expected_audible_at: Option<std::time::Instant>,
+    captured: Vec<[f32; 2]>,
+    captured_instants: Vec<std::time::Instant>,
+    max_capture_frames: usize,
+    deadline: std::time::Instant,
+}
+
+impl LoopbackProbeSession {
+    fn new(rate: u32) -> Self {
+        let rate = rate.max(8_000);
+        let probe = crate::recording_timing::generate_loopback_probe_pulse(rate);
+        Self {
+            probe,
+            pre_silence_remaining: BLOCK,
+            emit_offset: 0,
+            reference_play_at: None,
+            expected_audible_at: None,
+            captured: Vec::with_capacity(rate as usize),
+            captured_instants: Vec::with_capacity(rate as usize),
+            max_capture_frames: (rate as usize * 3) / 2,
+            deadline: std::time::Instant::now() + Duration::from_millis(2_500),
+        }
+    }
+
+    fn fill_output(
+        &mut self,
+        output: &mut [[f32; 2]],
+        now_before_push: std::time::Instant,
+        queued_before: usize,
+        rate: u32,
+        output_latency_ns: u64,
+    ) {
+        output.fill([0.0; 2]);
+        let mut out_idx = 0usize;
+        if self.pre_silence_remaining > 0 {
+            let take = self.pre_silence_remaining.min(output.len());
+            self.pre_silence_remaining -= take;
+            out_idx += take;
+        }
+        if self.pre_silence_remaining == 0
+            && self.emit_offset < self.probe.len()
+            && out_idx < output.len()
+        {
+            if self.reference_play_at.is_none() {
+                let delay = Duration::from_secs_f64(
+                    (queued_before + out_idx) as f64 / f64::from(rate.max(8_000)),
+                );
+                let play_at = now_before_push + delay;
+                self.reference_play_at = Some(play_at);
+                self.expected_audible_at = Some(play_at + Duration::from_nanos(output_latency_ns));
+            }
+            let rem = output.len() - out_idx;
+            let probe_rem = self.probe.len() - self.emit_offset;
+            let n = rem.min(probe_rem);
+            for i in 0..n {
+                let s = self.probe[self.emit_offset + i];
+                output[out_idx + i] = [s, s];
+            }
+            self.emit_offset += n;
+        }
+    }
+
+    fn push_captured(&mut self, frame: [f32; 2], at: std::time::Instant) {
+        if self.reference_play_at.is_some() && self.captured.len() < self.max_capture_frames {
+            self.captured.push(frame);
+            self.captured_instants.push(at);
+        }
+    }
+
+    fn is_ready_to_finish(&self, now: std::time::Instant, rate: u32) -> bool {
+        if now >= self.deadline {
+            return true;
+        }
+        if self.emit_offset < self.probe.len() {
+            return false;
+        }
+        let Some(audible_at) = self.expected_audible_at else {
+            return false;
+        };
+        if self.captured.len() >= self.max_capture_frames {
+            return true;
+        }
+        let probe_dur = Duration::from_secs_f64(
+            self.probe.len() as f64 / f64::from(rate.max(8_000)),
+        );
+        let capture_until = audible_at + Duration::from_millis(620) + probe_dur;
+        self.captured_instants
+            .last()
+            .is_some_and(|&last| last >= capture_until)
+    }
+
+    fn finish_in_background(self, events: Sender<EngineEvent>, rate: u32) {
+        let (Some(play_at), Some(audible_at)) =
+            (self.reference_play_at, self.expected_audible_at)
+        else {
+            let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                "Loopback test timed out before the calibration pulse could be played.".into(),
+            )));
+            return;
+        };
+        if self.captured.is_empty() {
+            let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                "Timed out waiting for audio input frames during loopback test. Verify your input device is active."
+                    .into(),
+            )));
+            return;
+        }
+        std::thread::spawn(move || {
+            let result = crate::recording_timing::measure_loopback_round_trip(
+                &self.captured,
+                &self.captured_instants,
+                play_at,
+                audible_at,
+                &self.probe,
+                rate,
+            );
+            let _ = events.send(EngineEvent::LoopbackMeasured(result));
+        });
+    }
+}
+
 /// The independent WAV writer receives every accepted capture frame. Monitoring
 /// buffers complete callback periods and interpolates independent clock drift.
 struct InputCapture {
@@ -4879,6 +5088,18 @@ impl InputCapture {
         events: &Sender<EngineEvent>,
         rate: u32,
     ) {
+        self.drain_with_loopback(input, recording, shared, events, rate, None);
+    }
+
+    fn drain_with_loopback(
+        &mut self,
+        input: &mut rtrb::Consumer<CapturedFrame>,
+        recording: &mut Option<Recording>,
+        shared: &Shared,
+        events: &Sender<EngineEvent>,
+        rate: u32,
+        mut loopback: Option<&mut LoopbackProbeSession>,
+    ) {
         let mut samples = [[0.0; 2]; BLOCK];
         let mut timestamps = [std::time::Instant::now(); BLOCK];
         let input_period = shared.input_engine_period.load(Ordering::Relaxed);
@@ -4903,6 +5124,7 @@ impl InputCapture {
         let mut peak = 0.0_f32;
         let mut received = false;
         let direct = shared.direct_monitor.load(Ordering::Relaxed);
+        let loopback_active = loopback.is_some();
         loop {
             let mut count = 0;
             for (index, frame) in samples.iter_mut().enumerate() {
@@ -4921,6 +5143,15 @@ impl InputCapture {
                 break;
             }
             received = true;
+            if let Some(session) = loopback.as_deref_mut() {
+                for index in 0..count {
+                    peak = peak
+                        .max(samples[index][0].abs())
+                        .max(samples[index][1].abs());
+                    session.push_captured(samples[index], timestamps[index]);
+                }
+                continue;
+            }
             if !direct {
                 self.processor.process(&mut samples[..count]);
             }
@@ -4995,21 +5226,23 @@ impl InputCapture {
         if received {
             shared.input_peak.store(peak.to_bits(), Ordering::Relaxed);
         }
-        if !direct || self.wet_monitoring {
-            self.monitor.finish_capture();
-        }
-        if !direct {
-            shared
-                .monitor_buffer_frames
-                .store(self.monitor.len() as u32, Ordering::Relaxed);
-            shared
-                .monitor_rebuffers
-                .store(self.monitor.rebuffers, Ordering::Relaxed);
-            let age = self.monitor.capture_age();
-            shared.input_capture_age_ns.store(
-                age.as_nanos().min(u64::MAX as u128) as u64,
-                Ordering::Relaxed,
-            );
+        if !loopback_active {
+            if !direct || self.wet_monitoring {
+                self.monitor.finish_capture();
+            }
+            if !direct {
+                shared
+                    .monitor_buffer_frames
+                    .store(self.monitor.len() as u32, Ordering::Relaxed);
+                shared
+                    .monitor_rebuffers
+                    .store(self.monitor.rebuffers, Ordering::Relaxed);
+                let age = self.monitor.capture_age();
+                shared.input_capture_age_ns.store(
+                    age.as_nanos().min(u64::MAX as u128) as u64,
+                    Ordering::Relaxed,
+                );
+            }
         }
     }
 }
@@ -5224,6 +5457,20 @@ fn render_worker(
     let mut last_editor_poll = std::time::Instant::now();
     let mut shutdown_requested = false;
     let mut live_project_revision = 0;
+    let mut loopback_probe: Option<LoopbackProbeSession> = None;
+    let supersedes_loopback = |command: &Command| {
+        matches!(
+            command,
+            Command::Play
+                | Command::CountIn(..)
+                | Command::CountInRecordMany { .. }
+                | Command::RecordMany(..)
+                | Command::Preview { .. }
+                | Command::NativePreview(..)
+                | Command::ChordMapPreview(..)
+                | Command::Shutdown
+        )
+    };
     while shared.running.load(Ordering::Relaxed) {
         if preview_finish.is_some_and(|(_, at)| std::time::Instant::now() >= at) {
             let (request, _) = preview_finish.take().unwrap();
@@ -5274,6 +5521,14 @@ fn render_worker(
                 ),
                 other => other,
             };
+            if loopback_probe.is_some()
+                && supersedes_loopback(&command)
+                && loopback_probe.take().is_some()
+            {
+                let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                    "Loopback latency test aborted.".into(),
+                )));
+            }
             if native_preview.is_some() && native_audition::supersedes(&command) {
                 if let Some(mut preview) = native_preview.take() {
                     preview.silence();
@@ -5741,6 +5996,33 @@ fn render_worker(
                         rate,
                     );
                 }
+                Command::StartLoopbackTest => {
+                    if loopback_probe.is_some() {
+                        continue;
+                    }
+                    if recording.is_some()
+                        || renderer.playing
+                        || renderer.count_in.is_some()
+                        || native_preview.is_some()
+                    {
+                        let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                            "Stop transport and recording before running the loopback test.".into(),
+                        )));
+                        continue;
+                    }
+                    if let Some(preview) = &mut chord_map_preview {
+                        preview.panic();
+                    }
+                    while input.pop().is_ok() {}
+                    loopback_probe = Some(LoopbackProbeSession::new(rate));
+                }
+                Command::CancelLoopbackTest => {
+                    if loopback_probe.take().is_some() {
+                        let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                            "Loopback latency test cancelled.".into(),
+                        )));
+                    }
+                }
                 Command::Barrier(done) => {
                     if pending_snapshots > 0
                         || !snapshots.is_empty()
@@ -5969,7 +6251,21 @@ fn render_worker(
         // preserves the input clock and prevents stale microphone monitoring.
         #[cfg(test)]
         let capture_started = std::time::Instant::now();
-        capture.drain(&mut input, &mut recording, &shared, &events, rate);
+        capture.drain_with_loopback(
+            &mut input,
+            &mut recording,
+            &shared,
+            &events,
+            rate,
+            loopback_probe.as_mut(),
+        );
+        if loopback_probe
+            .as_ref()
+            .is_some_and(|session| session.is_ready_to_finish(std::time::Instant::now(), rate))
+            && let Some(session) = loopback_probe.take()
+        {
+            session.finish_in_background(events.clone(), rate);
+        }
         #[cfg(test)]
         {
             let elapsed = capture_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
@@ -6018,7 +6314,8 @@ fn render_worker(
                     .as_ref()
                     .is_some_and(|preview| preview.is_active())
                 || renderer.tracks.iter().any(|track| track.plugin.is_some())
-                || capture.wet_monitoring,
+                || capture.wet_monitoring
+                || loopback_probe.is_some(),
             Ordering::Relaxed,
         );
         let queued = producer.buffer().capacity() - producer.slots();
@@ -6052,7 +6349,8 @@ fn render_worker(
             continue;
         }
         renderer.direct_monitoring = shared.direct_monitor.load(Ordering::Relaxed);
-        if native_preview.is_some()
+        if loopback_probe.is_some()
+            || native_preview.is_some()
             || live_project_revision != shared.monitor_revision.load(Ordering::SeqCst)
             || (renderer.direct_monitoring && !capture.wet_monitoring)
         {
@@ -6085,7 +6383,10 @@ fn render_worker(
             });
         #[cfg(test)]
         let render_started = std::time::Instant::now();
-        let processing_result = if let Some(preview) = &mut native_preview {
+        let processing_result = if loopback_probe.is_some() {
+            output.fill([0.0; 2]);
+            Ok(())
+        } else if let Some(preview) = &mut native_preview {
             preview.renderer.render(&[], &mut output)
         } else {
             renderer.render(&captured, &mut output)
@@ -6137,7 +6438,8 @@ fn render_worker(
                 let _ = events.send(EngineEvent::PreviewFinished { request });
             }
         }
-        if recording.is_some()
+        if loopback_probe.is_some()
+            || recording.is_some()
             || renderer.count_in.is_some()
             || !renderer.midi_recording_tracks.is_empty()
         {
@@ -6193,6 +6495,16 @@ fn render_worker(
                 start_beat: boundary.start_beat,
                 at,
             });
+        }
+        if let Some(session) = &mut loopback_probe {
+            let queued_before = producer.buffer().capacity() - producer.slots();
+            session.fill_output(
+                &mut output,
+                std::time::Instant::now(),
+                queued_before,
+                rate,
+                shared.output_latency_ns.load(Ordering::Relaxed),
+            );
         }
         for frame in output {
             let _ = producer.push(frame);
@@ -6527,6 +6839,42 @@ fn render_track_cache_inner(
     rate: u32,
     cancelled: Option<&AtomicBool>,
 ) -> Result<(), String> {
+    let source = prepare_frozen_cache_source(project)?;
+    // Protect the original cached asset too, before returning to source rendering.
+    protect_render_destination(project, directory, destination)?;
+    render_wave_file(&source, directory, destination, rate, true, cancelled)
+}
+
+/// Render a frozen clip or section region `[start_beat, end_beat]` starting cleanly
+/// at `start_beat` into `destination`, returning `render_end_beat` (including effect tail).
+pub fn render_region_cache_with_cancel(
+    project: &Project,
+    directory: &Path,
+    destination: &Path,
+    start_beat: f64,
+    end_beat: f64,
+    rate: u32,
+    cancelled: &AtomicBool,
+) -> Result<f64, String> {
+    if !start_beat.is_finite() || !end_beat.is_finite() || start_beat < 0.0 || end_beat <= start_beat
+    {
+        return Err("Region cache rendering requires a valid [start, end) beat range".into());
+    }
+    let source = prepare_frozen_cache_source(project)?;
+    protect_render_destination(project, directory, destination)?;
+    render_wave_file_inner_range(
+        &source,
+        directory,
+        destination,
+        rate,
+        true,
+        Some(cancelled),
+        false,
+        Some((start_beat, end_beat)),
+    )
+}
+
+fn prepare_frozen_cache_source(project: &Project) -> Result<Project, String> {
     let shared_source = project.tracks.iter().find(|track| {
         crate::external_drum_rack::is_mt_track(track)
             && track
@@ -6599,9 +6947,8 @@ fn render_track_cache_inner(
     track.solo = false;
     track.effects.clear();
     track.render_cache = None;
-    // Protect the original cached asset too, before returning to source rendering.
-    protect_render_destination(project, directory, destination)?;
-    render_wave_file(&source, directory, destination, rate, true, cancelled)
+    track.region_caches.clear();
+    Ok(source)
 }
 
 fn protect_render_destination(
@@ -6623,6 +6970,18 @@ fn protect_render_destination(
             if source.canonicalize().ok().as_ref() == Some(&dest) {
                 return Err(
                     "Export cannot overwrite a track cache; choose a different file".into(),
+                );
+            }
+        }
+        for rc in project.tracks.iter().flat_map(|t| &t.region_caches) {
+            let source = if Path::new(&rc.path).is_absolute() {
+                PathBuf::from(&rc.path)
+            } else {
+                directory.join(&rc.path)
+            };
+            if source.canonicalize().ok().as_ref() == Some(&dest) {
+                return Err(
+                    "Export cannot overwrite a track region cache; choose a different file".into(),
                 );
             }
         }
@@ -6736,6 +7095,30 @@ fn render_wave_file_inner(
     cancelled: Option<&AtomicBool>,
     high_quality: bool,
 ) -> Result<(), String> {
+    render_wave_file_inner_range(
+        project,
+        directory,
+        destination,
+        rate,
+        float_cache,
+        cancelled,
+        high_quality,
+        None,
+    )
+    .map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_wave_file_inner_range(
+    project: &Project,
+    directory: &Path,
+    destination: &Path,
+    rate: u32,
+    float_cache: bool,
+    cancelled: Option<&AtomicBool>,
+    high_quality: bool,
+    range_beats: Option<(f64, f64)>,
+) -> Result<f64, String> {
     let check_cancel = || {
         if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
             Err("Audio render cancelled; existing destination and sources preserved".to_string())
@@ -6779,7 +7162,7 @@ fn render_wave_file_inner(
                 && !shared_lanes.contains(&track.id)
                 && track.kind == TrackKind::Midi
                 && !track.has_instrument()
-                && track.render_cache.is_some()
+                && (track.render_cache.is_some() || !track.region_caches.is_empty())
                 && track
                     .clips
                     .iter()
@@ -6791,10 +7174,11 @@ fn render_wave_file_inner(
                 ));
             }
             track.render_cache = None;
+            track.region_caches.clear();
         }
     }
     let source_end = project.playback_clip_end_beats();
-    if source_end <= 0.0 {
+    if range_beats.is_none() && source_end <= 0.0 {
         return Err("There are no clips to export".into());
     }
     let render_rate = if high_quality {
@@ -6813,6 +7197,10 @@ fn render_wave_file_inner(
         offset: 0,
         nonfinite_master: false,
     }));
+    let start_beat = range_beats.map_or(0.0, |(start, _)| start.max(0.0));
+    if start_beat > 0.0 {
+        renderer.seek(start_beat);
+    }
     renderer.play();
     let latency = renderer.max_latency;
     let cached_end = renderer
@@ -6822,11 +7210,23 @@ fn render_wave_file_inner(
         .flat_map(|track| &track.audio)
         .map(|asset| asset.end)
         .fold(0.0_f64, f64::max);
-    let end = source_end.max(cached_end);
+    let end = range_beats.map_or_else(
+        || source_end.max(cached_end),
+        |(_, range_end)| range_end.max(cached_end),
+    );
     // Track effects follow instruments and master effects follow their tails;
     // serial tails add instead of truncating a delayed reverb at the first one.
     let tail = effect_render_tail_frames(&renderer);
-    let audio_frames = (project.seconds_at_beat(end) * render_rate as f64).ceil() as usize + tail;
+    let start_seconds = if start_beat > 0.0 {
+        project.seconds_at_beat(start_beat)
+    } else {
+        0.0
+    };
+    let body_seconds = (project.seconds_at_beat(end) - start_seconds).max(0.0);
+    let audio_frames = (body_seconds * render_rate as f64).ceil() as usize + tail;
+    let render_end_beat = project
+        .beat_at_seconds(start_seconds + audio_frames as f64 / render_rate as f64)
+        .max(end);
     let output_frames = if high_quality {
         audio_frames.div_ceil(2)
     } else {
@@ -6914,7 +7314,7 @@ fn render_wave_file_inner(
     if result.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
-    result
+    result.map(|()| render_end_beat)
 }
 
 struct ExportDecimator {
@@ -12248,5 +12648,221 @@ mod tests {
         let dry_r = pre_fx.iter().fold(0.0_f32, |m, f| m.max(f[1].abs()));
         let wet_r = wet_fx.iter().fold(0.0_f32, |m, f| m.max(f[1].abs()));
         assert!(wet_r > dry_r * 1.8, "expected +12 dB FXMix wet boost after beat 2: dry={dry_r}, wet={wet_r}");
+    }
+
+    #[test]
+    fn renderer_plays_mixed_frozen_region_cache_and_live_midi_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut project, track_id) = native_synth_project(0.0, 1.0);
+        let clip1_id = project.tracks[0].clips[0].id;
+        // Second MIDI clip at beat 2..3 (will remain live while clip1 at 0..1 is frozen,
+        // and also verify offline region render works at start_beat = 2.0 > 0).
+        let mut clip2 = project.tracks[0].clips[0].clone();
+        clip2.id = Uuid::new_v4();
+        clip2.start_beat = 2.0;
+        clip2.length_beats = 1.0;
+        let clip2_id = clip2.id;
+        project.tracks[0].clips.push(clip2);
+
+        let sliced1 = project
+            .slice_project_for_region(
+                track_id,
+                crate::model::RegionCacheKind::Clip,
+                clip1_id,
+                0.0,
+                1.0,
+            )
+            .unwrap();
+        let wav1_rel = format!("cache/{clip1_id}.wav");
+        let wav1_path = dir.path().join(&wav1_rel);
+        std::fs::create_dir_all(wav1_path.parent().unwrap()).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let render_end1 = render_region_cache_with_cancel(
+            &sliced1,
+            dir.path(),
+            &wav1_path,
+            0.0,
+            1.0,
+            8_000,
+            &cancelled,
+        )
+        .unwrap();
+        assert!(render_end1 >= 1.0);
+
+        let sig1 = project.region_render_signature(
+            project.find_track(track_id).unwrap(),
+            crate::model::RegionCacheKind::Clip,
+            clip1_id,
+            0.0,
+            1.0,
+        );
+        project.tracks[0]
+            .region_caches
+            .push(crate::model::RegionRenderCache {
+                id: Uuid::new_v4(),
+                kind: crate::model::RegionCacheKind::Clip,
+                region_id: clip1_id,
+                path: wav1_rel,
+                signature: sig1,
+                start_beat: 0.0,
+                end_beat: 1.0,
+                render_end_beat: render_end1,
+                storage: crate::cache::CacheStorage::Persistent,
+            });
+
+        // Mixed state: clip1 frozen audio + clip2 live MIDI events only.
+        let mut renderer = Renderer::new(project.clone(), dir.path(), 8_000).unwrap();
+        assert!(!renderer.tracks[0].frozen);
+        assert_eq!(renderer.tracks[0].audio.len(), 1);
+        assert!(
+            renderer.tracks[0]
+                .events
+                .iter()
+                .all(|ev| ev.beat >= 2.0 - 1e-9),
+            "Frozen clip1 MIDI notes must not retrigger live"
+        );
+        renderer.play();
+        let mut out0 = vec![[0.0; 2]; 2_000];
+        renderer.render(&[], &mut out0).unwrap();
+        assert!(has_native_audio(&out0), "Frozen region cache at 0..1 must play");
+
+        // Now freeze clip2 at start_beat = 2.0 too -> offline seek must start audio right at WAV start.
+        let sliced2 = project
+            .slice_project_for_region(
+                track_id,
+                crate::model::RegionCacheKind::Clip,
+                clip2_id,
+                2.0,
+                3.0,
+            )
+            .unwrap();
+        let wav2_rel = format!("cache/{clip2_id}.wav");
+        let wav2_path = dir.path().join(&wav2_rel);
+        let render_end2 = render_region_cache_with_cancel(
+            &sliced2,
+            dir.path(),
+            &wav2_path,
+            2.0,
+            3.0,
+            8_000,
+            &cancelled,
+        )
+        .unwrap();
+        assert!(render_end2 >= 3.0);
+        let wave2 = load_wave(&wav2_path).unwrap();
+        assert!(
+            has_native_audio(&wave2.samples[..2_000]),
+            "Region cache starting at beat 2.0 must place beat 2.0 audio at frame 0 of WAV"
+        );
+        let sig2 = project.region_render_signature(
+            project.find_track(track_id).unwrap(),
+            crate::model::RegionCacheKind::Clip,
+            clip2_id,
+            2.0,
+            3.0,
+        );
+        project.tracks[0]
+            .region_caches
+            .push(crate::model::RegionRenderCache {
+                id: Uuid::new_v4(),
+                kind: crate::model::RegionCacheKind::Clip,
+                region_id: clip2_id,
+                path: wav2_rel,
+                signature: sig2,
+                start_beat: 2.0,
+                end_beat: 3.0,
+                render_end_beat: render_end2,
+                storage: crate::cache::CacheStorage::Persistent,
+            });
+        // When every clip is covered by valid region caches, Renderer marks the track frozen,
+        // skips instantiating the live instrument (saving RAM/CPU), and schedules zero MIDI events.
+        let mut fully_frozen = Renderer::new(project, dir.path(), 8_000).unwrap();
+        assert!(fully_frozen.tracks[0].frozen);
+        assert!(fully_frozen.tracks[0].synth.is_none());
+        assert!(fully_frozen.tracks[0].events.is_empty());
+        fully_frozen.seek(2.0);
+        fully_frozen.play();
+        let mut out2 = vec![[0.0; 2]; 2_000];
+        fully_frozen.render(&[], &mut out2).unwrap();
+        assert!(has_native_audio(&out2));
+    }
+
+    #[test]
+    fn render_worker_loopback_test_measures_delay_and_emits_event() {
+        use std::collections::VecDeque;
+
+        let rate = 16_000_u32;
+        let shared = Arc::new(Shared::default());
+        shared.running.store(true, Ordering::Relaxed);
+        shared.output_latency_ns.store(4_000_000, Ordering::Relaxed);
+        shared
+            .output_target_frames
+            .store(BLOCK as u32, Ordering::Relaxed);
+        let (commands, receiver) = unbounded();
+        let (events, event_receiver) = unbounded();
+        let (mut producer, mut consumer) = RingBuffer::new(BLOCK * 32);
+        let (mut input_producer, input) = RingBuffer::new(rate as usize * 2);
+        let worker_shared = shared.clone();
+        let worker = thread::spawn(move || {
+            render_worker(receiver, events, worker_shared, &mut producer, input, rate);
+        });
+
+        commands.send(Command::StartLoopbackTest).unwrap();
+
+        let started = std::time::Instant::now();
+        let deadline = started + Duration::from_secs(5);
+        let mut consumed_total = 0usize;
+        let mut scheduled_loopback: VecDeque<(std::time::Instant, [f32; 2])> = VecDeque::new();
+        let mut measured = None;
+
+        while std::time::Instant::now() < deadline && measured.is_none() {
+            let now = std::time::Instant::now();
+            let due_frames = (now.duration_since(started).as_secs_f64() * f64::from(rate)) as usize;
+            while consumed_total < due_frames {
+                let Ok(frame) = consumer.pop() else {
+                    break;
+                };
+                consumed_total += 1;
+                // Simulate 18 ms true round-trip = 4 ms reported DAC + 14 ms residual uncompensated.
+                scheduled_loopback.push_back((now + Duration::from_millis(18), frame));
+            }
+            while let Some(&(ts, _)) = scheduled_loopback.front() {
+                if ts <= now {
+                    let (ts, frame) = scheduled_loopback.pop_front().unwrap();
+                    let _ = input_producer.push(CapturedFrame {
+                        source_key: 0,
+                        samples: frame,
+                        at: ts,
+                    });
+                } else {
+                    break;
+                }
+            }
+            while let Ok(event) = event_receiver.try_recv() {
+                if let EngineEvent::LoopbackMeasured(res) = event {
+                    measured = Some(res);
+                }
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        shared.running.store(false, Ordering::Relaxed);
+        assert!(finish_worker(worker, Duration::from_secs(2)));
+
+        let result = measured
+            .expect("Expected LoopbackMeasured event before timeout")
+            .expect("Loopback probe measurement should succeed");
+        assert!(
+            (result.total_round_trip_ms - 18.0).abs() < 4.5,
+            "expected ~18 ms RT, got {:.2} ms",
+            result.total_round_trip_ms
+        );
+        assert!(
+            (result.recommended_offset_ms - 14.0).abs() < 4.5,
+            "expected ~+14 ms offset, got {:.2} ms",
+            result.recommended_offset_ms
+        );
+        assert!(result.peak_correlation > 0.7);
+        assert!(result.snr_db > 12.0);
     }
 }

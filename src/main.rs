@@ -99,6 +99,7 @@ enum JobResult {
         project: Uuid,
         track: Uuid,
         signature: String,
+        region: Option<cache_app::RegionJobMeta>,
         auto: bool,
         cancelled: bool,
         record: Option<cache::OwnedCacheRecord>,
@@ -124,7 +125,7 @@ enum SnapshotAction {
     Export(PathBuf),
     ExportBundle(PathBuf, export::ExportKind, export::ExportOptions),
     Recovery(PathBuf),
-    Freeze(Uuid),
+    Freeze(Uuid, Option<cache_app::RegionJobMeta>),
     Mix,
     AutoMix,
     AutoMixPreview(Option<usize>),
@@ -135,7 +136,11 @@ enum SnapshotAction {
     MasterPreview(Option<usize>, Vec<usize>),
     MasterApply(usize, Vec<usize>),
     CancelledMix,
-    AutoFreeze { track: Uuid, signature: String },
+    AutoFreeze {
+        track: Uuid,
+        signature: String,
+        region: Option<cache_app::RegionJobMeta>,
+    },
     CloseCheck,
 }
 struct MidiTake {
@@ -447,6 +452,8 @@ struct App {
     pending_recording: Option<recording_count_in::PendingRecording>,
     audio_recording_batch: Option<AudioRecordingBatch>,
     saved_loop: Option<[f64; 2]>,
+    loopback_running: bool,
+    loopback_result: Option<Result<noctave_lab::recording_timing::LoopbackMeasurement, String>>,
     snapshot: Option<SnapshotAction>,
     after_save: Option<UiAction>,
     last_autosave: Instant,
@@ -675,6 +682,8 @@ impl App {
             pending_recording: None,
             audio_recording_batch: None,
             saved_loop: None,
+            loopback_running: false,
+            loopback_result: None,
             snapshot: None,
             after_save: None,
             last_autosave: Instant::now(),
@@ -2361,8 +2370,74 @@ impl App {
             });
         });
     }
-    fn freeze_track(&mut self, id: Uuid) {
-        self.start_cache_render(id, false);
+    fn request_freeze(&mut self, track: Uuid, region: Option<cache_app::RegionJobMeta>) {
+        if !self.takes.is_empty()
+            || self
+                .engine
+                .as_ref()
+                .is_some_and(|engine| engine.status().recording)
+        {
+            self.message = "End the current take before freezing an instrument".into();
+            return;
+        }
+        if self.snapshot.is_some()
+            || self.cache_runtime.maintenance
+            || !self.freezing.is_empty()
+        {
+            self.message = "Wait for the current state snapshot or cache worker".into();
+            return;
+        }
+        self.sync();
+        if let Some(engine) = &self.engine {
+            self.snapshot = Some(SnapshotAction::Freeze(track, region));
+            engine.close_editor(track);
+            self.cache_runtime.open_editors.remove(&track);
+            engine.request_states();
+        } else {
+            self.start_cache_render_region(track, region, false);
+        }
+    }
+    fn apply_loopback_measurement(
+        &mut self,
+        result: Result<noctave_lab::recording_timing::LoopbackMeasurement, String>,
+    ) {
+        self.loopback_running = false;
+        match result {
+            Ok(measurement) => {
+                if let Err(error) =
+                    noctave_lab::recording_timing::validate_offset(measurement.recommended_offset_ms)
+                {
+                    self.message = error.clone();
+                    self.loopback_result = Some(Err(error));
+                    return;
+                }
+                self.settings.recording_offset_ms = measurement.recommended_offset_ms;
+                match std::fs::write(
+                    self.config_path("audio-settings.json"),
+                    serde_json::to_vec_pretty(&self.settings).unwrap_or_default(),
+                ) {
+                    Ok(()) => {
+                        self.message = format!(
+                            "Loopback calibrated: RT {:.1} ms, Offset {:+.1} ms ({}, corr {:.2})",
+                            measurement.total_round_trip_ms,
+                            measurement.recommended_offset_ms,
+                            measurement.channel_label,
+                            measurement.peak_correlation
+                        );
+                    }
+                    Err(error) => {
+                        self.message = format!(
+                            "Loopback calibrated for this session; cannot save settings: {error}"
+                        );
+                    }
+                }
+                self.loopback_result = Some(Ok(measurement));
+            }
+            Err(error) => {
+                self.message = error.clone();
+                self.loopback_result = Some(Err(error));
+            }
+        }
     }
     fn assign_instrument(&mut self, track: Uuid, plugin: model::PluginRef) {
         self.release_track_notes(track);
@@ -3192,7 +3267,7 @@ impl App {
                     return;
                 }
                 if self.freezing.contains(&track)
-                    || matches!(&self.snapshot,Some(SnapshotAction::Freeze(id)) if *id==track)
+                    || matches!(&self.snapshot, Some(SnapshotAction::Freeze(id, _)) if *id == track)
                 {
                     self.message =
                         "Finish the track render before opening its instrument editor".into();
@@ -3202,11 +3277,12 @@ impl App {
                     .ui
                     .project
                     .find_track(track)
-                    .is_some_and(|t| t.render_cache.is_some())
+                    .is_some_and(|t| t.render_cache.is_some() || !t.region_caches.is_empty())
                 {
                     self.ui.checkpoint();
                     if let Some(target) = self.ui.project.find_track_mut(track) {
                         target.render_cache = None;
+                        target.region_caches.clear();
                     }
                     self.ui.project_changed();
                     self.sync();
@@ -3664,40 +3740,98 @@ impl App {
                 };
             }
             UiAction::FreezeTrack { track } => {
-                if !self.takes.is_empty()
-                    || self
-                        .engine
-                        .as_ref()
-                        .is_some_and(|engine| engine.status().recording)
-                {
-                    self.message = "End the current take before freezing an instrument".into();
-                    return;
-                }
-                if self.snapshot.is_some()
-                    || self.cache_runtime.maintenance
-                    || !self.freezing.is_empty()
-                {
-                    self.message = "Wait for the current state snapshot or cache worker".into();
-                    return;
-                }
-                self.sync();
-                if let Some(engine) = &self.engine {
-                    self.snapshot = Some(SnapshotAction::Freeze(track));
-                    engine.close_editor(track);
-                    self.cache_runtime.open_editors.remove(&track);
-                    engine.request_states();
-                } else {
-                    self.freeze_track(track);
-                }
+                self.request_freeze(track, None);
             }
             UiAction::UnfreezeTrack { track } => {
                 self.ui.checkpoint();
                 if let Some(target) = self.ui.project.find_track_mut(track) {
                     target.render_cache = None;
+                    target.region_caches.clear();
                     target.auto_freeze_allowed = false;
                     self.ui.project_changed();
                     self.sync_needed = true;
                     self.message = "Original instrument and MIDI restored".into();
+                }
+            }
+            UiAction::FreezeRegion {
+                track,
+                kind,
+                region_id,
+                start_beat,
+                end_beat,
+            } => {
+                self.request_freeze(
+                    track,
+                    Some(cache_app::RegionJobMeta {
+                        kind,
+                        region_id,
+                        start_beat,
+                        end_beat,
+                    }),
+                );
+            }
+            UiAction::UnfreezeRegion { track, region_id } => {
+                self.ui.checkpoint();
+                if let Some(target) = self.ui.project.find_track_mut(track) {
+                    target
+                        .region_caches
+                        .retain(|rc| rc.region_id != region_id);
+                    target.auto_freeze_allowed = false;
+                    self.ui.project_changed();
+                    self.sync_needed = true;
+                    self.message = "Frozen region removed; original MIDI and instrument restored"
+                        .into();
+                }
+            }
+            UiAction::RunLoopbackTest => {
+                if self.loopback_running {
+                    return;
+                }
+                if self.pending_recording.is_some()
+                    || self.audio_recording_batch.is_some()
+                    || !self.takes.is_empty()
+                    || self
+                        .engine
+                        .as_ref()
+                        .is_some_and(|e| {
+                            let st = e.status();
+                            st.recording || st.playing
+                        })
+                {
+                    let msg =
+                        "Stop playback and recording before measuring loopback latency".to_owned();
+                    self.message = msg.clone();
+                    self.loopback_result = Some(Err(msg));
+                    return;
+                }
+                if let Some(engine) = &self.engine {
+                    match engine.start_loopback_test() {
+                        Ok(()) => {
+                            self.loopback_running = true;
+                            self.loopback_result = None;
+                            self.message =
+                                "Playing loopback probe pulse… Connect output to input with a loopback cable."
+                                    .into();
+                        }
+                        Err(error) => {
+                            self.loopback_running = false;
+                            self.loopback_result = Some(Err(error.clone()));
+                            self.message = error;
+                        }
+                    }
+                } else {
+                    let msg = "No active audio engine for loopback calibration.".to_owned();
+                    self.message = msg.clone();
+                    self.loopback_result = Some(Err(msg));
+                }
+            }
+            UiAction::CancelLoopbackTest => {
+                if self.loopback_running {
+                    if let Some(engine) = &self.engine {
+                        engine.cancel_loopback_test();
+                    }
+                    self.loopback_running = false;
+                    self.message = "Cancelling loopback latency test…".into();
                 }
             }
             UiAction::ScanPluginFolder => {
@@ -3730,6 +3864,7 @@ impl App {
         for event in events {
             match event {
                 EngineEvent::Message(message) => self.message = message,
+                EngineEvent::LoopbackMeasured(result) => self.apply_loopback_measurement(result),
                 EngineEvent::PreviewFinished { request } => {
                     self.finish_idea_preview(request);
                 }
@@ -3906,7 +4041,9 @@ impl App {
                                         self.message = e
                                     }
                                 }
-                                SnapshotAction::Freeze(track) => self.freeze_track(track),
+                                SnapshotAction::Freeze(track, region) => {
+                                    self.start_cache_render_region(track, region, false)
+                                }
                                 SnapshotAction::AutoMix => {
                                     self.ui.set_auto_mix_pending(false);
                                     self.generate_auto_mix();
@@ -3929,9 +4066,11 @@ impl App {
                                     self.apply_mix(&selected);
                                 }
                                 SnapshotAction::CancelledMix => {}
-                                SnapshotAction::AutoFreeze { track, signature } => {
-                                    self.finish_auto_snapshot(track, &signature)
-                                }
+                                SnapshotAction::AutoFreeze {
+                                    track,
+                                    signature,
+                                    region,
+                                } => self.finish_auto_snapshot(track, &signature, region),
                                 SnapshotAction::CloseCheck => self.resolve_close_check(),
                             }
                         }
@@ -3973,10 +4112,13 @@ impl App {
                             )));
                         }
                         self.last_snapshot_error = Some(e.clone());
-                        if let Some(SnapshotAction::AutoFreeze { track, signature }) =
-                            &self.snapshot
+                        if let Some(SnapshotAction::AutoFreeze {
+                            track,
+                            signature,
+                            region,
+                        }) = &self.snapshot
                         {
-                            self.fail_auto_snapshot(*track, &signature.clone(), &e);
+                            self.fail_auto_snapshot(*track, &signature.clone(), *region, &e);
                         }
                         if matches!(self.snapshot, Some(SnapshotAction::CloseCheck))
                             && self.close_check_pending
@@ -4062,6 +4204,7 @@ impl App {
                     project,
                     track,
                     signature,
+                    region,
                     auto,
                     cancelled,
                     record,
@@ -4069,7 +4212,8 @@ impl App {
                     result,
                 } => {
                     self.finish_cache_render(
-                        session, project, track, signature, auto, cancelled, record, usage, result,
+                        session, project, track, signature, region, auto, cancelled, record, usage,
+                        result,
                     );
                 }
                 JobResult::CacheMaintenance { session, result } => {
@@ -4474,6 +4618,8 @@ impl eframe::App for App {
                 source: preview.source,
                 mode: preview.mode,
             }),
+            loopback_running: self.loopback_running,
+            loopback_result: self.loopback_result.clone(),
         };
         #[cfg(feature = "ui-screenshot")]
         let view = if std::env::var_os("DAW_SCREENSHOT_OFFLINE").is_some()
@@ -5021,6 +5167,40 @@ mod tests {
     }
 
     #[test]
+    fn loopback_measurement_auto_applies_valid_offset_and_preserves_on_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = offline_app(directory.path());
+        app.runtime_root = directory.path().to_owned();
+        app.loopback_running = true;
+
+        app.apply_loopback_measurement(Ok(
+            noctave_lab::recording_timing::LoopbackMeasurement {
+                total_round_trip_ms: 21.4,
+                recommended_offset_ms: 14.2,
+                peak_correlation: 0.96,
+                snr_db: 28.0,
+                channel_label: "Input L",
+                sample_rate: 48_000,
+            },
+        ));
+        assert!(!app.loopback_running);
+        assert_eq!(app.settings.recording_offset_ms, 14.2);
+        let saved: AudioSettings = serde_json::from_slice(
+            &std::fs::read(app.config_path("audio-settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved.recording_offset_ms, 14.2);
+        assert!(matches!(app.loopback_result, Some(Ok(_))));
+
+        // Failed loopback test must leave the calibrated offset intact.
+        app.loopback_running = true;
+        app.apply_loopback_measurement(Err("No loopback signal detected".into()));
+        assert!(!app.loopback_running);
+        assert_eq!(app.settings.recording_offset_ms, 14.2);
+        assert!(matches!(app.loopback_result, Some(Err(_))));
+    }
+
+    #[test]
     fn automatic_recording_preference_preserves_racks_and_locks_pending_take() {
         use noctave_lab::effects::{AudioEffect, EffectKind};
         let directory = tempfile::tempdir().unwrap();
@@ -5143,6 +5323,8 @@ mod tests {
             pending_recording: None,
             audio_recording_batch: None,
             saved_loop: None,
+            loopback_running: false,
+            loopback_result: None,
             snapshot: None,
             after_save: None,
             last_autosave: Instant::now(),

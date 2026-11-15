@@ -194,6 +194,7 @@ fn cancelled_stale_completion_never_adopts_or_changes_dirty_state() {
         app.ui.project.id,
         id,
         signature,
+        None,
         true,
         true,
         Some(record),
@@ -219,8 +220,10 @@ fn raw_midi_input_and_open_editors_cancel_queued_background_work() {
     let id = app.ui.project.add_track(TrackKind::Midi);
     let cancel = Arc::new(AtomicBool::new(false));
     app.cache_runtime.active = Some(AutoRender {
-        track: id,
-        signature: "test".into(),
+        job: cache::AutoFreezeJob::Track {
+            track_id: id,
+            signature: "test".into(),
+        },
         cancel: cancel.clone(),
     });
     app.note_at(id, 36, 0.7, true, None, NoteSource::Midi(0));
@@ -300,7 +303,7 @@ fn routed_freeze_worker_retains_saved_routes_and_other_tracks_while_rendering_on
     let reference_path = dir.path().join("dry-reference.wav");
     audio::render_track_cache(&isolated_reference, dir.path(), &reference_path, 8_000).unwrap();
     let expected = model::load_wave(reference_path).unwrap();
-    app.start_cache_render(id, false);
+    app.start_cache_render_region(id, None, false);
     assert!(app.freezing.contains(&id));
     wait(&mut app);
     let cache = app
@@ -390,4 +393,84 @@ fn load_wave_for_test(path: &str) -> bool {
         .iter()
         .flatten()
         .any(|v| v.abs() > 0.001)
+}
+
+#[test]
+fn auto_freeze_clip_granularity_renders_and_preserves_untouched_clips() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::tests::offline_app(dir.path());
+    let id = app.ui.project.add_track(TrackKind::Midi);
+    let track = app.ui.project.find_track_mut(id).unwrap();
+    track.native_instrument = Some(noctave_lab::synth::NativeInstrument::Synth(Default::default()));
+    track.clips.push(Clip::midi(
+        "Clip A",
+        0.0,
+        1.0,
+        vec![Note {
+            pitch: 60,
+            start_beat: 0.0,
+            length_beats: 0.5,
+            velocity: 0.8,
+            string_position: None,
+        }],
+    ));
+    track.clips.push(Clip::midi(
+        "Clip B",
+        4.0,
+        1.0,
+        vec![Note {
+            pitch: 64,
+            start_beat: 0.0,
+            length_beats: 0.5,
+            velocity: 0.8,
+            string_position: None,
+        }],
+    ));
+    let clip_a_id = track.clips[0].id;
+    let clip_b_id = track.clips[1].id;
+    app.ui.selected_track = None;
+    app.ui.project.cache_settings.enabled = true;
+    app.ui.project.cache_settings.idle_seconds = 5;
+    app.ui.project.cache_settings.granularity = cache::CacheGranularity::Clip;
+    app.cache_runtime.inspected = true;
+    app.cache_runtime.planner.observe(&app.ui.project, None, 0);
+    app.cache_runtime.epoch = Instant::now() - Duration::from_secs(10);
+    app.cache_runtime.last_activity = Instant::now() - Duration::from_secs(10);
+
+    app.cache_runtime.last_poll = Instant::now() - Duration::from_secs(1);
+    app.tick_cache();
+    assert!(app.freezing.contains(&id));
+    wait(&mut app);
+    assert_eq!(
+        app.ui.project.find_track(id).unwrap().region_caches.len(),
+        1
+    );
+
+    // Freeze second clip cleanly in the next idle poll cycle.
+    app.cache_runtime.last_poll = Instant::now() - Duration::from_secs(1);
+    app.tick_cache();
+    assert!(app.freezing.contains(&id));
+    wait(&mut app);
+    let track_after = app.ui.project.find_track(id).unwrap();
+    assert_eq!(track_after.region_caches.len(), 2);
+    for rc in &track_after.region_caches {
+        assert!(load_wave_for_test(&rc.path));
+    }
+    let summary = app.cache_status().region_summaries.get(&id).cloned();
+    assert_eq!(summary.as_deref(), Some("2/2 clips frozen"));
+
+    // Edit Clip A only: Clip B's frozen region cache remains valid!
+    if let ClipContent::Midi { notes } = &mut app.ui.project.find_track_mut(id).unwrap().clips[0].content {
+        notes[0].pitch = 67;
+    }
+    let track_ref = app.ui.project.find_track(id).unwrap();
+    let valid_ids: Vec<_> = app
+        .ui
+        .project
+        .valid_region_caches(track_ref)
+        .into_iter()
+        .map(|rc| rc.region_id)
+        .collect();
+    assert_eq!(valid_ids, vec![clip_b_id]);
+    assert!(!valid_ids.contains(&clip_a_id));
 }

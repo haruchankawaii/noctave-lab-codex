@@ -78,6 +78,7 @@ pub struct UiCacheStatus {
     pub used_bytes: u64,
     pub file_count: usize,
     pub states: Vec<(Uuid, String)>,
+    pub region_summaries: HashMap<Uuid, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -227,6 +228,8 @@ pub struct AudioView {
     pub transcription: UiTranscriptionState,
     pub export_pending: bool,
     pub idea_preview: Option<UiIdeaPreview>,
+    pub loopback_running: bool,
+    pub loopback_result: Option<Result<crate::recording_timing::LoopbackMeasurement, String>>,
 }
 
 impl Default for AudioView {
@@ -312,6 +315,8 @@ impl Default for AudioView {
             transcription: UiTranscriptionState::default(),
             export_pending: false,
             idea_preview: None,
+            loopback_running: false,
+            loopback_result: None,
         }
     }
 }
@@ -506,6 +511,19 @@ pub enum UiAction {
     ApplyIdeaInterpretation { track: Uuid },
     FreezeTrack { track: Uuid },
     UnfreezeTrack { track: Uuid },
+    FreezeRegion {
+        track: Uuid,
+        kind: crate::model::RegionCacheKind,
+        region_id: Uuid,
+        start_beat: f64,
+        end_beat: f64,
+    },
+    UnfreezeRegion {
+        track: Uuid,
+        region_id: Uuid,
+    },
+    RunLoopbackTest,
+    CancelLoopbackTest,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1064,6 +1082,14 @@ impl DawUi {
         for track in &project.tracks {
             if let Some(cache) = &track.render_cache {
                 let p = Path::new(&cache.path);
+                out.insert(if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    dir.join(p)
+                });
+            }
+            for rc in &track.region_caches {
+                let p = Path::new(&rc.path);
                 out.insert(if p.is_absolute() {
                     p.to_path_buf()
                 } else {

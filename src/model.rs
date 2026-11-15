@@ -266,6 +266,8 @@ pub struct Track {
     pub string_layout: Option<StringLayout>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<crate::automation::AutomationLane>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub region_caches: Vec<RegionRenderCache>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -273,6 +275,35 @@ pub struct TrackRenderCache {
     pub path: String,
     pub signature: String,
     pub length_beats: f64,
+    #[serde(default = "persistent_cache_storage")]
+    pub storage: crate::cache::CacheStorage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RegionCacheKind {
+    Section,
+    Clip,
+}
+
+impl RegionCacheKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Section => "Section",
+            Self::Clip => "Clip",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegionRenderCache {
+    pub id: Uuid,
+    pub kind: RegionCacheKind,
+    pub region_id: Uuid,
+    pub path: String,
+    pub signature: String,
+    pub start_beat: f64,
+    pub end_beat: f64,
+    pub render_end_beat: f64,
     #[serde(default = "persistent_cache_storage")]
     pub storage: crate::cache::CacheStorage,
 }
@@ -902,6 +933,220 @@ impl Project {
         render_signature_with_tempo(track, self.bpm, self.time_signature, &self.tempo_map)
     }
 
+    /// Extracts playable MIDI notes from `track` whose absolute start lies in
+    /// `[start_beat, end_beat)` into a synthetic clip with deterministic `id`.
+    pub fn section_midi_clip(
+        track: &Track,
+        region_id: Uuid,
+        start_beat: f64,
+        end_beat: f64,
+    ) -> Option<Clip> {
+        let span = (end_beat - start_beat).max(0.25);
+        let mut notes = Vec::new();
+        for clip in &track.clips {
+            for mut note in clip.effective_notes() {
+                if note.velocity <= 0.0
+                    || !note.velocity.is_finite()
+                    || !note.start_beat.is_finite()
+                    || !note.length_beats.is_finite()
+                    || note.length_beats <= 0.0
+                {
+                    continue;
+                }
+                let abs_start = clip.start_beat + note.start_beat;
+                if abs_start >= start_beat - 1e-9 && abs_start < end_beat - 1e-9 {
+                    note.start_beat = (abs_start - start_beat).max(0.0);
+                    note.string_position = None;
+                    notes.push(note);
+                }
+            }
+        }
+        if notes.is_empty() {
+            return None;
+        }
+        notes.sort_by(|a, b| {
+            a.start_beat
+                .total_cmp(&b.start_beat)
+                .then(a.pitch.cmp(&b.pitch))
+        });
+        let mut clip = Clip::midi("Section Slice", start_beat, span, notes);
+        clip.id = region_id;
+        Some(clip)
+    }
+
+    fn slice_track_clips_for_region(
+        track: &mut Track,
+        kind: RegionCacheKind,
+        region_id: Uuid,
+        start_beat: f64,
+        end_beat: f64,
+    ) {
+        match kind {
+            RegionCacheKind::Clip => {
+                track.clips.retain(|clip| clip.id == region_id);
+            }
+            RegionCacheKind::Section => {
+                track.clips = Self::section_midi_clip(track, region_id, start_beat, end_beat)
+                    .into_iter()
+                    .collect();
+            }
+        }
+    }
+
+    /// Builds an isolated project containing only `track_id` (plus owned shared
+    /// drum lanes) and only MIDI events belonging to `(kind, region_id)`.
+    pub fn slice_project_for_region(
+        &self,
+        track_id: Uuid,
+        kind: RegionCacheKind,
+        region_id: Uuid,
+        start_beat: f64,
+        end_beat: f64,
+    ) -> Option<Project> {
+        let track = self.find_track(track_id)?;
+        if track.kind != TrackKind::Midi || !track.has_instrument() {
+            return None;
+        }
+        let lanes: std::collections::HashSet<Uuid> = track
+            .external_drum_rack
+            .as_ref()
+            .filter(|rack| rack.enabled && rack.shared_instance)
+            .map(|rack| {
+                rack.bindings
+                    .iter()
+                    .filter_map(|binding| {
+                        crate::external_drum_rack::owned_pad(self, track_id, binding)
+                            .map(|lane| lane.id)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut isolated = self.clone();
+        isolated.routing = Default::default();
+        isolated.master_gain = 1.0;
+        isolated.master_effects.clear();
+        isolated
+            .tracks
+            .retain(|t| t.id == track_id || lanes.contains(&t.id));
+        isolated.prune_raw_ideas();
+        for t in &mut isolated.tracks {
+            t.render_cache = None;
+            t.region_caches.clear();
+            t.effects.clear();
+            t.automation.clear();
+            t.gain = 1.0;
+            t.pan = 0.0;
+            t.muted = false;
+            t.solo = false;
+            Self::slice_track_clips_for_region(t, kind, region_id, start_beat, end_beat);
+        }
+        let has_playable_notes = isolated.tracks.iter().any(|t| {
+            t.clips.iter().any(|clip| {
+                clip.effective_notes().iter().any(|note| {
+                    note.velocity > 0.0
+                        && note.velocity.is_finite()
+                        && note.start_beat.is_finite()
+                        && note.length_beats.is_finite()
+                        && note.length_beats > 0.0
+                })
+            })
+        });
+        has_playable_notes.then_some(isolated)
+    }
+
+    pub fn region_render_signature(
+        &self,
+        track: &Track,
+        kind: RegionCacheKind,
+        region_id: Uuid,
+        start_beat: f64,
+        end_beat: f64,
+    ) -> String {
+        use std::hash::{Hash, Hasher};
+        let base_sig = if let Some(mut sliced) =
+            self.slice_project_for_region(track.id, kind, region_id, start_beat, end_beat)
+        {
+            // Signature tracks the original track object directly if it isn't on `self` yet
+            // or if caller mutated an isolated clone; update with `track`'s current instrument/clips.
+            if let Some(target) = sliced.find_track_mut(track.id) {
+                *target = track.clone();
+                Self::slice_track_clips_for_region(target, kind, region_id, start_beat, end_beat);
+            }
+            let target_ref = sliced.find_track(track.id).unwrap();
+            sliced.render_signature(target_ref)
+        } else {
+            let mut copy = track.clone();
+            Self::slice_track_clips_for_region(&mut copy, kind, region_id, start_beat, end_beat);
+            render_signature_with_tempo(&copy, self.bpm, self.time_signature, &self.tempo_map)
+        };
+        let bytes = serde_json::to_vec(&(
+            kind,
+            region_id,
+            start_beat.to_bits(),
+            end_beat.to_bits(),
+            base_sig,
+        ))
+        .unwrap_or_default();
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hash);
+        format!("region-v1-{:016x}", hash.finish())
+    }
+
+    /// Valid region caches for `track`, checking both current arrangement presence and hash signature.
+    pub fn valid_region_caches<'a>(&'a self, track: &'a Track) -> Vec<&'a RegionRenderCache> {
+        track
+            .region_caches
+            .iter()
+            .filter(|rc| {
+                let exists = match rc.kind {
+                    RegionCacheKind::Clip => track.clips.iter().any(|c| c.id == rc.region_id)
+                        || track.external_drum_rack.as_ref().is_some_and(|rack| {
+                            rack.bindings.iter().any(|b| {
+                                crate::external_drum_rack::owned_pad(self, track.id, b)
+                                    .is_some_and(|pad| pad.clips.iter().any(|c| c.id == rc.region_id))
+                            })
+                        }),
+                    RegionCacheKind::Section => self.sections.iter().any(|s| s.id == rc.region_id),
+                };
+                exists
+                    && rc.signature
+                        == self.region_render_signature(
+                            track,
+                            rc.kind,
+                            rc.region_id,
+                            rc.start_beat,
+                            rc.end_beat,
+                        )
+            })
+            .collect()
+    }
+
+    pub fn clip_is_frozen(&self, track: &Track, clip: &Clip) -> bool {
+        if track
+            .render_cache
+            .as_ref()
+            .is_some_and(|c| c.signature == self.render_signature(track))
+        {
+            return true;
+        }
+        let valid = self.valid_region_caches(track);
+        if valid.iter().any(|rc| rc.kind == RegionCacheKind::Clip && rc.region_id == clip.id) {
+            return true;
+        }
+        let notes = clip.effective_notes();
+        if notes.is_empty() {
+            return false;
+        }
+        notes.iter().all(|note| {
+            let abs = clip.start_beat + note.start_beat;
+            valid.iter().any(|rc| {
+                rc.kind == RegionCacheKind::Section
+                    && abs >= rc.start_beat - 1e-9
+                    && abs < rc.end_beat - 1e-9
+            })
+        })
+    }
+
     pub fn set_tempo_map(&mut self, mut points: Vec<TempoPoint>) -> Result<(), String> {
         points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         self.set_timing(self.bpm, points)
@@ -1273,6 +1518,17 @@ impl Project {
                 }
                 finite_positive(cache.length_beats, "Rendered track length")?;
             }
+            for rc in &track.region_caches {
+                if !ids.insert(rc.id) {
+                    return Err("Duplicate track, clip, or region cache identifier".into());
+                }
+                if rc.path.is_empty() || rc.signature.is_empty() {
+                    return Err("Region render cache is missing its path or signature".into());
+                }
+                finite_nonnegative(rc.start_beat, "Region cache start")?;
+                finite_positive(rc.end_beat - rc.start_beat, "Region cache length")?;
+                finite_positive(rc.render_end_beat - rc.start_beat, "Region cache render length")?;
+            }
             if !track.pan.is_finite() || !(-1.0..=1.0).contains(&track.pan) {
                 return Err("Pan must be between -1 and 1".into());
             }
@@ -1618,6 +1874,81 @@ impl Project {
                     cache.signature = signature;
                 }
             }
+            for track in &mut portable.tracks {
+                let original_track = self.find_track(track.id);
+                let mut retained = Vec::new();
+                for mut rc in std::mem::take(&mut track.region_caches) {
+                    let is_valid = original_track.is_some_and(|orig| {
+                        rc.signature
+                            == self.region_render_signature(
+                                orig,
+                                rc.kind,
+                                rc.region_id,
+                                rc.start_beat,
+                                rc.end_beat,
+                            )
+                    });
+                    if !is_valid {
+                        continue;
+                    }
+                    let source = Self::resolve_audio_path(&rc.path, &source_project_dir);
+                    let Ok(source) = fs::canonicalize(source) else {
+                        continue;
+                    };
+                    let relative = if let Some(relative) = copies.get(&source) {
+                        relative.clone()
+                    } else if let Ok(relative) = source.strip_prefix(&destination_dir) {
+                        slash_path(relative)
+                    } else {
+                        fs::create_dir_all(&assets_dir)
+                            .map_err(|e| format!("Cannot create rendered asset directory: {e}"))?;
+                        let name = format!("render-{}.wav", Uuid::new_v4());
+                        let destination = assets_dir.join(&name);
+                        let mut input = fs::File::open(&source)
+                            .map_err(|e| format!("Cannot read rendered cache: {e}"))?;
+                        let mut output = fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&destination)
+                            .map_err(|e| format!("Cannot copy rendered cache: {e}"))?;
+                        created.push(destination);
+                        std::io::copy(&mut input, &mut output)
+                            .and_then(|_| output.sync_all())
+                            .map_err(|e| format!("Cannot copy rendered cache: {e}"))?;
+                        format!("assets/audio/{name}")
+                    };
+                    copies.insert(source, relative.clone());
+                    rc.path = relative;
+                    retained.push(rc);
+                }
+                track.region_caches = retained;
+            }
+            let region_sigs: Vec<(Uuid, usize, String)> = portable
+                .tracks
+                .iter()
+                .flat_map(|track| {
+                    track.region_caches.iter().enumerate().map(|(idx, rc)| {
+                        (
+                            track.id,
+                            idx,
+                            portable.region_render_signature(
+                                track,
+                                rc.kind,
+                                rc.region_id,
+                                rc.start_beat,
+                                rc.end_beat,
+                            ),
+                        )
+                    })
+                })
+                .collect();
+            for (tid, idx, sig) in region_sigs {
+                if let Some(track) = portable.find_track_mut(tid)
+                    && let Some(rc) = track.region_caches.get_mut(idx)
+                {
+                    rc.signature = sig;
+                }
+            }
             portable.rebase_raw_idea_signatures(self);
             portable.save(path)
         })();
@@ -1929,6 +2260,7 @@ impl Track {
             auto_freeze_allowed: true,
             string_layout: None,
             automation: Vec::new(),
+            region_caches: Vec::new(),
         }
     }
 
@@ -3683,6 +4015,127 @@ mod tests {
                 .len(),
             8000
         );
+        fs::remove_dir_all(destination_dir).unwrap();
+    }
+
+    #[test]
+    fn region_signatures_and_save_as_preserve_untouched_clips_and_sections() {
+        let original_dir = temp_directory();
+        let destination_dir = temp_directory();
+        let wav_path = original_dir.join("clip1.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 8000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(&wav_path, spec).unwrap();
+        for _ in 0..8000 {
+            writer.write_sample(0.1_f32).unwrap();
+            writer.write_sample(0.1_f32).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let mut project = Project::new();
+        let s1 = SongSection::new("Verse", 0.0, 4.0);
+        let s2 = SongSection::new("Chorus", 4.0, 4.0);
+        let sec1 = s1.id;
+        let sec2 = s2.id;
+        project.sections.push(s1);
+        project.sections.push(s2);
+        let tid = project.add_track(TrackKind::Midi);
+        let clip1 = Clip::midi("Clip 1", 0.0, 4.0, vec![note()]);
+        let clip2 = Clip::midi("Clip 2", 4.0, 4.0, vec![note()]);
+        let c1_id = clip1.id;
+        let c2_id = clip2.id;
+        {
+            let tr = project.find_track_mut(tid).unwrap();
+            tr.native_instrument = Some(crate::synth::NativeInstrument::Synth(Default::default()));
+            tr.clips.push(clip1);
+            tr.clips.push(clip2);
+        }
+        let s_c1_before = project.region_render_signature(
+            project.find_track(tid).unwrap(),
+            RegionCacheKind::Clip,
+            c1_id,
+            0.0,
+            4.0,
+        );
+        let s_c2_before = project.region_render_signature(
+            project.find_track(tid).unwrap(),
+            RegionCacheKind::Clip,
+            c2_id,
+            4.0,
+            8.0,
+        );
+        let s_v_before = project.region_render_signature(
+            project.find_track(tid).unwrap(),
+            RegionCacheKind::Section,
+            sec1,
+            0.0,
+            4.0,
+        );
+        let s_ch_before = project.region_render_signature(
+            project.find_track(tid).unwrap(),
+            RegionCacheKind::Section,
+            sec2,
+            4.0,
+            8.0,
+        );
+        project.find_track_mut(tid).unwrap().region_caches.push(
+            RegionRenderCache {
+                id: Uuid::new_v4(),
+                kind: RegionCacheKind::Clip,
+                region_id: c1_id,
+                path: "clip1.wav".into(),
+                signature: s_c1_before.clone(),
+                start_beat: 0.0,
+                end_beat: 4.0,
+                render_end_beat: 4.5,
+                storage: crate::cache::CacheStorage::Persistent,
+            },
+        );
+        assert!(project.clip_is_frozen(
+            project.find_track(tid).unwrap(),
+            &project.find_track(tid).unwrap().clips[0]
+        ));
+        assert!(!project.clip_is_frozen(
+            project.find_track(tid).unwrap(),
+            &project.find_track(tid).unwrap().clips[1]
+        ));
+
+        // Mutate Clip 2 only -> Clip 1 & Verse remain valid; Clip 2 & Chorus invalidate
+        if let ClipContent::Midi { notes } = &mut project.find_track_mut(tid).unwrap().clips[1].content {
+            notes[0].pitch = 72;
+        }
+        let tr = project.find_track(tid).unwrap();
+        assert_eq!(
+            project.region_render_signature(tr, RegionCacheKind::Clip, c1_id, 0.0, 4.0),
+            s_c1_before
+        );
+        assert_ne!(
+            project.region_render_signature(tr, RegionCacheKind::Clip, c2_id, 4.0, 8.0),
+            s_c2_before
+        );
+        assert_eq!(
+            project.region_render_signature(tr, RegionCacheKind::Section, sec1, 0.0, 4.0),
+            s_v_before
+        );
+        assert_ne!(
+            project.region_render_signature(tr, RegionCacheKind::Section, sec2, 4.0, 8.0),
+            s_ch_before
+        );
+        assert_eq!(project.valid_region_caches(tr).len(), 1);
+
+        let saved = project
+            .save_as(destination_dir.join("session.noctave"), &original_dir)
+            .unwrap();
+        let saved_tr = saved.find_track(tid).unwrap();
+        assert_eq!(saved_tr.region_caches.len(), 1);
+        assert!(
+            Project::resolve_audio_path(&saved_tr.region_caches[0].path, &destination_dir).is_file()
+        );
+        fs::remove_dir_all(original_dir).unwrap();
         fs::remove_dir_all(destination_dir).unwrap();
     }
 }

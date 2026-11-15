@@ -1,6 +1,6 @@
 use crate::audio::{AudioBackend, InputChannel, InputMode};
 use crate::auto_mix::AutoMixStyle;
-use crate::cache::CacheStorage;
+use crate::cache::{CacheGranularity, CacheStorage};
 use crate::chord_map::{
     ChordFamily, ChordFunction, GraphOptions, MapStyle, build_graph, voice_chord_for_style,
 };
@@ -307,6 +307,80 @@ fn show_audio_settings_modal(
                     11.0,
                     theme::TEXT_MUTED,
                 ));
+            });
+
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(theme::text_regular(
+                    "Loopback Calibration:",
+                    11.5,
+                    theme::TEXT_SECONDARY,
+                ));
+                if audio.loopback_running {
+                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.label(theme::text_regular(
+                        "Measuring round-trip latency...",
+                        11.5,
+                        theme::ACCENT_BLUE,
+                    ));
+                    if theme::outline_button(ui, "Cancel Test", 22.0).clicked() {
+                        actions.push(UiAction::CancelLoopbackTest);
+                    }
+                } else {
+                    let can_test =
+                        !audio.recording && !audio.playing && !audio.input_device.is_empty();
+                    let resp = ui
+                        .add_enabled_ui(can_test, |ui| {
+                            theme::outline_button(ui, "Measure Loopback", 22.0)
+                        })
+                        .inner;
+                    let resp = if !can_test {
+                        let reason = if audio.input_device.is_empty() {
+                            "Select an active audio input device first."
+                        } else {
+                            "Stop playback and recording before running the loopback test."
+                        };
+                        resp.on_disabled_hover_text(reason)
+                    } else {
+                        resp.on_hover_text(
+                            "Plays a short probe burst through output into input to measure and apply exact round-trip offset.",
+                        )
+                    };
+                    if resp.clicked() {
+                        actions.push(UiAction::RunLoopbackTest);
+                    }
+                    match &audio.loopback_result {
+                        Some(Ok(m)) => {
+                            ui.label(theme::text_mono(
+                                format!(
+                                    "Round-trip: {:.2} ms • Applied: {:+.2} ms ({} @ {} Hz, r={:.2}, SNR {:.1} dB)",
+                                    m.total_round_trip_ms,
+                                    m.recommended_offset_ms,
+                                    m.channel_label,
+                                    m.sample_rate,
+                                    m.peak_correlation,
+                                    m.snr_db,
+                                ),
+                                10.5,
+                                theme::ACCENT_GREEN,
+                            ));
+                        }
+                        Some(Err(err)) => {
+                            ui.label(theme::text_regular(
+                                format!("Loopback failed: {err}"),
+                                10.5,
+                                theme::PLAYHEAD_RED,
+                            ));
+                        }
+                        None => {
+                            ui.label(theme::text_regular(
+                                "Connect output to input (cable or hardware loopback) to measure.",
+                                10.5,
+                                theme::TEXT_MUTED,
+                            ));
+                        }
+                    }
+                }
             });
 
             ui.add_space(10.0);
@@ -1887,6 +1961,21 @@ fn show_cache_modal(
                     }
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label(theme::text_regular(
+                    "Granularity:",
+                    11.5,
+                    theme::TEXT_SECONDARY,
+                ));
+                for gr in CacheGranularity::ALL {
+                    if theme::active_pill_button(ui, gr.name(), cs.granularity == gr, 24.0)
+                        .clicked()
+                    {
+                        cs.granularity = gr;
+                        changed = true;
+                    }
+                }
+            });
             if changed {
                 ui_state.project.cache_settings = cs;
                 ui_state.project_changed();
@@ -1900,8 +1989,18 @@ fn show_cache_modal(
                     .find_track(*tid)
                     .map(|t| t.name.as_str())
                     .unwrap_or("Track");
+                let summary = audio
+                    .cache_status
+                    .region_summaries
+                    .get(tid)
+                    .map(|s| format!(" ({s})"))
+                    .unwrap_or_default();
                 ui.horizontal(|ui| {
-                    ui.label(theme::text_regular(format!("{name}: {st}"), 11.5, theme::TEXT_PRIMARY));
+                    ui.label(theme::text_regular(
+                        format!("{name}: {st}{summary}"),
+                        11.5,
+                        theme::TEXT_PRIMARY,
+                    ));
                     if theme::outline_button(ui, "Re-freeze", 22.0).clicked() {
                         actions.push(UiAction::RetryAutoFreeze { track: *tid });
                     }

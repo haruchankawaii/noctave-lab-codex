@@ -2,7 +2,7 @@
 //!
 //! Scheduling is pure and deterministic. Store operations belong on the worker
 //! thread. Cleanup removes only allocated artifacts whose bytes match ownership.
-use crate::model::{ClipContent, Project, Track, TrackKind};
+use crate::model::{ClipContent, Project, RegionCacheKind, Track, TrackKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -21,7 +21,7 @@ const CACHE_DIRECTORY: &str = ".noctave-cache";
 const MANIFEST_FILE: &str = "manifest.json";
 const OWNER_FILE: &str = "owner.json";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CacheStorage {
     Persistent,
     #[default]
@@ -39,6 +39,26 @@ impl CacheStorage {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CacheGranularity {
+    #[default]
+    Track,
+    Section,
+    Clip,
+}
+
+impl CacheGranularity {
+    pub const ALL: [Self; 3] = [Self::Track, Self::Section, Self::Clip];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Track => "Track",
+            Self::Section => "Section",
+            Self::Clip => "Clip",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CacheSettings {
@@ -47,6 +67,7 @@ pub struct CacheSettings {
     pub max_bytes: u64,
     pub storage: CacheStorage,
     pub skip_selected: bool,
+    pub granularity: CacheGranularity,
 }
 
 impl Default for CacheSettings {
@@ -57,6 +78,7 @@ impl Default for CacheSettings {
             max_bytes: 512 * 1024 * 1024,
             storage: CacheStorage::Session,
             skip_selected: true,
+            granularity: CacheGranularity::Track,
         }
     }
 }
@@ -73,9 +95,7 @@ impl CacheSettings {
     }
 }
 
-/// A native instrument or plugin reference assigns a source. The caller checks
-/// runtime availability and live input before dispatching work.
-pub fn eligible_track(project: &Project, track: &Track, selected: Option<Uuid>) -> bool {
+fn track_eligible_base(project: &Project, track: &Track, selected: Option<Uuid>) -> bool {
     project.cache_settings.enabled
         && track.kind == TrackKind::Midi
         && track.has_instrument()
@@ -87,25 +107,161 @@ pub fn eligible_track(project: &Project, track: &Track, selected: Option<Uuid>) 
         && !track.armed
         && !track.monitor
         && (!project.cache_settings.skip_selected || selected != Some(track.id))
+}
+
+fn clip_has_playable_midi(clip: &crate::model::Clip) -> bool {
+    let ClipContent::Midi { notes } = &clip.content else {
+        return false;
+    };
+    let start = clip.source_offset_beats;
+    let end = start + clip.length_beats;
+    notes.iter().any(|note| {
+        note.velocity > 0.0
+            && note.velocity.is_finite()
+            && note.start_beat.is_finite()
+            && note.length_beats.is_finite()
+            && note.length_beats > 0.0
+            && (note.start_beat + note.length_beats).min(end) > note.start_beat.max(start)
+    })
+}
+
+/// Candidate sub-track region (Clip or Section) for incremental background freeze.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegionCandidate {
+    pub track_id: Uuid,
+    pub kind: RegionCacheKind,
+    pub region_id: Uuid,
+    pub start_beat: f64,
+    pub end_beat: f64,
+    pub signature: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AutoFreezeJob {
+    Track {
+        track_id: Uuid,
+        signature: String,
+    },
+    Region(RegionCandidate),
+}
+
+impl AutoFreezeJob {
+    pub fn track_id(&self) -> Uuid {
+        match self {
+            Self::Track { track_id, .. } => *track_id,
+            Self::Region(c) => c.track_id,
+        }
+    }
+
+    pub fn signature(&self) -> &str {
+        match self {
+            Self::Track { signature, .. } => signature,
+            Self::Region(c) => &c.signature,
+        }
+    }
+}
+
+/// Lists all freezeable regions for `track` according to `project.cache_settings.granularity`.
+/// When `Section` is chosen but no sections exist yet, gracefully falls back to `Clip`.
+pub fn track_region_targets(project: &Project, track: &Track) -> Vec<RegionCandidate> {
+    if track.kind != TrackKind::Midi || !track.has_instrument() {
+        return Vec::new();
+    }
+    let use_sections = project.cache_settings.granularity == CacheGranularity::Section
+        && !project.sections.is_empty();
+    if use_sections {
+        let mut sections = project.sections.clone();
+        sections.sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat));
+        let mut out = Vec::new();
+        for sec in sections {
+            let sec_start = sec.start_beat.max(0.0);
+            let sec_end = sec.start_beat + sec.length_beats;
+            let has_notes = if Project::section_midi_clip(track, sec.id, sec_start, sec_end).is_some()
+            {
+                true
+            } else {
+                track.external_drum_rack.as_ref().is_some_and(|rack| {
+                    rack.enabled
+                        && rack.shared_instance
+                        && rack.bindings.iter().any(|b| {
+                            crate::external_drum_rack::owned_pad(project, track.id, b).is_some_and(
+                                |pad| {
+                                    Project::section_midi_clip(pad, sec.id, sec_start, sec_end)
+                                        .is_some()
+                                },
+                            )
+                        })
+                })
+            };
+            if has_notes {
+                let signature = project.region_render_signature(
+                    track,
+                    RegionCacheKind::Section,
+                    sec.id,
+                    sec_start,
+                    sec_end,
+                );
+                out.push(RegionCandidate {
+                    track_id: track.id,
+                    kind: RegionCacheKind::Section,
+                    region_id: sec.id,
+                    start_beat: sec_start,
+                    end_beat: sec_end,
+                    signature,
+                });
+            }
+        }
+        return out;
+    }
+    let mut clips: Vec<&crate::model::Clip> =
+        track.clips.iter().filter(|c| clip_has_playable_midi(c)).collect();
+    clips.sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat).then(a.id.cmp(&b.id)));
+    clips
+        .into_iter()
+        .map(|clip| {
+            let signature = project.region_render_signature(
+                track,
+                RegionCacheKind::Clip,
+                clip.id,
+                clip.start_beat,
+                clip.end_beat(),
+            );
+            RegionCandidate {
+                track_id: track.id,
+                kind: RegionCacheKind::Clip,
+                region_id: clip.id,
+                start_beat: clip.start_beat,
+                end_beat: clip.end_beat(),
+                signature,
+            }
+        })
+        .collect()
+}
+
+pub fn region_is_cached(project: &Project, track: &Track, candidate: &RegionCandidate) -> bool {
+    if track
+        .render_cache
+        .as_ref()
+        .is_some_and(|c| c.signature == project.render_signature(track))
+    {
+        return true;
+    }
+    track.region_caches.iter().any(|rc| {
+        rc.kind == candidate.kind
+            && rc.region_id == candidate.region_id
+            && rc.signature == candidate.signature
+    })
+}
+
+/// A native instrument or plugin reference assigns a source. The caller checks
+/// runtime availability and live input before dispatching work.
+pub fn eligible_track(project: &Project, track: &Track, selected: Option<Uuid>) -> bool {
+    track_eligible_base(project, track, selected)
         && !track
             .render_cache
             .as_ref()
             .is_some_and(|cache| cache.signature == project.render_signature(track))
-        && track.clips.iter().any(|clip| {
-            let ClipContent::Midi { notes } = &clip.content else {
-                return false;
-            };
-            let start = clip.source_offset_beats;
-            let end = start + clip.length_beats;
-            notes.iter().any(|note| {
-                note.velocity > 0.0
-                    && note.velocity.is_finite()
-                    && note.start_beat.is_finite()
-                    && note.length_beats.is_finite()
-                    && note.length_beats > 0.0
-                    && (note.start_beat + note.length_beats).min(end) > note.start_beat.max(start)
-            })
-        })
+        && track.clips.iter().any(clip_has_playable_midi)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,69 +303,184 @@ struct Observation {
 pub struct AutoFreezePlanner {
     observations: HashMap<Uuid, Observation>,
     pending: Option<Uuid>,
+    region_observations: HashMap<(Uuid, Uuid), Observation>,
+    pending_job: Option<AutoFreezeJob>,
+    region_summaries: HashMap<Uuid, (usize, usize)>,
 }
 
 impl AutoFreezePlanner {
     pub fn observe(&mut self, project: &Project, selected: Option<Uuid>, now_ms: u64) {
         self.observations
             .retain(|id, _| project.tracks.iter().any(|track| track.id == *id));
-        // Keep the outstanding worker serialized even if its track is removed.
+        if project.cache_settings.granularity == CacheGranularity::Track {
+            self.region_observations.clear();
+            self.region_summaries.clear();
+            // Keep the outstanding worker serialized even if its track is removed.
+            for track in &project.tracks {
+                let signature = project.render_signature(track);
+                let observation = self
+                    .observations
+                    .entry(track.id)
+                    .or_insert_with(|| Observation {
+                        signature: signature.clone(),
+                        stable_since_ms: now_ms,
+                        eligible: false,
+                        state: RenderState::Live,
+                        failure: None,
+                    });
+                if observation.signature != signature {
+                    observation.signature = signature;
+                    observation.stable_since_ms = now_ms;
+                    observation.failure = None;
+                    observation.state = RenderState::Dirty;
+                }
+                let cached = track
+                    .render_cache
+                    .as_ref()
+                    .is_some_and(|cache| cache.signature == observation.signature);
+                let eligible = eligible_track(project, track, selected);
+                if eligible && !observation.eligible {
+                    observation.stable_since_ms = now_ms;
+                }
+                observation.eligible = eligible;
+                if cached {
+                    observation.state = RenderState::Cached;
+                } else if self.pending == Some(track.id)
+                    && matches!(
+                        observation.state,
+                        RenderState::Queued | RenderState::Rendering
+                    )
+                {
+                    // Keep the queued/rendering state until the worker reports.
+                } else if !eligible {
+                    observation.state = if track.render_cache.is_some() {
+                        RenderState::Dirty
+                    } else {
+                        RenderState::Live
+                    };
+                    // Selection/arming/monitoring changes require a fresh idle
+                    // interval after the track becomes safe to render again.
+                    observation.stable_since_ms = now_ms;
+                } else if observation.failure.is_some() {
+                    observation.state = RenderState::Failed;
+                } else if track.render_cache.is_some()
+                    && now_ms.saturating_sub(observation.stable_since_ms)
+                        < u64::from(project.cache_settings.idle_seconds) * 1_000
+                {
+                    observation.state = RenderState::Dirty;
+                } else {
+                    observation.state = RenderState::Waiting;
+                }
+            }
+            return;
+        }
+
+        let mut active_region_keys = HashSet::new();
+        self.region_summaries.clear();
         for track in &project.tracks {
-            let signature = project.render_signature(track);
-            let observation = self
-                .observations
-                .entry(track.id)
-                .or_insert_with(|| Observation {
-                    signature: signature.clone(),
-                    stable_since_ms: now_ms,
-                    eligible: false,
-                    state: RenderState::Live,
-                    failure: None,
-                });
-            if observation.signature != signature {
-                observation.signature = signature;
-                observation.stable_since_ms = now_ms;
-                observation.failure = None;
-                observation.state = RenderState::Dirty;
+            let track_sig = project.render_signature(track);
+            let targets = track_region_targets(project, track);
+            let track_safe = track_eligible_base(project, track, selected);
+            let mut cached_count = 0usize;
+            let mut any_failed: Option<(String, u64)> = None;
+            let mut any_queued_or_rendering: Option<RenderState> = None;
+            for target in &targets {
+                let key = (track.id, target.region_id);
+                active_region_keys.insert(key);
+                let entry = self
+                    .region_observations
+                    .entry(key)
+                    .or_insert_with(|| Observation {
+                        signature: target.signature.clone(),
+                        stable_since_ms: now_ms,
+                        eligible: false,
+                        state: RenderState::Live,
+                        failure: None,
+                    });
+                if entry.signature != target.signature {
+                    entry.signature = target.signature.clone();
+                    entry.stable_since_ms = now_ms;
+                    entry.failure = None;
+                    entry.state = RenderState::Dirty;
+                }
+                let cached = region_is_cached(project, track, target);
+                if cached {
+                    cached_count += 1;
+                }
+                let reg_eligible = track_safe && !cached;
+                if reg_eligible && !entry.eligible {
+                    entry.stable_since_ms = now_ms;
+                }
+                entry.eligible = reg_eligible;
+                let is_pending_this = matches!(
+                    &self.pending_job,
+                    Some(AutoFreezeJob::Region(cand))
+                        if cand.track_id == track.id
+                            && cand.region_id == target.region_id
+                            && cand.signature == target.signature
+                );
+                if cached {
+                    entry.state = RenderState::Cached;
+                } else if is_pending_this
+                    && matches!(entry.state, RenderState::Queued | RenderState::Rendering)
+                {
+                    any_queued_or_rendering = Some(entry.state);
+                } else if !reg_eligible {
+                    entry.state = if !track.region_caches.is_empty() {
+                        RenderState::Dirty
+                    } else {
+                        RenderState::Live
+                    };
+                    entry.stable_since_ms = now_ms;
+                } else if let Some(failure) = &entry.failure {
+                    entry.state = RenderState::Failed;
+                    if any_failed.is_none() {
+                        any_failed = Some(failure.clone());
+                    }
+                } else if now_ms.saturating_sub(entry.stable_since_ms)
+                    < u64::from(project.cache_settings.idle_seconds) * 1_000
+                {
+                    entry.state = RenderState::Dirty;
+                } else {
+                    entry.state = RenderState::Waiting;
+                }
             }
-            let cached = track
-                .render_cache
-                .as_ref()
-                .is_some_and(|cache| cache.signature == observation.signature);
-            let eligible = eligible_track(project, track, selected);
-            if eligible && !observation.eligible {
-                observation.stable_since_ms = now_ms;
+            if !targets.is_empty() {
+                self.region_summaries
+                    .insert(track.id, (cached_count, targets.len()));
             }
-            observation.eligible = eligible;
-            if cached {
-                observation.state = RenderState::Cached;
-            } else if self.pending == Some(track.id)
-                && matches!(
-                    observation.state,
-                    RenderState::Queued | RenderState::Rendering
-                )
-            {
-                // Keep the queued/rendering state until the worker reports.
-            } else if !eligible {
-                observation.state = if track.render_cache.is_some() {
+            let summary_state = if !targets.is_empty() && cached_count == targets.len() {
+                RenderState::Cached
+            } else if let Some(state) = any_queued_or_rendering {
+                state
+            } else if !track_safe || targets.is_empty() {
+                if track.render_cache.is_some() || !track.region_caches.is_empty() {
                     RenderState::Dirty
                 } else {
                     RenderState::Live
-                };
-                // Selection/arming/monitoring changes require a fresh idle
-                // interval after the track becomes safe to render again.
-                observation.stable_since_ms = now_ms;
-            } else if observation.failure.is_some() {
-                observation.state = RenderState::Failed;
-            } else if track.render_cache.is_some()
-                && now_ms.saturating_sub(observation.stable_since_ms)
-                    < u64::from(project.cache_settings.idle_seconds) * 1_000
-            {
-                observation.state = RenderState::Dirty;
+                }
+            } else if any_failed.is_some() && cached_count == 0 {
+                RenderState::Failed
             } else {
-                observation.state = RenderState::Waiting;
-            }
+                RenderState::Waiting
+            };
+            let obs = self
+                .observations
+                .entry(track.id)
+                .or_insert_with(|| Observation {
+                    signature: track_sig.clone(),
+                    stable_since_ms: now_ms,
+                    eligible: track_safe,
+                    state: summary_state,
+                    failure: any_failed.clone(),
+                });
+            obs.signature = track_sig;
+            obs.eligible = track_safe && cached_count < targets.len();
+            obs.state = summary_state;
+            obs.failure = any_failed;
         }
+        self.region_observations
+            .retain(|k, _| active_region_keys.contains(k));
     }
 
     /// Returns one pending candidate. `busy` covers recording, export,
@@ -238,12 +509,95 @@ impl AutoFreezePlanner {
         Some(candidate.id)
     }
 
+    /// Selects the next Track, Section, or Clip freeze job according to `cache_settings.granularity`.
+    pub fn next_job(
+        &mut self,
+        project: &Project,
+        selected: Option<Uuid>,
+        busy: bool,
+        now_ms: u64,
+    ) -> Option<AutoFreezeJob> {
+        if project.cache_settings.granularity == CacheGranularity::Track {
+            let track_id = self.next(project, selected, busy, now_ms)?;
+            let signature = project.render_signature(project.find_track(track_id)?);
+            let job = AutoFreezeJob::Track {
+                track_id,
+                signature,
+            };
+            self.pending_job = Some(job.clone());
+            return Some(job);
+        }
+        self.observe(project, selected, now_ms);
+        if busy
+            || self.pending.is_some()
+            || self.pending_job.is_some()
+            || project.cache_settings.validate().is_err()
+        {
+            return None;
+        }
+        let idle_ms = u64::from(project.cache_settings.idle_seconds) * 1_000;
+        for track in &project.tracks {
+            if !track_eligible_base(project, track, selected) {
+                continue;
+            }
+            for cand in track_region_targets(project, track) {
+                if region_is_cached(project, track, &cand) {
+                    continue;
+                }
+                let ready = self
+                    .region_observations
+                    .get(&(track.id, cand.region_id))
+                    .is_some_and(|obs| {
+                        obs.failure.is_none()
+                            && now_ms.saturating_sub(obs.stable_since_ms) >= idle_ms
+                    });
+                if ready {
+                    if let Some(obs) = self.region_observations.get_mut(&(track.id, cand.region_id))
+                    {
+                        obs.state = RenderState::Queued;
+                    }
+                    if let Some(t_obs) = self.observations.get_mut(&track.id) {
+                        t_obs.state = RenderState::Queued;
+                    }
+                    let job = AutoFreezeJob::Region(cand);
+                    self.pending = Some(track.id);
+                    self.pending_job = Some(job.clone());
+                    return Some(job);
+                }
+            }
+        }
+        None
+    }
+
     pub fn mark_rendering(&mut self, track: Uuid, signature: &str) {
         if self.pending == Some(track)
             && let Some(observation) = self.observations.get_mut(&track)
             && observation.signature == signature
         {
             observation.state = RenderState::Rendering;
+        }
+    }
+
+    pub fn mark_rendering_job(&mut self, job: &AutoFreezeJob) {
+        match job {
+            AutoFreezeJob::Track {
+                track_id,
+                signature,
+            } => self.mark_rendering(*track_id, signature),
+            AutoFreezeJob::Region(cand) => {
+                if let Some(obs) = self
+                    .region_observations
+                    .get_mut(&(cand.track_id, cand.region_id))
+                    && obs.signature == cand.signature
+                {
+                    obs.state = RenderState::Rendering;
+                }
+                if self.pending == Some(cand.track_id)
+                    && let Some(t_obs) = self.observations.get_mut(&cand.track_id)
+                {
+                    t_obs.state = RenderState::Rendering;
+                }
+            }
         }
     }
 
@@ -256,6 +610,7 @@ impl AutoFreezePlanner {
     ) {
         if self.pending == Some(track) {
             self.pending = None;
+            self.pending_job = None;
         }
         if let Some(observation) = self.observations.get_mut(&track)
             && observation.signature == signature
@@ -273,11 +628,43 @@ impl AutoFreezePlanner {
         }
     }
 
+    pub fn completed_job(&mut self, job: &AutoFreezeJob, result: &Result<(), String>, now_ms: u64) {
+        match job {
+            AutoFreezeJob::Track {
+                track_id,
+                signature,
+            } => self.completed(*track_id, signature, result, now_ms),
+            AutoFreezeJob::Region(cand) => {
+                if self.pending == Some(cand.track_id) {
+                    self.pending = None;
+                    self.pending_job = None;
+                }
+                if let Some(obs) = self
+                    .region_observations
+                    .get_mut(&(cand.track_id, cand.region_id))
+                    && obs.signature == cand.signature
+                {
+                    match result {
+                        Ok(()) => {
+                            obs.failure = None;
+                            obs.state = RenderState::Cached;
+                        }
+                        Err(error) => {
+                            obs.failure = Some((error.clone(), now_ms));
+                            obs.state = RenderState::Failed;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// A canceled safe-work request is not a plugin failure. Wait for a fresh
     /// idle interval before retrying, while keeping later work serialized.
     pub fn cancelled(&mut self, track: Uuid, signature: &str, now_ms: u64) {
         if self.pending == Some(track) {
             self.pending = None;
+            self.pending_job = None;
         }
         if let Some(observation) = self.observations.get_mut(&track)
             && observation.signature == signature
@@ -288,21 +675,62 @@ impl AutoFreezePlanner {
         }
     }
 
+    pub fn cancelled_job(&mut self, job: &AutoFreezeJob, now_ms: u64) {
+        match job {
+            AutoFreezeJob::Track {
+                track_id,
+                signature,
+            } => self.cancelled(*track_id, signature, now_ms),
+            AutoFreezeJob::Region(cand) => {
+                if self.pending == Some(cand.track_id) {
+                    self.pending = None;
+                    self.pending_job = None;
+                }
+                if let Some(obs) = self
+                    .region_observations
+                    .get_mut(&(cand.track_id, cand.region_id))
+                    && obs.signature == cand.signature
+                {
+                    obs.stable_since_ms = now_ms;
+                    obs.eligible = false;
+                    obs.state = RenderState::Waiting;
+                }
+            }
+        }
+    }
+
     /// Failures retry after a source edit or explicit retry following 30 s.
     pub fn retry_failed(&mut self, track: Uuid, now_ms: u64) -> bool {
+        let mut retried = false;
+        for ((tid, _), obs) in &mut self.region_observations {
+            if *tid == track
+                && self.pending != Some(track)
+                && obs.failure.as_ref().is_some_and(|(_, failed_ms)| {
+                    now_ms.saturating_sub(*failed_ms) >= RETRY_COOLDOWN_MS
+                })
+            {
+                obs.failure = None;
+                obs.state = RenderState::Waiting;
+                retried = true;
+            }
+        }
         let Some(observation) = self.observations.get_mut(&track) else {
-            return false;
+            return retried;
         };
         if self.pending == Some(track)
             || !observation.failure.as_ref().is_some_and(|(_, failed_ms)| {
                 now_ms.saturating_sub(*failed_ms) >= RETRY_COOLDOWN_MS
             })
         {
-            return false;
+            return retried;
         }
         observation.failure = None;
         observation.state = RenderState::Waiting;
         true
+    }
+
+    pub fn region_summary(&self, track: Uuid) -> Option<(usize, usize)> {
+        self.region_summaries.get(&track).copied()
     }
 
     pub fn state(&self, track: Uuid) -> RenderState {
@@ -322,6 +750,9 @@ impl AutoFreezePlanner {
     pub fn reset(&mut self) {
         self.observations.clear();
         self.pending = None;
+        self.region_observations.clear();
+        self.pending_job = None;
+        self.region_summaries.clear();
     }
 }
 
@@ -1635,6 +2066,116 @@ mod tests {
         let other_project = tempfile::tempdir().unwrap();
         symlink(outside.path(), other_project.path().join(CACHE_DIRECTORY)).unwrap();
         assert!(CacheStore::open(other_project.path(), Uuid::new_v4()).is_err());
+    }
+
+    #[test]
+    fn clip_and_section_granularity_preserve_untouched_region_caches() {
+        use crate::model::{Clip, Note, RegionRenderCache, SongSection};
+
+        // Legacy JSON without `granularity` deserializes cleanly as Track.
+        let legacy: CacheSettings =
+            serde_json::from_str(r#"{"enabled":true,"idle_seconds":10}"#).unwrap();
+        assert_eq!(legacy.granularity, CacheGranularity::Track);
+
+        let (mut project, tid) = playable_project();
+        let clip2 = Clip::midi(
+            "Bar 2",
+            4.0,
+            4.0,
+            vec![Note {
+                pitch: 64,
+                start_beat: 0.0,
+                length_beats: 1.0,
+                velocity: 0.8,
+                string_position: None,
+            }],
+        );
+        let c2_id = clip2.id;
+        project.tracks[0].clips[0].length_beats = 4.0;
+        let c1_id = project.tracks[0].clips[0].id;
+        project.tracks[0].clips.push(clip2.clone());
+        project.cache_settings.granularity = CacheGranularity::Clip;
+
+        let mut planner = AutoFreezePlanner::default();
+        assert_eq!(planner.next_job(&project, None, false, 0), None);
+        let first = planner.next_job(&project, None, false, 5_000).unwrap();
+        let AutoFreezeJob::Region(ref r1) = first else {
+            panic!("Expected Region job");
+        };
+        assert_eq!(r1.kind, RegionCacheKind::Clip);
+        assert_eq!(r1.region_id, c1_id);
+        planner.mark_rendering_job(&first);
+        assert_eq!(planner.state(tid), RenderState::Rendering);
+
+        project.tracks[0].region_caches.push(RegionRenderCache {
+            id: Uuid::new_v4(),
+            kind: RegionCacheKind::Clip,
+            region_id: c1_id,
+            path: "c1.wav".into(),
+            signature: r1.signature.clone(),
+            start_beat: r1.start_beat,
+            end_beat: r1.end_beat,
+            render_end_beat: r1.end_beat + 0.5,
+            storage: CacheStorage::Session,
+        });
+        planner.completed_job(&first, &Ok(()), 5_100);
+        planner.observe(&project, None, 5_200);
+        assert_eq!(planner.region_summary(tid), Some((1, 2)));
+
+        let second = planner.next_job(&project, None, false, 6_000).unwrap();
+        let AutoFreezeJob::Region(ref r2) = second else {
+            panic!("Expected second clip job");
+        };
+        assert_eq!(r2.region_id, c2_id);
+        project.tracks[0].region_caches.push(RegionRenderCache {
+            id: Uuid::new_v4(),
+            kind: RegionCacheKind::Clip,
+            region_id: c2_id,
+            path: "c2.wav".into(),
+            signature: r2.signature.clone(),
+            start_beat: r2.start_beat,
+            end_beat: r2.end_beat,
+            render_end_beat: r2.end_beat + 0.5,
+            storage: CacheStorage::Session,
+        });
+        planner.completed_job(&second, &Ok(()), 6_100);
+        planner.observe(&project, None, 6_200);
+        assert_eq!(planner.region_summary(tid), Some((2, 2)));
+        assert_eq!(planner.state(tid), RenderState::Cached);
+        assert_eq!(planner.next_job(&project, None, false, 10_000), None);
+
+        // Editing Clip 2 invalidates ONLY Clip 2; Clip 1 remains Cached!
+        if let ClipContent::Midi { notes } = &mut project.tracks[0].clips[1].content {
+            notes[0].pitch = 67;
+        }
+        planner.observe(&project, None, 11_000);
+        assert_eq!(planner.region_summary(tid), Some((1, 2)));
+        let rerun = planner.next_job(&project, None, false, 16_000).unwrap();
+        assert_eq!(rerun.track_id(), tid);
+        if let AutoFreezeJob::Region(cand) = rerun {
+            assert_eq!(cand.region_id, c2_id);
+        } else {
+            panic!("Expected Clip 2 re-render");
+        }
+
+        // Section mode with sections targets Section regions cleanly.
+        let s1 = SongSection::new("Verse", 0.0, 4.0);
+        let s2 = SongSection::new("Chorus", 4.0, 4.0);
+        let sec1 = s1.id;
+        let sec2 = s2.id;
+        project.sections.push(s1);
+        project.sections.push(s2);
+        project.cache_settings.granularity = CacheGranularity::Section;
+        project.tracks[0].region_caches.clear();
+        let mut sec_planner = AutoFreezePlanner::default();
+        assert_eq!(sec_planner.next_job(&project, None, false, 0), None);
+        let sj = sec_planner.next_job(&project, None, false, 5_000).unwrap();
+        let AutoFreezeJob::Region(sc1) = sj else {
+            panic!("Expected Section candidate");
+        };
+        assert_eq!(sc1.kind, RegionCacheKind::Section);
+        assert_eq!(sc1.region_id, sec1);
+        assert_ne!(sc1.region_id, sec2);
     }
 
     #[cfg(unix)]

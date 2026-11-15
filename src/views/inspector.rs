@@ -220,8 +220,14 @@ fn show_channel_tab(
             }
 
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                if track.render_cache.is_some() {
-                    if theme::active_pill_button(ui, "Frozen", true, 22.0).clicked() {
+                let frozen_regions = ui_state.project.valid_region_caches(&track).len();
+                if track.render_cache.is_some() || frozen_regions > 0 {
+                    let label = if track.render_cache.is_some() {
+                        "Frozen".to_owned()
+                    } else {
+                        format!("Frozen ({frozen_regions})")
+                    };
+                    if theme::active_pill_button(ui, &label, true, 22.0).clicked() {
                         actions.push(UiAction::UnfreezeTrack { track: track_id });
                     }
                 } else if track.has_instrument()

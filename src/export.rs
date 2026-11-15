@@ -297,8 +297,8 @@ pub fn export_audio(
                     runtime
                         .tracks
                         .iter()
-                        .filter_map(|track| {
-                            track
+                        .flat_map(|track| {
+                            let full_end = track
                                 .render_cache
                                 .as_ref()
                                 .filter(|cache| {
@@ -306,7 +306,18 @@ pub fn export_audio(
                                         cache.signature == project.render_signature(original)
                                     })
                                 })
-                                .map(|cache| cache.length_beats)
+                                .map_or(0.0_f64, |cache| cache.length_beats);
+                            let region_end = project
+                                .find_track(track.id)
+                                .map(|original| {
+                                    project
+                                        .valid_region_caches(original)
+                                        .into_iter()
+                                        .map(|rc| rc.render_end_beat)
+                                        .fold(0.0_f64, f64::max)
+                                })
+                                .unwrap_or(0.0_f64);
+                            [full_end, region_end]
                         })
                         .fold(0.0_f64, f64::max)
                 } else {
@@ -325,10 +336,13 @@ pub fn export_audio(
             let mut wav = None;
             let mut midi = None;
             let usable_cache = options.quality == RenderQuality::Draft
-                && track.render_cache.as_ref().is_some_and(|cache| {
+                && (track.render_cache.as_ref().is_some_and(|cache| {
                     cache.signature == project.render_signature(track)
                         && absolute(&directory, Path::new(&cache.path)).is_file()
-                });
+                }) || project
+                    .valid_region_caches(track)
+                    .into_iter()
+                    .any(|rc| absolute(&directory, Path::new(&rc.path)).is_file()));
             if track.kind != TrackKind::Midi || track.has_instrument() || usable_cache {
                 let filename = format!("{base}.wav");
                 crate::audio::render_export_wav_with_cancel(

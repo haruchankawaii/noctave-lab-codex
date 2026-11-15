@@ -2143,4 +2143,258 @@ mod tests {
         let _ = run_frame(&ctx, &mut ui, &audio, None);
         ui.project.validate().unwrap();
     }
+
+    fn run_frame_events(
+        ctx: &egui::Context,
+        ui: &mut DawUi,
+        audio: &AudioView,
+        events: Vec<egui::Event>,
+    ) -> (Vec<UiAction>, egui::FullOutput) {
+        let mut actions = Vec::new();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, 900.0),
+            )),
+            focused: true,
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run(raw, |ctx| {
+            actions = show(ui, ctx, audio);
+        });
+        (actions, output)
+    }
+
+    fn walk_shapes_text(
+        shapes: &[egui::epaint::Shape],
+        needle: &str,
+        all_texts: &mut Vec<String>,
+    ) -> Option<egui::Pos2> {
+        for shape in shapes {
+            match shape {
+                egui::epaint::Shape::Text(t) => {
+                    let s = t.galley.text().to_string();
+                    let found = s.contains(needle);
+                    let center = t.pos + t.galley.size() * 0.5;
+                    all_texts.push(s);
+                    if found {
+                        return Some(center);
+                    }
+                }
+                egui::epaint::Shape::Vec(inner) => {
+                    if let Some(pos) = walk_shapes_text(inner, needle, all_texts) {
+                        return Some(pos);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn find_rendered_text(output: &egui::FullOutput, needle: &str) -> (Option<egui::Pos2>, Vec<String>) {
+        let mut all_texts = Vec::new();
+        for clipped in &output.shapes {
+            let mut batch = Vec::new();
+            let hit = match &clipped.shape {
+                egui::epaint::Shape::Text(t) => {
+                    let s = t.galley.text().to_string();
+                    let found = s.contains(needle);
+                    let center = t.pos + t.galley.size() * 0.5;
+                    batch.push(s);
+                    if found { Some(center) } else { None }
+                }
+                egui::epaint::Shape::Vec(inner) => walk_shapes_text(inner, needle, &mut batch),
+                _ => None,
+            };
+            all_texts.extend(batch);
+            if hit.is_some() {
+                return (hit, all_texts);
+            }
+        }
+        (None, all_texts)
+    }
+
+    fn find_exact_text_near_y(
+        output: &egui::FullOutput,
+        exact: &str,
+        target_y: f32,
+    ) -> Option<egui::Pos2> {
+        fn walk(shapes: &[egui::epaint::Shape], exact: &str, target_y: f32) -> Option<egui::Pos2> {
+            for shape in shapes.iter().rev() {
+                match shape {
+                    egui::epaint::Shape::Text(t) => {
+                        let center = t.pos + t.galley.size() * 0.5;
+                        if t.galley.text() == exact && (center.y - target_y).abs() < 22.0 {
+                            return Some(center);
+                        }
+                    }
+                    egui::epaint::Shape::Vec(inner) => {
+                        if let Some(pos) = walk(inner, exact, target_y) {
+                            return Some(pos);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        for clipped in output.shapes.iter().rev() {
+            let hit = match &clipped.shape {
+                egui::epaint::Shape::Text(t) => {
+                    let center = t.pos + t.galley.size() * 0.5;
+                    if t.galley.text() == exact && (center.y - target_y).abs() < 22.0 {
+                        Some(center)
+                    } else {
+                        None
+                    }
+                }
+                egui::epaint::Shape::Vec(inner) => walk(inner, exact, target_y),
+                _ => None,
+            };
+            if hit.is_some() {
+                return hit;
+            }
+        }
+        None
+    }
+
+    fn click_at(
+        ctx: &egui::Context,
+        ui: &mut DawUi,
+        audio: &AudioView,
+        pos: egui::Pos2,
+    ) -> Vec<UiAction> {
+        let _ = run_frame_events(ctx, ui, audio, vec![egui::Event::PointerMoved(pos)]);
+        let (actions, _) = run_frame_events(
+            ctx,
+            ui,
+            audio,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        actions
+    }
+
+    #[test]
+    fn audio_settings_loopback_controls_and_cache_granularity_modal_work() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let mut audio = AudioView {
+            input_device: "Loopback Mic".into(),
+            ..AudioView::default()
+        };
+
+        // 1. Audio Settings: idle loopback button emits RunLoopbackTest on click.
+        ui.audio_settings_open = true;
+        let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (pos, _) = find_rendered_text(&out, "Measure Loopback");
+        let btn_pos = pos.expect("Measure Loopback button should render in Audio Settings");
+        let actions = click_at(&ctx, &mut ui, &audio, btn_pos);
+        assert!(
+            actions.iter().any(|a| matches!(a, UiAction::RunLoopbackTest)),
+            "clicking Measure Loopback should emit RunLoopbackTest, got: {actions:?}"
+        );
+
+        // 2. Audio Settings: running loopback state shows spinner & Cancel Test emits CancelLoopbackTest.
+        audio.loopback_running = true;
+        let (_, out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (cancel_pos, texts) = find_rendered_text(&out, "Cancel Test");
+        assert!(
+            texts.iter().any(|t| t.contains("Measuring round-trip latency")),
+            "running loopback status label missing"
+        );
+        let cancel_actions = click_at(
+            &ctx,
+            &mut ui,
+            &audio,
+            cancel_pos.expect("Cancel Test button should render"),
+        );
+        assert!(
+            cancel_actions
+                .iter()
+                .any(|a| matches!(a, UiAction::CancelLoopbackTest)),
+            "clicking Cancel Test should emit CancelLoopbackTest"
+        );
+
+        // 3. Audio Settings: Ok measurement & Err readout render cleanly.
+        audio.loopback_running = false;
+        audio.loopback_result = Some(Ok(crate::recording_timing::LoopbackMeasurement {
+            total_round_trip_ms: 10.67,
+            recommended_offset_ms: -10.67,
+            peak_correlation: 0.98,
+            snr_db: 28.4,
+            channel_label: "L",
+            sample_rate: 48_000,
+        }));
+        let (_, out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        assert!(
+            find_rendered_text(&out, "Round-trip: 10.67 ms").0.is_some(),
+            "Ok measurement metrics should render in Audio Settings"
+        );
+
+        audio.loopback_result = Some(Err("No return signal detected".into()));
+        let (_, out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        assert!(
+            find_rendered_text(&out, "No return signal detected").0.is_some(),
+            "Err measurement message should render in Audio Settings"
+        );
+
+        // 4. Cache Manager: granularity pills switch setting and region_summaries render.
+        ui.audio_settings_open = false;
+        let tid = ui.project.add_track(TrackKind::Midi);
+        ui.cache_open = true;
+        audio.cache_status.states = vec![(tid, "Ready".into())];
+        audio
+            .cache_status
+            .region_summaries
+            .insert(tid, "2/3 clips frozen".into());
+        let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        assert!(
+            find_rendered_text(&out, "2/3 clips frozen").0.is_some(),
+            "region cache summary should render next to track state"
+        );
+        let gran_y = find_rendered_text(&out, "Granularity:")
+            .0
+            .expect("Granularity row should render in Cache Manager")
+            .y;
+        let clip_pill_pos = find_exact_text_near_y(&out, "Clip", gran_y)
+            .expect("Clip granularity pill should render");
+        let clip_actions = click_at(&ctx, &mut ui, &audio, clip_pill_pos);
+        assert_eq!(
+            ui.project.cache_settings.granularity,
+            crate::cache::CacheGranularity::Clip
+        );
+        assert!(
+            clip_actions
+                .iter()
+                .any(|a| matches!(a, UiAction::ProjectChanged)),
+            "switching cache granularity should emit ProjectChanged"
+        );
+
+        let (_, out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let sec_pill_pos = find_exact_text_near_y(&out, "Section", gran_y)
+            .expect("Section granularity pill should render");
+        let _ = click_at(&ctx, &mut ui, &audio, sec_pill_pos);
+        assert_eq!(
+            ui.project.cache_settings.granularity,
+            crate::cache::CacheGranularity::Section
+        );
+    }
 }
