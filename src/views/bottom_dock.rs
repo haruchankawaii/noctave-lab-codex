@@ -1,16 +1,21 @@
+use crate::bass;
 use crate::drums::{DrumPiece, DrumPreset};
 use crate::effects::{AudioEffect, EffectKind, EffectSettings, EqFilter, PitchQuality};
 use crate::external_drum_rack::{self, PadPreset};
-use crate::harmony::{HarmonyGenre, HarmonyMode, HarmonyMood, TonalMode, pitch_class_name};
+use crate::harmony::{
+    self, ChordQuality, HarmonyGenre, HarmonyMode, HarmonyMood, TonalMode, pitch_class_name,
+};
 use crate::ideas::{
     DETECTOR_VERSION, IdeaPreviewMode, IdeaRole, InterpretationStrength, PhraseRange, PrettyGrid,
     PrettyScale, MAX_IDEA_NOTES, source_signature,
 };
 use crate::model::{
-    ClipContent, Note, PluginRef, SongSection, Track, TrackKind,
+    ClipContent, Note, PluginRef, Project, SongSection, Track, TrackKind,
 };
 use crate::phosphor;
-use crate::rhythm::{DrumClass, RhythmMode, RhythmProfile, RhythmSubdivision};
+use crate::rhythm::{
+    self, DrumClass, HitCorrection, RhythmLock, RhythmMode, RhythmProfile, RhythmSubdivision,
+};
 use crate::routing::{self, EffectTarget, MixerNode, SendTap, SidechainRoute};
 use crate::song::{SectionEnding, SectionVariation};
 use crate::strings::STRING_ROLL_MAX_FRET;
@@ -4412,16 +4417,126 @@ fn show_native_effect_editor(
 // TAB: HARMONY
 // =========================================================================
 
+fn next_generator_seed(seed: u64) -> u64 {
+    let mut value = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+fn show_seed_control(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, seed: &mut u64) -> bool {
+    let mut changed = false;
+    ui.label(theme::text_regular("Seed:", 11.0, theme::TEXT_MUTED));
+    ui.push_id(id_salt, |ui| {
+        changed |= ui.add(egui::DragValue::new(seed).speed(1.0)).changed();
+        if theme::outline_button(ui, "New Seed", 22.0).clicked() {
+            *seed = next_generator_seed(*seed);
+            changed = true;
+        }
+    });
+    changed
+}
+
+fn show_section_range_control(
+    ui: &mut egui::Ui,
+    id_prefix: &str,
+    sections: &[SongSection],
+    beats_per_bar: f64,
+    max_bars: f64,
+    section: &mut Option<Uuid>,
+    (start_beat, length_beats): (&mut f64, &mut f64),
+) -> bool {
+    let mut changed = false;
+    let bar = beats_per_bar.max(0.25);
+    let mut start_bar = (*start_beat / bar + 1.0).max(1.0);
+    let mut len_bars = (*length_beats / bar).clamp(0.03125, max_bars);
+    let sec_label = section
+        .and_then(|sid| sections.iter().find(|s| s.id == sid))
+        .map_or("Custom range", |s| s.name.as_str());
+
+    ui.label(theme::text_regular("Scope:", 11.0, theme::TEXT_MUTED));
+    egui::ComboBox::from_id_salt((id_prefix, "section"))
+        .width(126.0)
+        .selected_text(sec_label)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(section.is_none(), "Custom range").clicked() {
+                *section = None;
+                changed = true;
+            }
+            for s in sections {
+                if ui.selectable_label(*section == Some(s.id), &s.name).clicked() {
+                    *section = Some(s.id);
+                    start_bar = (s.start_beat / bar + 1.0).max(1.0);
+                    len_bars = (s.length_beats / bar).clamp(0.03125, max_bars);
+                    changed = true;
+                }
+            }
+        });
+
+    let a = ui.add(
+        egui::DragValue::new(&mut start_bar)
+            .prefix("Bar ")
+            .speed(0.25)
+            .range(1.0..=25_000.0)
+            .max_decimals(2),
+    );
+    let b = ui.add(
+        egui::DragValue::new(&mut len_bars)
+            .suffix(" bars")
+            .speed(0.25)
+            .range(0.03125..=max_bars)
+            .max_decimals(2),
+    );
+    if a.changed() || b.changed() {
+        *section = None;
+        changed = true;
+    }
+    if changed {
+        *start_beat = (start_bar - 1.0) * bar;
+        *length_beats = (len_bars * bar).clamp(0.001, 4096.0);
+    }
+    changed
+}
+
 fn show_harmony_tab(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
-    _audio: &AudioView,
+    audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    let mut cfg = ui_state.project.harmony_generation.clone();
-    let mut cfg_changed = false;
+    let original = ui_state.project.harmony_generation.clone();
+    let mut cfg = original.clone();
+    let busy = ui_state.harmony_pending || audio.recording || audio.analysis_pending;
+    let beats_per_bar = ui_state.project.beats_per_bar();
 
-    ui.horizontal(|ui| {
+    let pitched_midi_tracks: Vec<(Uuid, String)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Midi && t.has_pitched_instrument())
+        .map(|t| (t.id, t.name.clone()))
+        .collect();
+    let source_candidates: Vec<(Uuid, String, bool)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Idea || t.kind == TrackKind::Midi)
+        .flat_map(|t| {
+            t.clips.iter().filter_map(move |c| match (&t.kind, &c.content) {
+                (TrackKind::Idea, ClipContent::Audio { .. }) => Some((
+                    c.id,
+                    format!("{} · {} (Idea)", t.name, c.name),
+                    t.role.as_deref().is_none_or(|r| IdeaRole::classify(r).supports_pitch()),
+                )),
+                (TrackKind::Midi, ClipContent::Midi { notes }) if !notes.is_empty() => {
+                    Some((c.id, format!("{} · {} (MIDI)", t.name, c.name), true))
+                }
+                _ => None,
+            })
+        })
+        .collect();
+
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} Harmony Generator", phosphor::regular::MUSIC_NOTES),
             13.0,
@@ -4432,116 +4547,366 @@ fn show_harmony_tab(
             if theme::outline_button(ui, "Cancel", 26.0).clicked() {
                 actions.push(UiAction::CancelHarmony);
             }
-        } else if theme::primary_button(ui, "Generate Harmony", 26.0).clicked() {
-            actions.push(UiAction::GenerateHarmony);
+        } else {
+            let can_gen = cfg.validate().is_ok() && !busy;
+            ui.add_enabled_ui(can_gen, |ui| {
+                if theme::primary_button(ui, "Generate Harmony", 26.0).clicked() {
+                    if ui_state.harmony_previewing {
+                        actions.push(UiAction::StopHarmonyPreview);
+                    }
+                    actions.push(UiAction::GenerateHarmony);
+                }
+            });
         }
         if theme::outline_button(ui, "Open Chord Map", 26.0).clicked() {
             ui_state.chord_map.open = true;
         }
+        let aud_label = ui_state
+            .harmony_audition_track()
+            .and_then(|id| pitched_midi_tracks.iter().find(|(tid, _)| *tid == id))
+            .map_or("Default Synth", |(_, n)| n.as_str());
+        egui::ComboBox::from_id_salt("harm_audition_cb")
+            .width(130.0)
+            .selected_text(format!("Audition: {aud_label}"))
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(ui_state.harmony_audition.is_none(), "Default Synth")
+                    .clicked()
+                {
+                    ui_state.harmony_audition = None;
+                }
+                for (tid, name) in &pitched_midi_tracks {
+                    if ui
+                        .selectable_label(ui_state.harmony_audition == Some(*tid), name)
+                        .clicked()
+                    {
+                        ui_state.harmony_audition = Some(*tid);
+                    }
+                }
+            });
         if !ui_state.harmony_message.is_empty() {
-            ui.label(theme::text_regular(&ui_state.harmony_message, 11.5, theme::TEXT_MUTED));
+            ui.label(theme::text_regular(
+                &ui_state.harmony_message,
+                11.5,
+                theme::TEXT_MUTED,
+            ));
         }
     });
 
     ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt("harm_mode_cb")
-            .width(160.0)
-            .selected_text(cfg.mode.name())
-            .show_ui(ui, |ui| {
-                for &m in HarmonyMode::ALL {
-                    if ui.selectable_label(cfg.mode == m, m.name()).clicked() {
-                        cfg.mode = m;
-                        cfg_changed = true;
-                    }
-                }
-            });
-
-        egui::ComboBox::from_id_salt("harm_genre_cb")
-            .width(145.0)
-            .selected_text(cfg.genre.name())
-            .show_ui(ui, |ui| {
-                for &g in HarmonyGenre::ALL {
-                    if ui.selectable_label(cfg.genre == g, g.name()).clicked() {
-                        cfg.genre = g;
-                        cfg_changed = true;
-                    }
-                }
-            });
-
-        egui::ComboBox::from_id_salt("harm_mood_cb")
-            .width(96.0)
-            .selected_text(cfg.mood.name())
-            .show_ui(ui, |ui| {
-                for &m in HarmonyMood::ALL {
-                    if ui.selectable_label(cfg.mood == m, m.name()).clicked() {
-                        cfg.mood = m;
-                        cfg_changed = true;
-                    }
-                }
-            });
-
-        egui::ComboBox::from_id_salt("harm_tonal_cb")
-            .width(96.0)
-            .selected_text(cfg.tonal_mode.name())
-            .show_ui(ui, |ui| {
-                for &t in TonalMode::ALL {
-                    if ui.selectable_label(cfg.tonal_mode == t, t.name()).clicked() {
-                        cfg.tonal_mode = t;
-                        cfg_changed = true;
-                    }
-                }
-            });
-
-        cfg_changed |= ui.checkbox(&mut cfg.auto_key, "Auto Key").changed();
-        ui.label(theme::text_regular("Complex:", 11.0, theme::TEXT_MUTED));
-        cfg_changed |= ui.add(egui::Slider::new(&mut cfg.complexity, 0.0..=1.0).max_decimals(2)).changed();
-        ui.label(theme::text_regular("Seed:", 11.0, theme::TEXT_MUTED));
-        cfg_changed |= ui.add(egui::DragValue::new(&mut cfg.seed)).changed();
-    });
-
-    if cfg_changed {
-        ui_state.project.harmony_generation = cfg;
-        ui_state.project_changed();
-        actions.push(UiAction::ProjectChanged);
-    }
-
-    ui.add_space(6.0);
-    if let Some(preview) = &ui_state.harmony_preview_state {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (idx, cand) in preview.candidates.iter().enumerate() {
-                let chords_summary: Vec<String> =
-                    cand.chords.iter().map(|c| c.name.clone()).collect();
-                theme::inner_card_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(theme::text_bold(
-                            format!("Candidate #{} — {}", idx + 1, cand.name),
-                            12.0,
-                            theme::TEXT_PRIMARY,
-                        ));
-                        ui.label(theme::text_mono(
-                            chords_summary.join(" → "),
-                            11.5,
-                            ACCENT_BLUE,
-                        ));
-                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                            if theme::primary_button(ui, "Apply", 24.0).clicked() {
-                                actions.push(UiAction::ApplyHarmony { candidate: idx });
-                            }
-                            if ui_state.harmony_previewing && ui_state.harmony_selected_candidate == idx {
-                                if theme::active_pill_button(ui, "Stop", true, 24.0).clicked() {
-                                    actions.push(UiAction::StopHarmonyPreview);
-                                }
-                            } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
-                                ui_state.harmony_selected_candidate = idx;
-                                actions.push(UiAction::PreviewHarmony { candidate: idx });
+    egui::ScrollArea::vertical()
+        .id_salt("harmony_dock_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_enabled_ui(!busy, |ui| {
+                // Row 1: Mode, Key/Scale, Sources
+                ui.horizontal_wrapped(|ui| {
+                    egui::ComboBox::from_id_salt("harm_mode_cb")
+                        .width(155.0)
+                        .selected_text(cfg.mode.name())
+                        .show_ui(ui, |ui| {
+                            for &m in HarmonyMode::ALL {
+                                ui.selectable_value(&mut cfg.mode, m, m.name());
                             }
                         });
+
+                    ui.checkbox(&mut cfg.auto_key, "Auto Key");
+                    ui.add_enabled_ui(!cfg.auto_key, |ui| {
+                        let root_idx = cfg.root % 12;
+                        egui::ComboBox::from_id_salt("harm_root_cb")
+                            .width(58.0)
+                            .selected_text(pitch_class_name(root_idx))
+                            .show_ui(ui, |ui| {
+                                for pc in 0..12u8 {
+                                    ui.selectable_value(&mut cfg.root, pc, pitch_class_name(pc));
+                                }
+                            });
+                    });
+                    let mut chosen_mode = cfg.tonal_mode;
+                    egui::ComboBox::from_id_salt("harm_tonal_cb")
+                        .width(96.0)
+                        .selected_text(chosen_mode.name())
+                        .show_ui(ui, |ui| {
+                            for &t in TonalMode::ALL {
+                                ui.selectable_value(&mut chosen_mode, t, t.name());
+                            }
+                        });
+                    if chosen_mode != cfg.tonal_mode {
+                        cfg.tonal_mode = chosen_mode;
+                        cfg.auto_key = false;
+                    }
+
+                    // Multi-layer source_ids selector
+                    let src_label = if cfg.source_ids.is_empty() {
+                        "Sources: All layers".to_string()
+                    } else {
+                        format!("Sources ({} selected)", cfg.source_ids.len())
+                    };
+                    ui.menu_button(src_label, |ui| {
+                        if ui.selectable_label(cfg.source_ids.is_empty(), "All layers (Auto)").clicked() {
+                            cfg.source_ids.clear();
+                        }
+                        ui.separator();
+                        for (cid, label, pitched) in &source_candidates {
+                            let mut checked = cfg.source_ids.contains(cid);
+                            if ui
+                                .add_enabled(*pitched, egui::Checkbox::new(&mut checked, label))
+                                .changed()
+                            {
+                                if checked && !cfg.source_ids.contains(cid) {
+                                    cfg.source_ids.push(*cid);
+                                } else {
+                                    cfg.source_ids.retain(|id| id != cid);
+                                }
+                            }
+                        }
                     });
                 });
-                ui.add_space(4.0);
+
+                // Row 2: Scope/Section, bars_per_chord, include_parts
+                ui.horizontal_wrapped(|ui| {
+                    show_section_range_control(
+                        ui,
+                        "harmony",
+                        &ui_state.project.sections,
+                        beats_per_bar,
+                        64.0,
+                        &mut cfg.section,
+                        (&mut cfg.start_beat, &mut cfg.length_beats),
+                    );
+                    super::hairline_sep(ui);
+                    ui.label(theme::text_regular("Chord span:", 11.0, theme::TEXT_MUTED));
+                    ui.add(
+                        egui::DragValue::new(&mut cfg.bars_per_chord)
+                            .suffix(" bars")
+                            .range(1..=4),
+                    );
+                    ui.checkbox(&mut cfg.include_parts, "Include accompaniment")
+                        .on_hover_text("Also generate supporting harmony/pad MIDI layers alongside the chord lane");
+                });
+
+                // Row 3: Genre, Mood, Complexity, Creativity, Seed
+                ui.horizontal_wrapped(|ui| {
+                    egui::ComboBox::from_id_salt("harm_genre_cb")
+                        .width(148.0)
+                        .selected_text(cfg.genre.name())
+                        .show_ui(ui, |ui| {
+                            for &g in HarmonyGenre::ALL {
+                                ui.selectable_value(&mut cfg.genre, g, g.name());
+                            }
+                        });
+                    ui.add_enabled_ui(cfg.genre != HarmonyGenre::JapaneseMathRock, |ui| {
+                        egui::ComboBox::from_id_salt("harm_mood_cb")
+                            .width(92.0)
+                            .selected_text(cfg.mood.name())
+                            .show_ui(ui, |ui| {
+                                for &m in HarmonyMood::ALL {
+                                    ui.selectable_value(&mut cfg.mood, m, m.name());
+                                }
+                            });
+                    })
+                    .response
+                    .on_disabled_hover_text("Mood is unused in Japanese Math Rock graph mode.");
+
+                    ui.label(theme::text_regular("Complex:", 11.0, theme::TEXT_MUTED));
+                    ui.add(egui::Slider::new(&mut cfg.complexity, 0.0..=1.0).max_decimals(2));
+                    ui.label(theme::text_regular("Creativity:", 11.0, theme::TEXT_MUTED));
+                    ui.add(egui::Slider::new(&mut cfg.creativity, 0.0..=1.0).max_decimals(2));
+                    show_seed_control(ui, "harm_seed_ctl", &mut cfg.seed);
+                });
+            });
+
+            if cfg != original {
+                ui_state.project.harmony_generation = cfg.clone();
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                if ui_state.harmony_previewing {
+                    actions.push(UiAction::StopHarmonyPreview);
+                }
+            }
+
+            ui.add_space(6.0);
+            if let Some(mut preview) = ui_state.harmony_preview_state.take() {
+                let is_stale = preview.signature != harmony::input_signature(&ui_state.project, &cfg);
+                if is_stale {
+                    ui.label(theme::text_regular(
+                        "Preview candidates are stale after source, chord, or control edits. Click 'Generate Harmony' to refresh.",
+                        11.5,
+                        ACCENT_AMBER,
+                    ));
+                    ui.add_space(4.0);
+                }
+                for (idx, cand) in preview.candidates.iter_mut().enumerate() {
+                    let chords_summary: String = cand
+                        .chords
+                        .iter()
+                        .map(|c| {
+                            if let Some(ch) = &c.chord {
+                                format!("{} ({})", c.name, ch.roman)
+                            } else {
+                                c.name.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    theme::inner_card_frame().show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(theme::text_bold(
+                                format!(
+                                    "Candidate #{} — {} ({}) · Score {:.0}%",
+                                    idx + 1,
+                                    cand.name,
+                                    cand.key.name(),
+                                    cand.score * 100.0
+                                ),
+                                12.0,
+                                theme::TEXT_PRIMARY,
+                            ));
+                            ui.label(theme::text_mono(chords_summary, 11.5, ACCENT_BLUE));
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                if theme::primary_button(ui, "Apply", 24.0).clicked() {
+                                    actions.push(UiAction::ApplyHarmony { candidate: idx });
+                                }
+                                if ui_state.harmony_previewing && ui_state.harmony_selected_candidate == idx {
+                                    if theme::active_pill_button(ui, "Stop", true, 24.0).clicked() {
+                                        actions.push(UiAction::StopHarmonyPreview);
+                                    }
+                                } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                    ui_state.harmony_selected_candidate = idx;
+                                    actions.push(UiAction::PreviewHarmony { candidate: idx });
+                                }
+                            });
+                        });
+
+                        egui::CollapsingHeader::new("Theory breakdown, compatibility & chord edits")
+                            .id_salt(("harmony_cand_detail", idx))
+                            .default_open(idx == ui_state.harmony_selected_candidate)
+                            .show(ui, |ui| {
+                                show_harmony_candidate_details(
+                                    ui,
+                                    &ui_state.project,
+                                    &cfg,
+                                    cand,
+                                    &mut ui_state.harmony_message,
+                                    busy || is_stale,
+                                    beats_per_bar,
+                                );
+                            });
+                    });
+                    ui.add_space(4.0);
+                }
+                ui_state.harmony_preview_state = Some(preview);
             }
         });
+}
+
+fn show_harmony_candidate_details(
+    ui: &mut egui::Ui,
+    project: &Project,
+    settings: &harmony::HarmonySettings,
+    cand: &mut harmony::HarmonyCandidate,
+    message_out: &mut String,
+    disabled: bool,
+    beats_per_bar: f64,
+) {
+    let mut edited = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.add_enabled_ui(!disabled, |ui| {
+            for (label, semi) in [("Transpose -1", -1i8), ("Transpose +1", 1i8)] {
+                if theme::outline_button(ui, label, 22.0).clicked() {
+                    match harmony::transpose_candidate(cand, semi) {
+                        Ok(()) => edited = true,
+                        Err(err) => *message_out = err,
+                    }
+                }
+            }
+        });
+        ui.label(theme::text_regular(
+            "Preview edits apply on 'Apply'",
+            11.0,
+            theme::TEXT_MUTED,
+        ));
+    });
+
+    for exp in &cand.explanations {
+        ui.label(theme::text_regular(format!("• {exp}"), 11.0, theme::TEXT_MUTED));
+    }
+
+    if !cand.compatibility.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::text_semibold("Layer fit:", 11.0, theme::TEXT_MUTED));
+            for layer in &cand.compatibility {
+                ui.label(theme::text_regular(
+                    format!("{} ({}) {:.0}% [{}n]", layer.name, layer.role, layer.score * 100.0, layer.notes),
+                    11.0,
+                    ACCENT_BLUE,
+                ));
+            }
+        });
+    }
+
+    let key = cand.key.clone();
+    let bar = beats_per_bar.max(0.25);
+    for (ci, event) in cand.chords.iter_mut().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            let roman = event.chord.as_ref().map_or("Text", |c| c.roman.as_str());
+            ui.label(theme::text_semibold(
+                format!("{roman} · {}", event.name),
+                11.5,
+                if event.locked { ACCENT_AMBER } else { ACCENT_BLUE },
+            ));
+            ui.label(theme::text_regular(
+                format!(
+                    "Bar {:.2} ({:.2}b){}",
+                    event.start_beat / bar + 1.0,
+                    event.length_beats / bar,
+                    if event.locked { " [LOCKED]" } else { "" }
+                ),
+                11.0,
+                theme::TEXT_MUTED,
+            ));
+            if let Some(ch) = event.chord.as_ref() {
+                let mut root = ch.root % 12;
+                let mut quality = ch.quality;
+                let voicing: String = ch
+                    .notes
+                    .iter()
+                    .map(|p| note_name(*p))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let explanation = ch.explanation.clone();
+                ui.add_enabled_ui(!disabled && !event.locked, |ui| {
+                    egui::ComboBox::from_id_salt(("harm_cand_root", ci))
+                        .width(54.0)
+                        .selected_text(pitch_class_name(root))
+                        .show_ui(ui, |ui| {
+                            for pc in 0..12u8 {
+                                ui.selectable_value(&mut root, pc, pitch_class_name(pc));
+                            }
+                        });
+                    egui::ComboBox::from_id_salt(("harm_cand_qual", ci))
+                        .width(118.0)
+                        .selected_text(quality.name())
+                        .show_ui(ui, |ui| {
+                            for &q in ChordQuality::ALL {
+                                ui.selectable_value(&mut quality, q, q.name());
+                            }
+                        });
+                });
+                if root != ch.root || quality != ch.quality {
+                    match harmony::correct_chord(event, root, quality, &key) {
+                        Ok(()) => edited = true,
+                        Err(err) => *message_out = err,
+                    }
+                }
+                ui.label(theme::text_mono(voicing, 10.5, theme::TEXT_PRIMARY));
+                ui.label(theme::text_regular(explanation, 10.5, theme::TEXT_MUTED));
+            }
+        });
+    }
+
+    if edited && let Err(err) = harmony::rescore_candidate(project, settings, cand) {
+        *message_out = err;
     }
 }
 
@@ -4552,13 +4917,48 @@ fn show_harmony_tab(
 fn show_bass_tab(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
-    _audio: &AudioView,
+    audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    let mut cfg = ui_state.project.bass_generation.clone();
-    let mut cfg_changed = false;
+    let original = ui_state.project.bass_generation.clone();
+    let mut cfg = original.clone();
+    let busy = ui_state.bass_pending || audio.recording || audio.analysis_pending;
+    let beats_per_bar = ui_state.project.beats_per_bar();
 
-    ui.horizontal(|ui| {
+    let midi_tracks: Vec<(Uuid, String, bool)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Midi)
+        .map(|t| (t.id, t.name.clone(), t.has_pitched_instrument()))
+        .collect();
+    let humming_sources: Vec<(Uuid, String, bool)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Idea)
+        .flat_map(|t| {
+            t.clips
+                .iter()
+                .filter(|c| matches!(c.content, ClipContent::Audio { .. }))
+                .map(move |c| {
+                    let pitched = t
+                        .role
+                        .as_deref()
+                        .is_none_or(|r| IdeaRole::classify(r).supports_pitch());
+                    (c.id, format!("{} · {}", t.name, c.name), pitched)
+                })
+        })
+        .collect();
+
+    let ref_check = cfg
+        .reference_source
+        .map(|_| bass::reference_preview(&ui_state.project, &cfg));
+    let can_gen = !busy
+        && cfg.validate().is_ok()
+        && ref_check.as_ref().is_none_or(|r| r.is_ok());
+
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} Bass Generator", phosphor::regular::GUITAR),
             13.0,
@@ -4569,100 +4969,266 @@ fn show_bass_tab(
             if theme::outline_button(ui, "Cancel", 26.0).clicked() {
                 actions.push(UiAction::CancelBass);
             }
-        } else if theme::primary_button(ui, "Generate Bass", 26.0).clicked() {
-            actions.push(UiAction::GenerateBass);
+        } else {
+            ui.add_enabled_ui(can_gen, |ui| {
+                if theme::primary_button(ui, "Generate Bass", 26.0).clicked() {
+                    if ui_state.bass_previewing {
+                        actions.push(UiAction::StopBassPreview);
+                    }
+                    actions.push(UiAction::GenerateBass);
+                }
+            });
         }
         if !ui_state.bass_message.is_empty() {
-            ui.label(theme::text_regular(&ui_state.bass_message, 11.5, theme::TEXT_MUTED));
+            ui.label(theme::text_regular(
+                &ui_state.bass_message,
+                11.5,
+                theme::TEXT_MUTED,
+            ));
         }
     });
 
     ui.add_space(6.0);
-    let midi_tracks: Vec<(Uuid, String)> = ui_state
-        .project
-        .tracks
-        .iter()
-        .filter(|t| t.kind == TrackKind::Midi)
-        .map(|t| (t.id, t.name.clone()))
-        .collect();
-
-    ui.horizontal_wrapped(|ui| {
-        let target_label = cfg
-            .target
-            .and_then(|id| midi_tracks.iter().find(|(tid, _)| *tid == id))
-            .map(|(_, n)| n.as_str())
-            .unwrap_or("Create New Bass Track");
-        egui::ComboBox::from_id_salt("bass_target_cb")
-            .width(150.0)
-            .selected_text(target_label)
-            .show_ui(ui, |ui| {
-                if ui.selectable_label(cfg.target.is_none(), "Create New Bass Track").clicked() {
-                    cfg.target = None;
-                    cfg_changed = true;
-                }
-                for (id, name) in &midi_tracks {
-                    if ui.selectable_label(cfg.target == Some(*id), name).clicked() {
-                        cfg.target = Some(*id);
-                        cfg_changed = true;
-                    }
-                }
-            });
-
-        egui::ComboBox::from_id_salt("bass_genre_cb")
-            .width(140.0)
-            .selected_text(cfg.genre.name())
-            .show_ui(ui, |ui| {
-                for &g in HarmonyGenre::ALL {
-                    if ui.selectable_label(cfg.genre == g, g.name()).clicked() {
-                        cfg.genre = g;
-                        cfg_changed = true;
-                    }
-                }
-            });
-
-        ui.label(theme::text_regular("Activity:", 11.0, theme::TEXT_MUTED));
-        cfg_changed |= ui.add(egui::Slider::new(&mut cfg.activity, 0.0..=1.0).max_decimals(2)).changed();
-        ui.label(theme::text_regular("Groove:", 11.0, theme::TEXT_MUTED));
-        cfg_changed |= ui.add(egui::Slider::new(&mut cfg.groove, 0.0..=1.0).max_decimals(2)).changed();
-        ui.label(theme::text_regular("Sync:", 11.0, theme::TEXT_MUTED));
-        cfg_changed |= ui.add(egui::Slider::new(&mut cfg.syncopation, 0.0..=1.0).max_decimals(2)).changed();
-    });
-
-    if cfg_changed {
-        ui_state.project.bass_generation = cfg;
-        ui_state.project_changed();
-        actions.push(UiAction::ProjectChanged);
-    }
-
-    ui.add_space(6.0);
-    if let Some(preview) = &ui_state.bass_preview_state {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (idx, cand) in preview.candidates.iter().enumerate() {
-                theme::inner_card_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(theme::text_bold(
-                            format!("Bass #{} — {} ({} notes)", idx + 1, cand.name, cand.notes.len()),
-                            12.0,
-                            theme::TEXT_PRIMARY,
-                        ));
-                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                            if theme::primary_button(ui, "Apply", 24.0).clicked() {
-                                actions.push(UiAction::ApplyBass { candidate: idx });
-                            }
-                            if ui_state.bass_previewing && ui_state.bass_selected_candidate == idx {
-                                if theme::active_pill_button(ui, "Stop", true, 24.0).clicked() {
-                                    actions.push(UiAction::StopBassPreview);
-                                }
-                            } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
-                                ui_state.bass_selected_candidate = idx;
-                                actions.push(UiAction::PreviewBass { candidate: idx });
+    egui::ScrollArea::vertical()
+        .id_salt("bass_dock_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_enabled_ui(!busy, |ui| {
+                // Row 1: Target, Scope/Section, Genre
+                ui.horizontal_wrapped(|ui| {
+                    let target_label = cfg
+                        .target
+                        .and_then(|id| midi_tracks.iter().find(|(tid, _, _)| *tid == id))
+                        .map_or("Create New Bass Track", |(_, n, _)| n.as_str());
+                    egui::ComboBox::from_id_salt("bass_target_cb")
+                        .width(148.0)
+                        .selected_text(target_label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut cfg.target, None, "Create New Bass Track");
+                            for (id, name, pitched) in &midi_tracks {
+                                let label = if *pitched {
+                                    name.clone()
+                                } else {
+                                    format!("{name} (no pitched inst)")
+                                };
+                                ui.selectable_value(&mut cfg.target, Some(*id), label);
                             }
                         });
-                    });
+
+                    show_section_range_control(
+                        ui,
+                        "bass",
+                        &ui_state.project.sections,
+                        beats_per_bar,
+                        256.0,
+                        &mut cfg.section,
+                        (&mut cfg.start_beat, &mut cfg.length_beats),
+                    );
+
+                    egui::ComboBox::from_id_salt("bass_genre_cb")
+                        .width(136.0)
+                        .selected_text(cfg.genre.name())
+                        .show_ui(ui, |ui| {
+                            for &g in HarmonyGenre::ALL {
+                                ui.selectable_value(&mut cfg.genre, g, g.name());
+                            }
+                        });
                 });
-                ui.add_space(4.0);
+
+                // Row 2: Register & Max Leap
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::text_regular("Register:", 11.0, theme::TEXT_MUTED));
+                    ui.add(
+                        egui::DragValue::new(&mut cfg.low_note)
+                            .range(12..=84)
+                            .custom_formatter(|v, _| format!("{} ({})", note_name(v as u8), v as u8)),
+                    );
+                    ui.label(theme::text_regular("–", 11.0, theme::TEXT_MUTED));
+                    ui.add(
+                        egui::DragValue::new(&mut cfg.high_note)
+                            .range(12..=84)
+                            .custom_formatter(|v, _| format!("{} ({})", note_name(v as u8), v as u8)),
+                    );
+                    if cfg.low_note > cfg.high_note {
+                        cfg.low_note = cfg.high_note;
+                    }
+                    super::hairline_sep(ui);
+                    ui.label(theme::text_regular("Max Leap:", 11.0, theme::TEXT_MUTED));
+                    ui.add(
+                        egui::DragValue::new(&mut cfg.max_leap)
+                            .range(1..=24)
+                            .suffix(" st"),
+                    );
+                });
+
+                // Row 3: Humming Reference selector + strength + live contour preview
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::text_semibold("Humming Ref:", 11.0, ACCENT_PURPLE));
+                    let ref_label = cfg
+                        .reference_source
+                        .and_then(|id| humming_sources.iter().find(|(cid, _, _)| *cid == id))
+                        .map_or("None · follow chord lane", |(_, n, _)| n.as_str());
+                    egui::ComboBox::from_id_salt("bass_ref_source_cb")
+                        .width(195.0)
+                        .selected_text(ref_label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut cfg.reference_source,
+                                None,
+                                "None · follow chord lane",
+                            );
+                            for (cid, name, pitched) in &humming_sources {
+                                if ui
+                                    .add_enabled(
+                                        *pitched,
+                                        egui::Button::selectable(
+                                            cfg.reference_source == Some(*cid),
+                                            name,
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    cfg.reference_source = Some(*cid);
+                                }
+                            }
+                        });
+                    if let Some(ref_id) = cfg.reference_source {
+                        if theme::outline_button(ui, "Review Idea", 22.0).clicked() {
+                            ui_state.select_clip(ref_id);
+                            ui_state.bottom_tab = BottomTab::Clip;
+                            ui_state.show_bottom_dock = true;
+                        }
+                        ui.label(theme::text_regular("Strength:", 11.0, theme::TEXT_MUTED));
+                        ui.add(
+                            egui::Slider::new(&mut cfg.reference_strength, 0.0..=1.0).max_decimals(2),
+                        );
+                    }
+                });
+
+                if let Some(res) = &ref_check {
+                    match res {
+                        Ok(notes) => {
+                            let len = cfg
+                                .section
+                                .and_then(|id| ui_state.project.sections.iter().find(|s| s.id == id))
+                                .map_or(cfg.length_beats, |s| s.length_beats);
+                            draw_bass_contour_preview(ui, notes, len);
+                        }
+                        Err(err) => {
+                            ui.label(theme::text_regular(err, 11.0, ACCENT_AMBER));
+                        }
+                    }
+                }
+
+                // Row 4: Expressive Sliders + Seed
+                ui.horizontal_wrapped(|ui| {
+                    for (lbl, val) in [
+                        ("Activity:", &mut cfg.activity),
+                        ("Color:", &mut cfg.color),
+                        ("Groove:", &mut cfg.groove),
+                        ("Sync:", &mut cfg.syncopation),
+                        ("Fill:", &mut cfg.fill),
+                    ] {
+                        ui.label(theme::text_regular(lbl, 11.0, theme::TEXT_MUTED));
+                        ui.add(egui::Slider::new(val, 0.0..=1.0).max_decimals(2));
+                    }
+                    show_seed_control(ui, "bass_seed_ctl", &mut cfg.seed);
+                });
+            });
+
+            ui_state.bass_audition = cfg.target.filter(|id| {
+                ui_state
+                    .project
+                    .find_track(*id)
+                    .is_some_and(|t| t.kind == TrackKind::Midi && t.has_pitched_instrument())
+            });
+            if cfg != original {
+                ui_state.project.bass_generation = cfg.clone();
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                if ui_state.bass_previewing {
+                    actions.push(UiAction::StopBassPreview);
+                }
+            }
+
+            ui.add_space(6.0);
+            if let Some(preview) = &ui_state.bass_preview_state {
+                for (idx, cand) in preview.candidates.iter().enumerate() {
+                    theme::inner_card_frame().show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(theme::text_bold(
+                                format!(
+                                    "Bass #{} — {} ({} notes · {:.0}% within leap)",
+                                    idx + 1,
+                                    cand.name,
+                                    cand.notes.len(),
+                                    cand.playability * 100.0
+                                ),
+                                12.0,
+                                theme::TEXT_PRIMARY,
+                            ));
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                if theme::primary_button(ui, "Apply", 24.0).clicked() {
+                                    actions.push(UiAction::ApplyBass { candidate: idx });
+                                }
+                                if ui_state.bass_previewing && ui_state.bass_selected_candidate == idx {
+                                    if theme::active_pill_button(ui, "Stop", true, 24.0).clicked() {
+                                        actions.push(UiAction::StopBassPreview);
+                                    }
+                                } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                    ui_state.bass_selected_candidate = idx;
+                                    actions.push(UiAction::PreviewBass { candidate: idx });
+                                }
+                            });
+                        });
+                        for exp in &cand.explanations {
+                            ui.label(theme::text_regular(format!("• {exp}"), 11.0, theme::TEXT_MUTED));
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
             }
         });
+}
+
+fn draw_bass_contour_preview(ui: &mut egui::Ui, notes: &[Note], length_beats: f64) {
+    let w = ui.available_width().max(180.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 42.0), Sense::hover());
+    ui.painter().rect_filled(rect, 6.0, theme::SURFACE_SUBTLE);
+    if notes.is_empty() {
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "No reference notes inside range",
+            egui::FontId::proportional(11.0),
+            theme::TEXT_MUTED,
+        );
+        return;
+    }
+    let body = rect.shrink(6.0);
+    let low = notes.iter().map(|n| n.pitch).min().unwrap_or(0);
+    let high = notes.iter().map(|n| n.pitch).max().unwrap_or(1).max(low + 1);
+    let len = length_beats.max(0.25) as f32;
+    let point = |n: &Note| {
+        Pos2::new(
+            body.left() + (n.start_beat as f32 / len).clamp(0.0, 1.0) * body.width(),
+            body.bottom() - f32::from(n.pitch - low) / f32::from(high - low) * body.height(),
+        )
+    };
+    for pair in notes.windows(2) {
+        ui.painter().line_segment(
+            [point(&pair[0]), point(&pair[1])],
+            Stroke::new(1.0_f32, ACCENT_PURPLE.gamma_multiply(0.35)),
+        );
+    }
+    for n in notes {
+        let a = point(n);
+        let b = Pos2::new(
+            (a.x + (n.length_beats as f32 / len) * body.width()).min(body.right()),
+            a.y,
+        );
+        ui.painter().line_segment([a, b], Stroke::new(2.5_f32, ACCENT_PURPLE));
+        ui.painter().circle_filled(a, 2.5_f32, ACCENT_BLUE);
     }
 }
 
@@ -4877,127 +5443,605 @@ fn show_song_tab(
 fn show_rhythm_tab(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
-    _audio: &AudioView,
+    audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    let mut cfg = ui_state.project.rhythm_settings.clone();
-    let mut changed = false;
+    let original = ui_state.project.rhythm_settings.clone();
+    let mut cfg = original.clone();
+    let busy =
+        ui_state.rhythm_pending || ui_state.rhythm_preview_verifying || audio.recording || audio.analysis_pending;
 
-    ui.horizontal(|ui| {
+    let idea_sources: Vec<(Uuid, String)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Idea)
+        .flat_map(|t| {
+            t.clips
+                .iter()
+                .filter(|c| matches!(c.content, ClipContent::Audio { .. }))
+                .map(move |c| (c.id, format!("{} · {}", t.name, c.name)))
+        })
+        .collect();
+    let drum_targets: Vec<(Uuid, String)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Midi && t.has_instrument())
+        .map(|t| (t.id, t.name.clone()))
+        .collect();
+
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} Rhythm & Drum Capture", phosphor::regular::METRONOME),
             13.0,
             theme::TEXT_PRIMARY,
         ));
-        if ui_state.rhythm_pending {
+        if ui_state.rhythm_pending || ui_state.rhythm_preview_verifying {
             ui.spinner();
             if theme::outline_button(ui, "Cancel", 26.0).clicked() {
                 actions.push(UiAction::CancelRhythm);
             }
         } else {
-            if theme::primary_button(ui, "Generate Rhythm", 26.0).clicked() {
-                actions.push(UiAction::GenerateRhythm);
-            }
-            if theme::outline_button(ui, "Analyze Beats", 26.0).clicked() {
-                actions.push(UiAction::AnalyzeRhythm);
-            }
+            ui.add_enabled_ui(!busy && cfg.validate().is_ok() && cfg.source.is_some(), |ui| {
+                if theme::primary_button(ui, "Generate Rhythm", 26.0).clicked() {
+                    if ui_state.rhythm_previewing {
+                        actions.push(UiAction::StopRhythmPreview);
+                    }
+                    actions.push(UiAction::GenerateRhythm);
+                }
+                if theme::outline_button(ui, "Analyze Beats", 26.0).clicked() {
+                    actions.push(UiAction::AnalyzeRhythm);
+                }
+            });
         }
         if !ui_state.rhythm_message_text.is_empty() {
-            ui.label(theme::text_regular(&ui_state.rhythm_message_text, 11.5, theme::TEXT_MUTED));
+            ui.label(theme::text_regular(
+                &ui_state.rhythm_message_text,
+                11.5,
+                theme::TEXT_MUTED,
+            ));
         }
     });
 
     ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt("rhy_mode_cb")
-            .width(120.0)
-            .selected_text(cfg.mode.name())
-            .show_ui(ui, |ui| {
-                for &m in RhythmMode::ALL {
-                    if ui.selectable_label(cfg.mode == m, m.name()).clicked() {
-                        cfg.mode = m;
-                        changed = true;
-                    }
-                }
-            });
-        egui::ComboBox::from_id_salt("rhy_prof_cb")
-            .width(135.0)
-            .selected_text(cfg.profile.name())
-            .show_ui(ui, |ui| {
-                for &p in RhythmProfile::ALL {
-                    if ui.selectable_label(cfg.profile == p, p.name()).clicked() {
-                        cfg.profile = p;
-                        changed = true;
-                    }
-                }
-            });
-        egui::ComboBox::from_id_salt("rhy_sub_cb")
-            .width(110.0)
-            .selected_text(cfg.subdivision.name())
-            .show_ui(ui, |ui| {
-                for &s in RhythmSubdivision::ALL {
-                    if ui.selectable_label(cfg.subdivision == s, s.name()).clicked() {
-                        cfg.subdivision = s;
-                        changed = true;
-                    }
-                }
-            });
-        super::hairline_sep(ui);
-        ui.label(theme::text_regular("Calibration:", 11.0, theme::TEXT_MUTED));
-        for &dc in DrumClass::ALL {
-            let calibrated = ui_state.project.drum_calibration.has(dc);
-            let lbl = if calibrated {
-                format!("{} ✓", dc.name())
-            } else {
-                dc.name().to_string()
-            };
-            if theme::active_pill_button(ui, &lbl, calibrated, 24.0).clicked() {
-                actions.push(UiAction::CalibrateDrums { class: dc });
-            }
-        }
-        if theme::outline_button(ui, "Reset Calibration", 24.0).clicked() {
-            actions.push(UiAction::ResetDrumCalibration);
-        }
-        if theme::outline_button(ui, "Reset Rhythm Edits", 24.0).clicked() {
-            actions.push(UiAction::ResetRhythmEdits);
-        }
-    });
-
-    if changed {
-        ui_state.project.rhythm_settings = cfg;
-        ui_state.project_changed();
-        actions.push(UiAction::ProjectChanged);
-    }
-
-    ui.add_space(6.0);
-    if let Some(preview) = &ui_state.rhythm_preview_state {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (idx, cand) in preview.candidates.iter().enumerate() {
-                theme::inner_card_frame().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(theme::text_bold(
-                            format!("Rhythm #{} — {} ({} hit)", idx + 1, cand.name, cand.notes.len()),
-                            12.0,
-                            theme::TEXT_PRIMARY,
-                        ));
-                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                            if theme::primary_button(ui, "Apply", 24.0).clicked() {
-                                actions.push(UiAction::ApplyRhythm { candidate: idx });
-                            }
-                            if ui_state.rhythm_previewing && ui_state.rhythm_selected_candidate == idx {
-                                if theme::active_pill_button(ui, "Stop", true, 24.0).clicked() {
-                                    actions.push(UiAction::StopRhythmPreview);
-                                }
-                            } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
-                                ui_state.rhythm_selected_candidate = idx;
-                                actions.push(UiAction::PreviewRhythm { candidate: idx });
+    egui::ScrollArea::vertical()
+        .id_salt("rhythm_dock_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_enabled_ui(!busy, |ui| {
+                // Row 1: Source take, target instrument track, mode, profile, grid
+                ui.horizontal_wrapped(|ui| {
+                    let src_label = cfg
+                        .source
+                        .and_then(|id| idea_sources.iter().find(|(cid, _)| *cid == id))
+                        .map_or("Choose Idea audio take", |(_, n)| n.as_str());
+                    egui::ComboBox::from_id_salt("rhy_src_cb")
+                        .width(165.0)
+                        .selected_text(src_label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut cfg.source, None, "Choose Idea audio take");
+                            for (cid, name) in &idea_sources {
+                                ui.selectable_value(&mut cfg.source, Some(*cid), name);
                             }
                         });
-                    });
+
+                    let tgt_label = cfg
+                        .target
+                        .and_then(|id| drum_targets.iter().find(|(tid, _)| *tid == id))
+                        .map_or("MIDI only (new track)", |(_, n)| n.as_str());
+                    egui::ComboBox::from_id_salt("rhy_tgt_cb")
+                        .width(142.0)
+                        .selected_text(tgt_label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut cfg.target, None, "MIDI only (new track)");
+                            for (tid, name) in &drum_targets {
+                                ui.selectable_value(&mut cfg.target, Some(*tid), name);
+                            }
+                        });
+
+                    egui::ComboBox::from_id_salt("rhy_mode_cb")
+                        .width(118.0)
+                        .selected_text(cfg.mode.name())
+                        .show_ui(ui, |ui| {
+                            for &m in RhythmMode::ALL {
+                                ui.selectable_value(&mut cfg.mode, m, m.name());
+                            }
+                        });
+                    egui::ComboBox::from_id_salt("rhy_prof_cb")
+                        .width(128.0)
+                        .selected_text(cfg.profile.name())
+                        .show_ui(ui, |ui| {
+                            for &p in RhythmProfile::ALL {
+                                ui.selectable_value(&mut cfg.profile, p, p.name());
+                            }
+                        });
+                    egui::ComboBox::from_id_salt("rhy_sub_cb")
+                        .width(105.0)
+                        .selected_text(cfg.subdivision.name())
+                        .show_ui(ui, |ui| {
+                            for &s in RhythmSubdivision::ALL {
+                                ui.selectable_value(&mut cfg.subdivision, s, s.name());
+                            }
+                        });
                 });
-                ui.add_space(4.0);
+
+                // Row 2: Sound calibration & Reset controls
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::text_regular("Calibration:", 11.0, theme::TEXT_MUTED));
+                    ui.add_enabled_ui(cfg.source.is_some(), |ui| {
+                        for &dc in DrumClass::ALL {
+                            let count = ui_state
+                                .project
+                                .drum_calibration
+                                .templates
+                                .iter()
+                                .find(|t| t.class == dc)
+                                .map_or(0, |t| t.sample_count);
+                            let lbl = if count > 0 {
+                                format!("{} ({count})", dc.name())
+                            } else {
+                                dc.name().to_string()
+                            };
+                            if theme::active_pill_button(ui, &lbl, count > 0, 24.0).clicked() {
+                                actions.push(UiAction::CalibrateDrums { class: dc });
+                            }
+                        }
+                    });
+                    if !ui_state.project.drum_calibration.templates.is_empty()
+                        && theme::outline_button(ui, "Reset Calib", 24.0).clicked()
+                    {
+                        actions.push(UiAction::ResetDrumCalibration);
+                    }
+                    if theme::outline_button(ui, "Reset Edits", 24.0).clicked() {
+                        actions.push(UiAction::ResetRhythmEdits);
+                    }
+                });
+
+                // Row 3: MIDI Note mapping & Transform sliders + Seed
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::text_regular("MIDI Notes:", 11.0, theme::TEXT_MUTED));
+                    for (lbl, note) in [
+                        ("Kick", &mut cfg.kick_note),
+                        ("Snare", &mut cfg.snare_note),
+                        ("Hat", &mut cfg.hat_note),
+                    ] {
+                        ui.label(theme::text_regular(lbl, 11.0, theme::TEXT_PRIMARY));
+                        ui.add(
+                            egui::DragValue::new(note)
+                                .range(0..=127)
+                                .custom_formatter(|v, _| format!("{} ({})", note_name(v as u8), v as u8)),
+                        );
+                    }
+                    if cfg.kick_note == cfg.snare_note
+                        || cfg.kick_note == cfg.hat_note
+                        || cfg.snare_note == cfg.hat_note
+                    {
+                        ui.label(theme::text_regular(
+                            "Drum notes must be distinct",
+                            11.0,
+                            ACCENT_AMBER,
+                        ));
+                    }
+
+                    super::hairline_sep(ui);
+                    let transforms = cfg.mode != RhythmMode::Literal;
+                    ui.add_enabled_ui(transforms, |ui| {
+                        ui.add_enabled_ui(cfg.mode != RhythmMode::Quantized, |ui| {
+                            ui.label(theme::text_regular("Strength:", 11.0, theme::TEXT_MUTED));
+                            ui.add(egui::Slider::new(&mut cfg.strength, 0.0..=1.0).max_decimals(2));
+                            ui.label(theme::text_regular("Humanize:", 11.0, theme::TEXT_MUTED));
+                            ui.add(egui::Slider::new(&mut cfg.humanize, 0.0..=1.0).max_decimals(2));
+                        });
+                        ui.label(theme::text_regular("Swing:", 11.0, theme::TEXT_MUTED));
+                        ui.add(egui::Slider::new(&mut cfg.swing, 0.0..=1.0).max_decimals(2));
+                        ui.add_enabled_ui(
+                            cfg.mode == RhythmMode::StyleTransform
+                                && cfg.profile == RhythmProfile::Breakcore,
+                            |ui| {
+                                ui.label(theme::text_regular("Chaos:", 11.0, theme::TEXT_MUTED));
+                                ui.add(egui::Slider::new(&mut cfg.chaos, 0.0..=1.0).max_decimals(2));
+                            },
+                        )
+                        .response
+                        .on_disabled_hover_text("Chaos is active in Style Transform + Breakcore profile.");
+                    });
+                    show_seed_control(ui, "rhy_seed_ctl", &mut cfg.seed);
+                });
+            });
+
+            ui_state.rhythm_audition = cfg.target;
+            if cfg != original {
+                ui_state.project.rhythm_settings = cfg.clone();
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                if ui_state.rhythm_previewing {
+                    actions.push(UiAction::StopRhythmPreview);
+                }
+            }
+
+            // Source onset / hit-class / burst / lane-lock editor
+            if let Some(src_id) = cfg.source {
+                ui.add_space(6.0);
+                show_rhythm_analysis_editor(ui_state, ui, actions, src_id, !busy);
+            }
+
+            ui.add_space(6.0);
+            if let Some(preview) = &ui_state.rhythm_preview_state {
+                for (idx, cand) in preview.candidates.iter().enumerate() {
+                    theme::inner_card_frame().show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(theme::text_bold(
+                                format!("Rhythm #{} — {} ({} hits)", idx + 1, cand.name, cand.notes.len()),
+                                12.0,
+                                theme::TEXT_PRIMARY,
+                            ));
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                if theme::primary_button(ui, "Apply", 24.0).clicked() {
+                                    actions.push(UiAction::ApplyRhythm { candidate: idx });
+                                }
+                                if ui_state.rhythm_previewing && ui_state.rhythm_selected_candidate == idx {
+                                    if theme::active_pill_button(ui, "Stop", true, 24.0).clicked() {
+                                        actions.push(UiAction::StopRhythmPreview);
+                                    }
+                                } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                    ui_state.rhythm_selected_candidate = idx;
+                                    actions.push(UiAction::PreviewRhythm { candidate: idx });
+                                }
+                            });
+                        });
+                        for exp in &cand.explanations {
+                            ui.label(theme::text_regular(format!("• {exp}"), 11.0, theme::TEXT_MUTED));
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
+            }
+        });
+    let _ = MAX_IDEA_NOTES;
+}
+
+fn rhythm_span_section_locked(
+    project: &Project,
+    clip_start: f64,
+    local_start: f64,
+    local_end: f64,
+) -> bool {
+    let abs_start = clip_start + local_start;
+    let abs_end = clip_start + local_end;
+    project.sections.iter().any(|s| {
+        s.locked && abs_start < s.start_beat + s.length_beats && abs_end > s.start_beat
+    })
+}
+
+fn drum_class_color(class: DrumClass) -> Color32 {
+    match class {
+        DrumClass::Kick => ACCENT_BLUE,
+        DrumClass::Snare => ACCENT_AMBER,
+        DrumClass::Hat => ACCENT_CYAN,
+        DrumClass::Unknown => theme::TEXT_MUTED,
+    }
+}
+
+fn show_rhythm_analysis_editor(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    actions: &mut Vec<UiAction>,
+    source_id: Uuid,
+    can_interact: bool,
+) {
+    let Some(clip) = ui_state.project.find_clip(source_id).cloned() else {
+        return;
+    };
+    let take_locked = clip.locked
+        || ui_state
+            .project
+            .raw_idea(source_id)
+            .is_some_and(|i| i.settings.locked);
+    let Some(analysis) = ui_state
+        .project
+        .raw_idea(source_id)
+        .and_then(|i| i.rhythm.clone())
+    else {
+        ui.label(theme::text_regular(
+            "Click 'Analyze Beats' to detect drum onsets, rapid bursts, and hit classes for this take.",
+            11.5,
+            theme::TEXT_MUTED,
+        ));
+        return;
+    };
+
+    let fresh = analysis.detector_version == rhythm::DETECTOR_VERSION
+        && analysis.signature == rhythm::source_signature(&ui_state.project, &clip)
+        && analysis.calibration_signature == ui_state.project.drum_calibration.signature()
+        && (analysis.source_length_beats - clip.length_beats).abs() <= 1e-7;
+    if !fresh {
+        ui.label(theme::text_regular(
+            "Stale beat analysis: source, tempo, role, or calibration changed. Click 'Analyze Beats' to refresh before editing.",
+            11.5,
+            ACCENT_AMBER,
+        ));
+    }
+
+    let editable = can_interact && fresh && !take_locked;
+    let hit_id = egui::Id::new(("rhythm_selected_hit", source_id));
+    let mut selected_hit = ui
+        .ctx()
+        .data(|d| d.get_temp::<usize>(hit_id))
+        .filter(|idx| analysis.raw_hits.iter().any(|h| h.index == *idx))
+        .or_else(|| analysis.raw_hits.first().map(|h| h.index));
+
+    // Waveform + clickable detected onset markers
+    if let ClipContent::Audio { peaks, .. } = &clip.content {
+        let w = ui.available_width().max(200.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
+        ui.painter().rect_filled(rect, 6.0, theme::SURFACE_SUBTLE);
+        widgets::draw_waveform_peaks_preview(ui.painter(), rect.shrink(4.0), peaks, ACCENT_BLUE);
+        let len = clip.length_beats.max(1e-6);
+        for hit in &analysis.raw_hits {
+            let x = rect.left() + (hit.start_beat / len).clamp(0.0, 1.0) as f32 * rect.width();
+            let stroke_w = if selected_hit == Some(hit.index) {
+                2.5_f32
+            } else {
+                1.2_f32
+            };
+            ui.painter().line_segment(
+                [Pos2::new(x, rect.top() + 2.0), Pos2::new(x, rect.bottom() - 2.0)],
+                Stroke::new(stroke_w, drum_class_color(hit.class)),
+            );
+        }
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            let beat = f64::from(((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0)) * len;
+            selected_hit = analysis
+                .raw_hits
+                .iter()
+                .min_by(|a, b| (a.start_beat - beat).abs().total_cmp(&(b.start_beat - beat).abs()))
+                .map(|h| h.index);
+        }
+    }
+
+    let mut edited_analysis: Option<rhythm::RhythmAnalysis> = None;
+    let mut apply_edit = |ui_state: &mut DawUi, next_res: Result<(bool, rhythm::RhythmAnalysis), String>| {
+        match next_res {
+            Ok((true, next)) => {
+                ui_state.checkpoint();
+                if let Some(idea) = ui_state.project.raw_idea_mut(source_id) {
+                    idea.rhythm = Some(next);
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+                if ui_state.rhythm_previewing || ui_state.rhythm_preview_verifying {
+                    actions.push(UiAction::StopRhythmPreview);
+                }
+            }
+            Ok((false, _)) => {}
+            Err(err) => ui_state.set_rhythm_message(err),
+        }
+    };
+
+    // Hit correction editor
+    if let Some(sel_idx) = selected_hit
+        && let Some(raw) = analysis.raw_hits.iter().find(|h| h.index == sel_idx)
+    {
+        let prev = analysis
+            .corrections
+            .iter()
+            .find(|c| c.index == raw.index)
+            .cloned()
+            .unwrap_or(HitCorrection {
+                index: raw.index,
+                class: None,
+                start_beat: None,
+                velocity: None,
+                muted: false,
+            });
+        let mut corr = prev.clone();
+        let mut class = corr.class.unwrap_or(raw.class);
+        let mut beat = corr.start_beat.unwrap_or(raw.start_beat);
+        let mut vel = corr.velocity.unwrap_or(raw.velocity);
+        let max_beat = (analysis.source_length_beats - 0.0001).max(0.0);
+        let sec_locked = rhythm_span_section_locked(&ui_state.project, clip.start_beat, beat, beat + 0.0001);
+        let lane_locked = analysis.locks.iter().any(|l| {
+            l.class.is_none_or(|c| c == class) && beat >= l.start_beat && beat < l.end_beat
+        });
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::text_semibold("Onset Hit:", 11.0, ACCENT_BLUE));
+            egui::ComboBox::from_id_salt(("rhy_hit_pick", source_id))
+                .width(155.0)
+                .selected_text(format!("#{} · {} · {:.2}b", raw.index + 1, class.name(), beat))
+                .show_ui(ui, |ui| {
+                    for h in &analysis.raw_hits {
+                        ui.selectable_value(
+                            &mut selected_hit,
+                            Some(h.index),
+                            format!("#{} · {} · {:.2}b", h.index + 1, h.class.name(), h.start_beat),
+                        );
+                    }
+                });
+
+            ui.add_enabled_ui(editable && !sec_locked && !lane_locked, |ui| {
+                egui::ComboBox::from_id_salt(("rhy_hit_class", raw.index))
+                    .width(96.0)
+                    .selected_text(class.name())
+                    .show_ui(ui, |ui| {
+                        for dc in [DrumClass::Kick, DrumClass::Snare, DrumClass::Hat, DrumClass::Unknown] {
+                            if ui.selectable_label(class == dc, dc.name()).clicked() {
+                                class = dc;
+                                corr.class = Some(dc);
+                            }
+                        }
+                    });
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut beat)
+                            .speed(0.02)
+                            .range(0.0..=max_beat)
+                            .max_decimals(3)
+                            .suffix(" b"),
+                    )
+                    .changed()
+                {
+                    corr.start_beat = Some(beat);
+                }
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut vel)
+                            .speed(0.02)
+                            .range(0.0..=1.0)
+                            .fixed_decimals(2)
+                            .prefix("vel "),
+                    )
+                    .changed()
+                {
+                    corr.velocity = Some(vel);
+                }
+                ui.checkbox(&mut corr.muted, "Mute");
+                if theme::outline_button(ui, "Raw", 22.0).clicked() {
+                    corr = HitCorrection {
+                        index: raw.index,
+                        class: None,
+                        start_beat: None,
+                        velocity: None,
+                        muted: false,
+                    };
+                }
+            });
+        });
+
+        if corr != prev {
+            let mut candidate = analysis.clone();
+            let res = rhythm::set_hit_correction(&mut candidate, &corr)
+                .and_then(|c| candidate.validate().map(|()| (c, candidate)));
+            if let Ok((true, ref next)) = res {
+                edited_analysis = Some(next.clone());
+            }
+            apply_edit(ui_state, res);
+        }
+    }
+
+    if let Some(hit_idx) = selected_hit {
+        ui.ctx().data_mut(|d| d.insert_temp(hit_id, hit_idx));
+    }
+
+    let current = edited_analysis.as_ref().unwrap_or(&analysis);
+    // Rapid kick bursts
+    if !current.raw_bursts.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::text_semibold("Rapid Bursts:", 11.0, ACCENT_BLUE));
+            for burst in &current.raw_bursts {
+                let mut cnt = current
+                    .burst_corrections
+                    .iter()
+                    .find(|c| c.index == burst.index)
+                    .map_or(burst.raw_count, |c| c.count);
+                let orig = cnt;
+                let locked = rhythm_span_section_locked(
+                    &ui_state.project,
+                    clip.start_beat,
+                    burst.start_beat,
+                    burst.end_beat,
+                );
+                ui.add_enabled_ui(editable && !locked, |ui| {
+                    ui.label(theme::text_regular(
+                        format!("{:.1}–{:.1}b:", burst.start_beat, burst.end_beat),
+                        11.0,
+                        theme::TEXT_MUTED,
+                    ));
+                    ui.add(egui::DragValue::new(&mut cnt).range(1..=32).suffix("x"));
+                });
+                if cnt != orig {
+                    let mut candidate = current.clone();
+                    let res = rhythm::set_burst_count(&mut candidate, burst.index, cnt)
+                        .and_then(|c| candidate.validate().map(|()| (c, candidate)));
+                    apply_edit(ui_state, res);
+                }
             }
         });
     }
-    let _ = MAX_IDEA_NOTES;
+
+    // Lane & bar span locks
+    egui::CollapsingHeader::new(format!(
+        "Lane & Bar Locks ({} active)",
+        current.locks.len()
+    ))
+    .id_salt(("rhy_locks_hdr", source_id))
+    .show(ui, |ui| {
+        let len = current.source_length_beats;
+        ui.add_enabled_ui(editable, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for &dc in DrumClass::ALL {
+                    let lock = RhythmLock {
+                        class: Some(dc),
+                        start_beat: 0.0,
+                        end_beat: len,
+                    };
+                    let was = current.locks.contains(&lock);
+                    let mut enabled = was;
+                    if ui.checkbox(&mut enabled, format!("Lock {}", dc.name())).changed() {
+                        let mut candidate = current.clone();
+                        let res = rhythm::set_lock(&mut candidate, lock, enabled)
+                            .and_then(|c| candidate.validate().map(|()| (c, candidate)));
+                        apply_edit(ui_state, res);
+                    }
+                }
+            });
+
+            let span_id = egui::Id::new(("rhy_lock_span", source_id));
+            let bar = ui_state.project.beats_per_bar();
+            let (mut l_start, mut l_end, mut l_class) = ui
+                .ctx()
+                .data(|d| d.get_temp::<(f64, f64, Option<DrumClass>)>(span_id))
+                .unwrap_or((0.0, len.min(bar), None));
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::DragValue::new(&mut l_start).range(0.0..=len).speed(0.25).prefix("Start "));
+                ui.add(egui::DragValue::new(&mut l_end).range(0.0..=len).speed(0.25).prefix("End "));
+                egui::ComboBox::from_id_salt(("rhy_span_class", source_id))
+                    .width(90.0)
+                    .selected_text(l_class.map_or("All lanes", |c| c.name()))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut l_class, None, "All lanes");
+                        for &dc in DrumClass::ALL {
+                            ui.selectable_value(&mut l_class, Some(dc), dc.name());
+                        }
+                    });
+                if l_end > l_start && theme::outline_button(ui, "Protect Span", 22.0).clicked() {
+                    let lock = RhythmLock {
+                        class: l_class,
+                        start_beat: l_start,
+                        end_beat: l_end,
+                    };
+                    let mut candidate = current.clone();
+                    let res = rhythm::set_lock(&mut candidate, lock, true)
+                        .and_then(|c| candidate.validate().map(|()| (c, candidate)));
+                    apply_edit(ui_state, res);
+                }
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(span_id, (l_start, l_end, l_class)));
+
+            for lock in &current.locks {
+                ui.horizontal(|ui| {
+                    ui.label(theme::text_regular(
+                        format!(
+                            "{} · {:.2}–{:.2} b",
+                            lock.class.map_or("All lanes", |c| c.name()),
+                            lock.start_beat,
+                            lock.end_beat
+                        ),
+                        11.0,
+                        ACCENT_AMBER,
+                    ));
+                    if theme::outline_button(ui, "Unlock", 20.0).clicked() {
+                        let mut candidate = current.clone();
+                        let res = rhythm::set_lock(&mut candidate, lock.clone(), false)
+                            .and_then(|c| candidate.validate().map(|()| (c, candidate)));
+                        apply_edit(ui_state, res);
+                    }
+                });
+            }
+        });
+    });
 }

@@ -1708,4 +1708,196 @@ mod tests {
         ui.project.find_track_mut(idea_tid).unwrap().role = Some("Drums / beatbox".into());
         let _ = run_frame(&ctx, &mut ui, &audio, None);
     }
+
+    #[test]
+    fn harmony_bass_and_rhythm_tabs_render_all_controls_and_previews() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+
+        // Setup Idea track + pitched humming clip for Bass ref + Harmony source
+        let idea_tid = ui.project.add_track(TrackKind::Idea);
+        ui.project.find_track_mut(idea_tid).unwrap().role = Some("Vocal / humming".into());
+        let idea_cid = Uuid::new_v4();
+        let idea_clip = Clip {
+            id: idea_cid,
+            name: "Hum Ref".into(),
+            start_beat: 0.0,
+            length_beats: 8.0,
+            source_offset_beats: 0.0,
+            locked: false,
+            source_clip: None,
+            content: ClipContent::Audio {
+                path: "hum.wav".into(),
+                peaks: vec![0.2, 0.6, 0.3],
+                source_duration_seconds: 4.0,
+            },
+        };
+        ui.project.find_track_mut(idea_tid).unwrap().clips.push(idea_clip.clone());
+        let hum_sig = crate::ideas::source_signature(&ui.project, &idea_clip, "Vocal / humming");
+        let hum_notes = vec![
+            Note {
+                pitch: 48,
+                start_beat: 0.0,
+                length_beats: 2.0,
+                velocity: 0.8,
+                string_position: None,
+            },
+            Note {
+                pitch: 55,
+                start_beat: 2.0,
+                length_beats: 2.0,
+                velocity: 0.85,
+                string_position: None,
+            },
+        ];
+        {
+            let raw = ui.project.ensure_raw_idea(idea_cid);
+            raw.analysis = Some(crate::ideas::IdeaAnalysis {
+                signature: hum_sig,
+                detector_version: crate::ideas::DETECTOR_VERSION,
+                source_length_beats: 8.0,
+                role: "Vocal / humming".into(),
+                raw_notes: hum_notes.clone(),
+                notes: hum_notes,
+                observations: vec![
+                    crate::ideas::PitchObservation {
+                        frequency_hz: 130.81,
+                        confidence: 0.9,
+                    },
+                    crate::ideas::PitchObservation {
+                        frequency_hz: 196.0,
+                        confidence: 0.88,
+                    },
+                ],
+                phrases: vec![crate::ideas::PhraseRange {
+                    start_beat: 0.0,
+                    end_beat: 4.0,
+                }],
+                confidence: 0.9,
+                warnings: Vec::new(),
+            });
+        }
+
+        // 1. Harmony tab with manual key, creativity, bars_per_chord, include_parts & generated preview
+        ui.workspace = WorkspaceTab::Arrange;
+        ui.show_bottom_dock = true;
+        ui.bottom_tab = BottomTab::Harmony;
+        ui.project.harmony_generation.auto_key = false;
+        ui.project.harmony_generation.root = 9;
+        ui.project.harmony_generation.tonal_mode = crate::harmony::TonalMode::Minor;
+        ui.project.harmony_generation.creativity = 0.7;
+        ui.project.harmony_generation.bars_per_chord = 2;
+        ui.project.harmony_generation.include_parts = true;
+        ui.project.harmony_generation.source_ids = vec![idea_cid];
+        let harm_preview = crate::harmony::generate(&ui.project, &ui.project.harmony_generation)
+            .expect("generate harmony");
+        ui.harmony_preview_state = Some(harm_preview.clone());
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+        let (with_chords, _) =
+            crate::harmony::apply_candidate(&ui.project, &harm_preview, 0, None)
+                .expect("apply harmony");
+        ui.project = with_chords;
+
+        // 2. Bass tab with Humming Reference contour preview, register, color, fill & generated preview
+        ui.bottom_tab = BottomTab::Bass;
+        ui.project.bass_generation.reference_source = Some(idea_cid);
+        ui.project.bass_generation.reference_strength = 0.8;
+        ui.project.bass_generation.color = 0.65;
+        ui.project.bass_generation.fill = 0.55;
+        assert!(crate::bass::reference_preview(&ui.project, &ui.project.bass_generation).is_ok());
+        ui.bass_preview_state = Some(
+            crate::bass::generate(&ui.project, &ui.project.bass_generation).expect("generate bass"),
+        );
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        // 3. Rhythm tab with RhythmAnalysis hits, rapid burst, lane lock & Breakcore chaos
+        let drum_tid = ui.project.add_track(TrackKind::Idea);
+        ui.project.find_track_mut(drum_tid).unwrap().role = Some("Drums".into());
+        let drum_cid = Uuid::new_v4();
+        let drum_clip = Clip {
+            id: drum_cid,
+            name: "Beatbox".into(),
+            start_beat: 0.0,
+            length_beats: 4.0,
+            source_offset_beats: 0.0,
+            locked: false,
+            source_clip: None,
+            content: ClipContent::Audio {
+                path: "drums.wav".into(),
+                peaks: vec![0.4, 0.8, 0.2, 0.6],
+                source_duration_seconds: 2.0,
+            },
+        };
+        ui.project.find_track_mut(drum_tid).unwrap().clips.push(drum_clip.clone());
+        let r_sig = crate::rhythm::source_signature(&ui.project, &drum_clip);
+        let c_sig = ui.project.drum_calibration.signature();
+        let feat = crate::rhythm::DrumFeature {
+            low_energy: 0.8,
+            mid_energy: 0.3,
+            high_energy: 0.1,
+            centroid: 0.2,
+            zero_crossing: 0.1,
+            attack: 0.2,
+            decay: 0.3,
+            transient: 0.9,
+        };
+        ui.project.ensure_raw_idea(drum_cid).rhythm = Some(crate::rhythm::RhythmAnalysis {
+            signature: r_sig,
+            calibration_signature: c_sig,
+            audio_fingerprint: "test-fp".into(),
+            detector_version: crate::rhythm::DETECTOR_VERSION,
+            source_length_beats: 4.0,
+            raw_hits: vec![
+                crate::rhythm::DrumHit {
+                    index: 0,
+                    start_beat: 0.0,
+                    seconds: 0.0,
+                    velocity: 0.9,
+                    class: crate::rhythm::DrumClass::Kick,
+                    feature: feat.clone(),
+                    similarity: 0.9,
+                    ambiguity: 0.05,
+                },
+                crate::rhythm::DrumHit {
+                    index: 1,
+                    start_beat: 0.25,
+                    seconds: 0.125,
+                    velocity: 0.85,
+                    class: crate::rhythm::DrumClass::Kick,
+                    feature: feat,
+                    similarity: 0.88,
+                    ambiguity: 0.1,
+                },
+            ],
+            raw_bursts: vec![crate::rhythm::RapidBurst {
+                index: 0,
+                start_beat: 0.0,
+                end_beat: 0.35,
+                hit_indices: vec![0, 1],
+                raw_count: 2,
+            }],
+            corrections: Vec::new(),
+            burst_corrections: Vec::new(),
+            locks: vec![crate::rhythm::RhythmLock {
+                class: Some(crate::rhythm::DrumClass::Kick),
+                start_beat: 0.0,
+                end_beat: 4.0,
+            }],
+            warnings: Vec::new(),
+        });
+        ui.bottom_tab = BottomTab::Rhythm;
+        ui.project.rhythm_settings.source = Some(drum_cid);
+        ui.project.rhythm_settings.mode = crate::rhythm::RhythmMode::StyleTransform;
+        ui.project.rhythm_settings.profile = crate::rhythm::RhythmProfile::Breakcore;
+        ui.project.rhythm_settings.chaos = 0.65;
+        ui.project.rhythm_settings.swing = 0.25;
+        ui.project.rhythm_settings.humanize = 0.15;
+        ui.project.rhythm_settings.strength = 0.7;
+        ui.rhythm_preview_state = Some(
+            crate::rhythm::generate(&ui.project, &ui.project.rhythm_settings)
+                .expect("generate rhythm"),
+        );
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+    }
 }
