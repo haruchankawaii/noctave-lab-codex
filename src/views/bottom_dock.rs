@@ -1,9 +1,10 @@
 use crate::drums::{DrumPiece, DrumPreset};
 use crate::effects::{AudioEffect, EffectKind, EffectSettings, EqFilter, PitchQuality};
 use crate::external_drum_rack::{self, PadPreset};
-use crate::harmony::{HarmonyGenre, HarmonyMode, HarmonyMood, TonalMode};
+use crate::harmony::{HarmonyGenre, HarmonyMode, HarmonyMood, TonalMode, pitch_class_name};
 use crate::ideas::{
-    IdeaPreviewMode, InterpretationStrength, PrettyGrid, PrettyScale, MAX_IDEA_NOTES,
+    DETECTOR_VERSION, IdeaPreviewMode, IdeaRole, InterpretationStrength, PhraseRange, PrettyGrid,
+    PrettyScale, MAX_IDEA_NOTES, source_signature,
 };
 use crate::model::{
     ClipContent, Note, PluginRef, SongSection, Track, TrackKind,
@@ -1361,26 +1362,84 @@ fn show_idea_clip_editor(
     ci: usize,
 ) {
     let clip = ui_state.project.tracks[ti].clips[ci].clone();
+    let role = ui_state.project.tracks[ti]
+        .role
+        .clone()
+        .unwrap_or_else(|| "Melody".to_string());
+    let idea_role = IdeaRole::classify(&role);
     let mut settings = ui_state.project.ensure_raw_idea(clip.id).settings.clone();
-    let analysis_info = ui_state
-        .project
-        .raw_idea(clip.id)
-        .and_then(|r| r.analysis.as_ref())
-        .map(|a| (a.notes.len(), a.confidence, a.warnings.clone()))
-        .or_else(|| {
-            audio
-                .analysis
-                .as_ref()
-                .filter(|a| a.track == track_id)
-                .map(|a| (a.notes.len(), a.confidence, a.warnings.clone()))
-        });
+    let busy_audio = audio.recording || audio.analysis_pending;
 
-    ui.horizontal(|ui| {
+    let (cached_summary, has_cached, cached_fresh) = {
+        let sig = source_signature(&ui_state.project, &clip, &role);
+        if let Some(a) = ui_state
+            .project
+            .raw_idea(clip.id)
+            .and_then(|r| r.analysis.as_ref())
+        {
+            let fresh = a.detector_version == DETECTOR_VERSION && a.signature == sig;
+            (
+                Some((
+                    a.notes.len(),
+                    a.phrases.len(),
+                    a.raw_notes.len(),
+                    a.confidence,
+                    a.warnings.clone(),
+                )),
+                true,
+                fresh,
+            )
+        } else if let Some(a) = audio.analysis.as_ref().filter(|a| a.track == track_id) {
+            (
+                Some((a.notes.len(), 0, a.notes.len(), a.confidence, a.warnings.clone())),
+                false,
+                false,
+            )
+        } else {
+            (None, false, false)
+        }
+    };
+
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} Idea Clip: {}", phosphor::regular::SPARKLE, clip.name),
             13.0,
             theme::TEXT_PRIMARY,
         ));
+        super::hairline_sep(ui);
+
+        ui.label(theme::text_regular("Role:", 11.5, theme::TEXT_MUTED));
+        let mut selected_role = role.clone();
+        ui.add_enabled_ui(!settings.locked && !busy_audio, |ui| {
+            egui::ComboBox::from_id_salt(("idea_role_cb", clip.id))
+                .width(126.0)
+                .selected_text(&role)
+                .show_ui(ui, |ui| {
+                    for preset in IDEA_ROLE_PRESETS {
+                        if ui
+                            .selectable_label(role.eq_ignore_ascii_case(preset), preset)
+                            .clicked()
+                        {
+                            selected_role = preset.to_string();
+                        }
+                    }
+                });
+        });
+        if selected_role != role {
+            ui_state.checkpoint();
+            ui_state.project.tracks[ti].role = Some(selected_role);
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+        if !idea_role.supports_pitch()
+            && theme::outline_button(ui, "Open Rhythm Tab", 26.0)
+                .on_hover_text("Drum / beatbox roles use the Rhythm tab for onset & hit-class extraction.")
+                .clicked()
+        {
+            ui_state.project.rhythm_settings.source = Some(clip.id);
+            ui_state.bottom_tab = BottomTab::Rhythm;
+            ui_state.show_bottom_dock = true;
+        }
         super::hairline_sep(ui);
 
         if audio.analysis_pending {
@@ -1392,9 +1451,11 @@ fn show_idea_clip_editor(
             actions.push(UiAction::AnalyzeIdea { track: track_id });
         }
 
-        if theme::outline_button(ui, "Re-interpret", 28.0).clicked() {
-            actions.push(UiAction::ReinterpretIdea { source: clip.id });
-        }
+        ui.add_enabled_ui(!settings.locked && cached_fresh && !busy_audio, |ui| {
+            if theme::outline_button(ui, "Re-interpret", 28.0).clicked() {
+                actions.push(UiAction::ReinterpretIdea { source: clip.id });
+            }
+        });
 
         let target = ui_state.idea_audition_track();
         let previewing_raw = audio
@@ -1487,90 +1548,172 @@ fn show_idea_clip_editor(
 
     ui.add_space(6.0);
 
-    // Settings row
-    let mut settings_changed = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(theme::text_regular("Strength:", 11.5, theme::TEXT_MUTED));
-        for (st, lbl) in [
-            (InterpretationStrength::Exact, "Exact"),
-            (InterpretationStrength::Balanced, "Balanced"),
-            (InterpretationStrength::Loose, "Loose"),
-            (InterpretationStrength::Pretty, "Pretty"),
-        ] {
-            if theme::active_pill_button(ui, lbl, settings.strength == st, 24.0).clicked() {
-                settings.strength = st;
-                settings_changed = true;
-            }
-        }
+    // Settings row: whole-take lock, interpretation strength, Pretty scale/key/grid, pitch/rhythm locks, section link
+    let mut lock_toggled = None;
+    let mut section_changed = false;
+    let mut interp_changed = false;
+    let was_locked = settings.locked;
 
-        if settings.strength == InterpretationStrength::Pretty {
-            super::hairline_sep(ui);
-            egui::ComboBox::from_id_salt("pretty_scale_cb")
-                .width(130.0)
-                .selected_text(settings.pretty.scale.name())
-                .show_ui(ui, |ui| {
-                    for s in PrettyScale::ALL {
-                        if ui.selectable_label(settings.pretty.scale == s, s.name()).clicked() {
-                            settings.pretty.scale = s;
-                            settings_changed = true;
-                        }
-                    }
-                });
-            egui::ComboBox::from_id_salt("pretty_grid_cb")
-                .width(64.0)
-                .selected_text(settings.pretty.grid.name())
-                .show_ui(ui, |ui| {
-                    for g in PrettyGrid::ALL {
-                        if ui.selectable_label(settings.pretty.grid == g, g.name()).clicked() {
-                            settings.pretty.grid = g;
-                            settings_changed = true;
-                        }
-                    }
-                });
-            if ui.checkbox(&mut settings.pretty.simplify, "Simplify").changed() {
-                settings_changed = true;
-            }
-            if ui
-                .checkbox(&mut settings.pretty.normalize_velocity, "Normalize Vel")
-                .changed()
-            {
-                settings_changed = true;
-            }
+    ui.horizontal_wrapped(|ui| {
+        let mut locked_val = settings.locked;
+        if ui
+            .checkbox(&mut locked_val, "Lock Take")
+            .on_hover_text("Freeze interpreted notes, phrases, and role against reinterpretation or edits")
+            .changed()
+        {
+            lock_toggled = Some(locked_val);
         }
 
         super::hairline_sep(ui);
-        if ui.checkbox(&mut settings.lock_pitch, "Lock Pitch").changed() {
-            settings_changed = true;
-        }
-        if ui.checkbox(&mut settings.lock_rhythm, "Lock Rhythm").changed() {
-            settings_changed = true;
-        }
+        ui.add_enabled_ui(!was_locked && !busy_audio, |ui| {
+            ui.label(theme::text_regular("Strength:", 11.5, theme::TEXT_MUTED));
+            for (st, lbl) in [
+                (InterpretationStrength::Exact, "Exact"),
+                (InterpretationStrength::Balanced, "Balanced"),
+                (InterpretationStrength::Loose, "Loose"),
+                (InterpretationStrength::Pretty, "Pretty"),
+            ] {
+                if theme::active_pill_button(ui, lbl, settings.strength == st, 24.0).clicked() {
+                    settings.strength = st;
+                    interp_changed = true;
+                }
+            }
+
+            if settings.strength == InterpretationStrength::Pretty {
+                super::hairline_sep(ui);
+                egui::ComboBox::from_id_salt(("pretty_scale_cb", clip.id))
+                    .width(134.0)
+                    .selected_text(settings.pretty.scale.name())
+                    .show_ui(ui, |ui| {
+                        for s in PrettyScale::ALL {
+                            if ui.selectable_label(settings.pretty.scale == s, s.name()).clicked() {
+                                settings.pretty.scale = s;
+                                interp_changed = true;
+                            }
+                        }
+                    });
+                if matches!(settings.pretty.scale, PrettyScale::Major | PrettyScale::Minor) {
+                    let key_idx = settings.pretty.key % 12;
+                    egui::ComboBox::from_id_salt(("pretty_key_cb", clip.id))
+                        .width(62.0)
+                        .selected_text(format!("Key {}", pitch_class_name(key_idx)))
+                        .show_ui(ui, |ui| {
+                            for k in 0..12u8 {
+                                if ui
+                                    .selectable_label(key_idx == k, pitch_class_name(k))
+                                    .clicked()
+                                {
+                                    settings.pretty.key = k;
+                                    interp_changed = true;
+                                }
+                            }
+                        });
+                }
+                egui::ComboBox::from_id_salt(("pretty_grid_cb", clip.id))
+                    .width(62.0)
+                    .selected_text(settings.pretty.grid.name())
+                    .show_ui(ui, |ui| {
+                        for g in PrettyGrid::ALL {
+                            if ui.selectable_label(settings.pretty.grid == g, g.name()).clicked() {
+                                settings.pretty.grid = g;
+                                interp_changed = true;
+                            }
+                        }
+                    });
+                if ui.checkbox(&mut settings.pretty.simplify, "Simplify").changed() {
+                    interp_changed = true;
+                }
+                if ui
+                    .checkbox(&mut settings.pretty.normalize_velocity, "Normalize Vel")
+                    .changed()
+                {
+                    interp_changed = true;
+                }
+            }
+
+            super::hairline_sep(ui);
+            if ui.checkbox(&mut settings.lock_pitch, "Lock Pitch").changed() {
+                interp_changed = true;
+            }
+            if ui.checkbox(&mut settings.lock_rhythm, "Lock Rhythm").changed() {
+                interp_changed = true;
+            }
+
+            super::hairline_sep(ui);
+            ui.label(theme::text_regular("Section:", 11.5, theme::TEXT_MUTED));
+            let sec_label = settings
+                .section
+                .and_then(|sid| ui_state.project.sections.iter().find(|s| s.id == sid))
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "None".to_string());
+            egui::ComboBox::from_id_salt(("idea_section_cb", clip.id))
+                .width(110.0)
+                .selected_text(sec_label)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(settings.section.is_none(), "None").clicked() {
+                        settings.section = None;
+                        section_changed = true;
+                    }
+                    for sec in &ui_state.project.sections {
+                        if ui
+                            .selectable_label(settings.section == Some(sec.id), &sec.name)
+                            .clicked()
+                        {
+                            settings.section = Some(sec.id);
+                            section_changed = true;
+                        }
+                    }
+                });
+        });
     });
 
-    if settings_changed {
+    if let Some(new_locked) = lock_toggled {
         ui_state.checkpoint();
-        ui_state.project.ensure_raw_idea(clip.id).settings = settings;
+        ui_state.project.ensure_raw_idea(clip.id).settings.locked = new_locked;
         ui_state.project_changed();
         actions.push(UiAction::ProjectChanged);
-        actions.push(UiAction::ReinterpretIdea { source: clip.id });
+    } else if !was_locked && (interp_changed || section_changed) {
+        ui_state.checkpoint();
+        ui_state.project.ensure_raw_idea(clip.id).settings = settings.clone();
+        ui_state.project_changed();
+        actions.push(UiAction::ProjectChanged);
+        if interp_changed && cached_fresh {
+            actions.push(UiAction::ReinterpretIdea { source: clip.id });
+        }
     }
 
     ui.add_space(6.0);
-    if let Some((count, conf, warnings)) = analysis_info {
-        ui.horizontal(|ui| {
+    if let Some((count, phrase_count, raw_count, conf, warnings)) = cached_summary {
+        ui.horizontal_wrapped(|ui| {
+            let summary_color = if !has_cached || cached_fresh {
+                ACCENT_BLUE
+            } else {
+                ACCENT_AMBER
+            };
             ui.label(theme::text_semibold(
-                format!("Analysis Result: {count} notes detected ({:.0}% confidence)", conf * 100.0),
+                format!(
+                    "Analysis Result: {count} notes · {phrase_count} phrases · {:.0}% confidence (raw: {raw_count})",
+                    conf * 100.0
+                ),
                 12.0,
-                ACCENT_BLUE,
+                summary_color,
             ));
             if let Some(w) = warnings.first() {
                 ui.label(theme::text_regular(
                     format!("• Note: {w}"),
                     11.5,
-                    theme::ACCENT_AMBER,
+                    ACCENT_AMBER,
                 ));
             }
         });
+        if has_cached && !cached_fresh {
+            ui.add_space(4.0);
+            ui.label(theme::text_regular(
+                "Stale analysis: clip, tempo, or role changed since detection. Click 'Analyze Idea' to refresh before editing notes or locks.",
+                11.5,
+                ACCENT_AMBER,
+            ));
+        }
     } else {
         ui.label(theme::text_regular(
             "Click 'Analyze Idea' to detect pitch and rhythm from this audio recording.",
@@ -1580,15 +1723,363 @@ fn show_idea_clip_editor(
     }
 
     if let ClipContent::Audio { peaks, .. } = &clip.content {
-        ui.add_space(6.0);
-        let avail = ui.available_size();
-        let (rect, _) = ui.allocate_exact_size(
-            Vec2::new(avail.x.max(200.0), avail.y.max(60.0)),
-            Sense::hover(),
-        );
+        ui.add_space(4.0);
+        let avail_w = ui.available_width().max(200.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 38.0), Sense::hover());
         ui.painter().rect_filled(rect, 8.0, theme::SURFACE_SUBTLE);
         widgets::draw_waveform_peaks_preview(ui.painter(), rect.shrink(6.0), peaks, ACCENT_BLUE);
     }
+
+    if has_cached {
+        ui.add_space(6.0);
+        let can_edit_notes = cached_fresh && !lock_toggled.unwrap_or(was_locked) && !busy_audio;
+        show_idea_analysis_editor(ui_state, ui, actions, clip.id, can_edit_notes);
+    }
+}
+
+const IDEA_ROLE_PRESETS: [&str; 8] = [
+    "Melody",
+    "Vocal / humming",
+    "Bass",
+    "Lead guitar",
+    "Rhythm guitar",
+    "Drums / beatbox",
+    "Harmony / chords",
+    "Synth / texture",
+];
+
+fn show_idea_analysis_editor(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    actions: &mut Vec<UiAction>,
+    clip_id: Uuid,
+    can_edit_notes: bool,
+) {
+    let Some(idea_snapshot) = ui_state.project.raw_idea(clip_id).cloned() else {
+        return;
+    };
+    let Some(analysis) = idea_snapshot.analysis.as_ref() else {
+        return;
+    };
+    let audition_track = ui_state.idea_audition_track();
+
+    // Release any held note-grid audition pitch once the primary pointer is released.
+    let held_id = egui::Id::new("idea_table_audition_held");
+    if !ui.input(|i| i.pointer.primary_down())
+        && let Some((old_t, old_p)) = ui.ctx().data_mut(|d| d.get_temp::<(Uuid, u8)>(held_id))
+    {
+        actions.push(UiAction::NoteOff {
+            track: old_t,
+            note: old_p,
+        });
+        ui.ctx().data_mut(|d| d.remove::<(Uuid, u8)>(held_id));
+    }
+
+    egui::ScrollArea::vertical()
+        .id_salt(("idea_detail_scroll", clip_id))
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            // 1. Phrase Locks
+            if !analysis.phrases.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::text_semibold(
+                        "Phrase Locks:",
+                        11.5,
+                        theme::TEXT_MUTED,
+                    ));
+                    for (idx, phrase) in analysis.phrases.iter().enumerate() {
+                        let was_locked = idea_snapshot.settings.locked_phrases.contains(phrase);
+                        let mut checked = was_locked;
+                        let resp = ui.add_enabled(
+                            can_edit_notes,
+                            egui::Checkbox::new(
+                                &mut checked,
+                                format!("P{} {:.1}–{:.1}", idx + 1, phrase.start_beat, phrase.end_beat),
+                            ),
+                        );
+                        if resp.changed() {
+                            apply_idea_phrase_lock(
+                                ui_state,
+                                actions,
+                                clip_id,
+                                phrase.clone(),
+                                checked,
+                            );
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+            }
+
+            // 2. Interpreted Notes Correction Grid
+            if analysis.notes.is_empty() {
+                ui.label(theme::text_regular(
+                    "No interpreted notes detected for this take.",
+                    11.5,
+                    theme::TEXT_MUTED,
+                ));
+            } else {
+                show_idea_notes_grid(
+                    ui_state,
+                    ui,
+                    actions,
+                    clip_id,
+                    &idea_snapshot.settings,
+                    analysis,
+                    audition_track,
+                    held_id,
+                    can_edit_notes,
+                );
+            }
+
+            // 3. Collapsible Original Detector Evidence when interpretation altered raw output
+            if analysis.raw_notes != analysis.notes {
+                ui.add_space(6.0);
+                egui::CollapsingHeader::new(format!(
+                    "Original detector evidence ({} raw notes)",
+                    analysis.raw_notes.len()
+                ))
+                .id_salt(("idea_raw_evidence", clip_id))
+                .show(ui, |ui| {
+                    show_idea_raw_evidence(ui, &analysis.raw_notes, &analysis.observations);
+                });
+            }
+        });
+}
+
+fn apply_idea_phrase_lock(
+    ui_state: &mut DawUi,
+    actions: &mut Vec<UiAction>,
+    clip_id: Uuid,
+    phrase: PhraseRange,
+    locked: bool,
+) {
+    ui_state.checkpoint();
+    if let Some(idea) = ui_state.project.raw_idea_mut(clip_id) {
+        match idea.set_phrase_lock(phrase, locked) {
+            Ok(true) => {
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+            Ok(false) => {}
+            Err(err) => {
+                ui_state.status_toast = err;
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_idea_notes_grid(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    actions: &mut Vec<UiAction>,
+    clip_id: Uuid,
+    settings: &crate::ideas::IdeaSettings,
+    analysis: &crate::ideas::IdeaAnalysis,
+    audition_track: Option<Uuid>,
+    held_id: egui::Id,
+    can_edit_notes: bool,
+) {
+    egui::Grid::new(("idea_notes_grid", clip_id))
+        .num_columns(8)
+        .spacing([8.0, 4.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for heading in ["#", "Play", "Pitch", "Detected", "Start", "Length", "Vel", "Lock"] {
+                ui.label(theme::text_semibold(heading, 11.0, theme::TEXT_MUTED));
+            }
+            ui.end_row();
+
+            let max_len = analysis.source_length_beats.max(0.05);
+            for (idx, note) in analysis.notes.iter().enumerate() {
+                let row_locked = settings.note_locked(idx, note);
+                let row_editable = can_edit_notes && !row_locked;
+                let mut draft = note.clone();
+                let mut note_edited = false;
+                let mut drag_started_or_keyboard = false;
+
+                ui.label(theme::text_regular(format!("{}", idx + 1), 11.0, theme::TEXT_MUTED));
+
+                // Hold-to-audition button
+                let play_label = format!("▶ {}", note_name(note.pitch));
+                let play_resp = ui
+                    .add_enabled(
+                        audition_track.is_some(),
+                        egui::Button::new(theme::text_regular(play_label, 11.0, theme::TEXT_PRIMARY))
+                            .sense(Sense::click_and_drag())
+                            .min_size(Vec2::new(58.0, 22.0)),
+                    )
+                    .on_disabled_hover_text("Select an Inst MIDI track above to audition individual notes");
+                if let Some(aud_tid) = audition_track
+                    && play_resp.is_pointer_button_down_on()
+                {
+                    let prev = ui.ctx().data(|d| d.get_temp::<(Uuid, u8)>(held_id));
+                    if prev != Some((aud_tid, note.pitch)) {
+                        if let Some((old_t, old_p)) = prev {
+                            actions.push(UiAction::NoteOff {
+                                track: old_t,
+                                note: old_p,
+                            });
+                        }
+                        actions.push(UiAction::NoteOn {
+                            track: aud_tid,
+                            note: note.pitch,
+                            velocity: note.velocity.clamp(0.1, 1.0),
+                        });
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(held_id, (aud_tid, note.pitch));
+                        });
+                    }
+                }
+
+                // Pitch, Start, Length, Velocity edits
+                ui.add_enabled_ui(row_editable, |ui| {
+                    let pitch_resp = ui.add(
+                        egui::DragValue::new(&mut draft.pitch)
+                            .range(0..=127)
+                            .speed(0.15)
+                            .custom_formatter(|v, _| format!("{} ({})", note_name(v as u8), v as u8)),
+                    );
+                    if pitch_resp.changed() {
+                        note_edited = true;
+                        drag_started_or_keyboard |= pitch_resp.drag_started() || !pitch_resp.dragged();
+                    }
+
+                    // Detected Hz + periodicity read-only column
+                    let obs_text = analysis
+                        .observations
+                        .get(idx)
+                        .map(|o| format!("{:.1} Hz · {:.0}%", o.frequency_hz, o.confidence * 100.0))
+                        .unwrap_or_else(|| "—".to_string());
+                    ui.label(theme::text_regular(obs_text, 11.0, theme::TEXT_MUTED));
+
+                    let max_start = (max_len - draft.length_beats).max(0.0);
+                    let start_resp = ui.add(
+                        egui::DragValue::new(&mut draft.start_beat)
+                            .range(0.0..=max_start)
+                            .speed(0.04)
+                            .fixed_decimals(2)
+                            .suffix(" b"),
+                    );
+                    if start_resp.changed() {
+                        note_edited = true;
+                        drag_started_or_keyboard |= start_resp.drag_started() || !start_resp.dragged();
+                    }
+
+                    let max_dur = (max_len - draft.start_beat).max(0.05);
+                    let len_resp = ui.add(
+                        egui::DragValue::new(&mut draft.length_beats)
+                            .range(0.05..=max_dur)
+                            .speed(0.04)
+                            .fixed_decimals(2)
+                            .suffix(" b"),
+                    );
+                    if len_resp.changed() {
+                        note_edited = true;
+                        drag_started_or_keyboard |= len_resp.drag_started() || !len_resp.dragged();
+                    }
+
+                    let mut vel_pct = (draft.velocity * 100.0).round().clamp(1.0, 100.0) as u8;
+                    let vel_resp = ui.add(
+                        egui::DragValue::new(&mut vel_pct)
+                            .range(1..=100)
+                            .speed(0.5)
+                            .suffix("%"),
+                    );
+                    if vel_resp.changed() {
+                        draft.velocity = (vel_pct as f32) / 100.0;
+                        note_edited = true;
+                        drag_started_or_keyboard |= vel_resp.drag_started() || !vel_resp.dragged();
+                    }
+                });
+
+                if note_edited {
+                    let ckpt_id = egui::Id::new(("idea_note_drag_ckpt", clip_id, idx));
+                    let already_ckpt = ui.ctx().data(|d| d.get_temp::<bool>(ckpt_id)).unwrap_or(false);
+                    if drag_started_or_keyboard || !already_ckpt {
+                        ui_state.checkpoint();
+                        ui.ctx().data_mut(|d| d.insert_temp(ckpt_id, true));
+                    }
+                    if let Some(idea) = ui_state.project.raw_idea_mut(clip_id) {
+                        match idea.correct_note(idx, draft) {
+                            Ok(true) => {
+                                ui_state.project_changed();
+                                actions.push(UiAction::ProjectChanged);
+                            }
+                            Ok(false) => {}
+                            Err(err) => {
+                                ui_state.status_toast = err;
+                            }
+                        }
+                    }
+                } else if !ui.input(|i| i.pointer.primary_down()) {
+                    ui.ctx()
+                        .data_mut(|d| d.remove::<bool>(egui::Id::new(("idea_note_drag_ckpt", clip_id, idx))));
+                }
+
+                // Individual note lock checkbox
+                let mut note_locked_val = settings.locked_notes.contains(&idx);
+                let lock_resp = ui.add_enabled(
+                    can_edit_notes,
+                    egui::Checkbox::without_text(&mut note_locked_val),
+                );
+                if lock_resp.changed() {
+                    ui_state.checkpoint();
+                    if let Some(idea) = ui_state.project.raw_idea_mut(clip_id) {
+                        match idea.set_note_lock(idx, note_locked_val) {
+                            Ok(true) => {
+                                ui_state.project_changed();
+                                actions.push(UiAction::ProjectChanged);
+                            }
+                            Ok(false) => {}
+                            Err(err) => {
+                                ui_state.status_toast = err;
+                            }
+                        }
+                    }
+                }
+                ui.end_row();
+            }
+        });
+}
+
+fn show_idea_raw_evidence(
+    ui: &mut egui::Ui,
+    raw_notes: &[Note],
+    observations: &[crate::ideas::PitchObservation],
+) {
+    egui::Grid::new("idea_raw_evidence_grid")
+        .num_columns(6)
+        .spacing([10.0, 3.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for heading in ["#", "Pitch", "Hz / Periodicity", "Start", "Length", "Vel"] {
+                ui.label(theme::text_semibold(heading, 11.0, theme::TEXT_MUTED));
+            }
+            ui.end_row();
+            for (idx, note) in raw_notes.iter().enumerate() {
+                ui.label(theme::text_regular(format!("{}", idx + 1), 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(
+                    format!("{} ({})", note_name(note.pitch), note.pitch),
+                    11.0,
+                    theme::TEXT_PRIMARY,
+                ));
+                let obs_text = observations
+                    .get(idx)
+                    .map(|o| format!("{:.1} Hz · {:.0}%", o.frequency_hz, o.confidence * 100.0))
+                    .unwrap_or_else(|| "—".to_string());
+                ui.label(theme::text_regular(obs_text, 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(format!("{:.2} b", note.start_beat), 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(format!("{:.2} b", note.length_beats), 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(
+                    format!("{:.0}%", note.velocity * 100.0),
+                    11.0,
+                    theme::TEXT_MUTED,
+                ));
+                ui.end_row();
+            }
+        });
 }
 
 // =========================================================================

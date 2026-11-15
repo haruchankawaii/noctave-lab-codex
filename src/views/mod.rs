@@ -1611,4 +1611,101 @@ mod tests {
         ui.prepare_library_search_screenshot("");
         assert_eq!(ui.library_search, "EQ");
     }
+
+    #[test]
+    fn raw_idea_editor_renders_fresh_stale_locked_and_drum_roles() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+
+        let midi_tid = ui.project.add_track(TrackKind::Midi);
+        ui.idea_audition = Some(midi_tid);
+
+        let idea_tid = ui.project.add_track(TrackKind::Idea);
+        ui.project.find_track_mut(idea_tid).unwrap().role = Some("Melody".into());
+        let clip_id = Uuid::new_v4();
+        let clip = Clip {
+            id: clip_id,
+            name: "Hummed Hook".into(),
+            start_beat: 0.0,
+            length_beats: 8.0,
+            source_offset_beats: 0.0,
+            locked: false,
+            source_clip: None,
+            content: ClipContent::Audio {
+                path: "take.wav".into(),
+                peaks: vec![0.1, 0.5, 0.3, 0.7],
+                source_duration_seconds: 4.0,
+            },
+        };
+        ui.project.find_track_mut(idea_tid).unwrap().clips.push(clip.clone());
+
+        let sig = crate::ideas::source_signature(&ui.project, &clip, "Melody");
+        let raw_notes = vec![
+            Note {
+                pitch: 60,
+                start_beat: 0.1,
+                length_beats: 0.9,
+                velocity: 0.75,
+                string_position: None,
+            },
+            Note {
+                pitch: 64,
+                start_beat: 2.05,
+                length_beats: 1.0,
+                velocity: 0.85,
+                string_position: None,
+            },
+        ];
+        let mut notes = raw_notes.clone();
+        notes[0].start_beat = 0.0;
+
+        {
+            let idea = ui.project.ensure_raw_idea(clip_id);
+            idea.settings.strength = crate::ideas::InterpretationStrength::Pretty;
+            idea.settings.pretty.scale = crate::ideas::PrettyScale::Major;
+            idea.settings.pretty.key = 2;
+            idea.analysis = Some(crate::ideas::IdeaAnalysis {
+                signature: sig,
+                detector_version: crate::ideas::DETECTOR_VERSION,
+                source_length_beats: 8.0,
+                role: "Melody".into(),
+                raw_notes,
+                notes,
+                observations: vec![
+                    crate::ideas::PitchObservation {
+                        frequency_hz: 261.6,
+                        confidence: 0.91,
+                    },
+                    crate::ideas::PitchObservation {
+                        frequency_hz: 329.6,
+                        confidence: 0.88,
+                    },
+                ],
+                phrases: vec![crate::ideas::PhraseRange {
+                    start_beat: 0.0,
+                    end_beat: 4.0,
+                }],
+                confidence: 0.9,
+                warnings: Vec::new(),
+            });
+        }
+
+        ui.workspace = WorkspaceTab::Ideas;
+        ui.select_clip(clip_id);
+        ui.show_bottom_dock = true;
+        ui.bottom_tab = BottomTab::Clip;
+
+        // Fresh editable Pretty Major frame with phrase + note table + raw evidence
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        // Toggle whole-take lock and ensure locked view renders cleanly
+        ui.project.ensure_raw_idea(clip_id).settings.locked = true;
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        // Switch role to non-pitched Drums -> stale signature + Open Rhythm Tab hint
+        ui.project.ensure_raw_idea(clip_id).settings.locked = false;
+        ui.project.find_track_mut(idea_tid).unwrap().role = Some("Drums / beatbox".into());
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+    }
 }
