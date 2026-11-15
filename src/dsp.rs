@@ -156,7 +156,7 @@ enum Processor {
     Overdrive(Box<GuitarProcessor>),
     Fuzz(Box<GuitarProcessor>),
     SuperThin(Box<GuitarProcessor>),
-    Limiter(Limiter),
+    Limiter(Box<Limiter>),
     Gain(Gain),
     StereoWidth(SmoothedValue),
 }
@@ -195,7 +195,7 @@ impl Processor {
             EffectSettings::SuperThin { .. } => {
                 Self::SuperThin(Box::new(GuitarProcessor::new(GuitarVoice::SuperThin, rate)))
             }
-            EffectSettings::Limiter { .. } => Self::Limiter(Limiter::new()),
+            EffectSettings::Limiter { .. } => Self::Limiter(Box::new(Limiter::new())),
             EffectSettings::Gain { .. } => Self::Gain(Gain::new(rate)),
             EffectSettings::StereoWidth { .. } => Self::StereoWidth(SmoothedValue::new(rate)),
         };
@@ -278,10 +278,12 @@ impl Processor {
                 EffectSettings::Limiter {
                     ceiling_db,
                     release_ms,
+                    true_peak,
                 },
             ) => {
                 limiter.ceiling = db_gain(clamp(*ceiling_db, -24.0, 0.0, -1.0));
                 limiter.release = time_coefficient(*release_ms, 10.0, 2000.0, 80.0, rate);
+                limiter.set_true_peak(*true_peak);
             }
             (Self::Gain(gain), EffectSettings::Gain { gain_db }) => {
                 gain.level.set(db_gain(clamp(*gain_db, -60.0, 24.0, 0.0)));
@@ -341,7 +343,7 @@ impl Processor {
                 processor.mix.reset();
             }
             Self::Compressor(processor) => processor.envelope = 0.0,
-            Self::Limiter(processor) => processor.gain = 1.0,
+            Self::Limiter(processor) => processor.reset(),
             Self::Saturation(processor) => processor.mix.reset(),
             Self::Distortion(processor)
             | Self::Overdrive(processor)
@@ -394,6 +396,7 @@ impl Processor {
         match self {
             Self::PitchShift(processor) => processor.latency_frames(),
             Self::GuitarDenoise(processor) => processor.latency_frames(),
+            Self::Limiter(limiter) if limiter.true_peak => LIMITER_TRUE_PEAK_LATENCY_FRAMES,
             Self::Distortion(processor)
             | Self::Overdrive(processor)
             | Self::Fuzz(processor)
@@ -1487,10 +1490,18 @@ impl Saturation {
     }
 }
 
+const LIMITER_TRUE_PEAK_LATENCY_FRAMES: usize = 6;
+
 struct Limiter {
     ceiling: f32,
     release: f32,
     gain: f32,
+    true_peak: bool,
+    estimator: crate::mix_assistant::TruePeakEstimator,
+    delay: [[f32; 2]; LIMITER_TRUE_PEAK_LATENCY_FRAMES],
+    delay_pos: usize,
+    tp_hold: [f32; 4],
+    tp_pos: usize,
 }
 impl Limiter {
     fn new() -> Self {
@@ -1498,12 +1509,65 @@ impl Limiter {
             ceiling: 1.0,
             release: 0.0,
             gain: 1.0,
+            true_peak: false,
+            estimator: crate::mix_assistant::TruePeakEstimator::default(),
+            delay: [[0.0; 2]; LIMITER_TRUE_PEAK_LATENCY_FRAMES],
+            delay_pos: 0,
+            tp_hold: [0.0; 4],
+            tp_pos: 0,
         }
     }
+    fn set_true_peak(&mut self, enabled: bool) {
+        if self.true_peak != enabled {
+            self.true_peak = enabled;
+            self.estimator.reset();
+            self.delay.fill([0.0; 2]);
+            self.delay_pos = 0;
+            self.tp_hold.fill(0.0);
+            self.tp_pos = 0;
+        }
+    }
+    fn reset(&mut self) {
+        self.gain = 1.0;
+        self.estimator.reset();
+        self.delay.fill([0.0; 2]);
+        self.delay_pos = 0;
+        self.tp_hold.fill(0.0);
+        self.tp_pos = 0;
+    }
     fn process(&mut self, frames: &mut [[f32; 2]]) {
+        if !self.true_peak {
+            for frame in frames {
+                let input = frame.map(clean);
+                let peak = input[0].abs().max(input[1].abs());
+                let target = if peak > self.ceiling {
+                    self.ceiling / peak
+                } else {
+                    1.0
+                };
+                self.gain = if target < self.gain {
+                    target
+                } else {
+                    (1.0 + self.release * (self.gain - 1.0)).min(target)
+                };
+                *frame =
+                    input.map(|sample| (sample * self.gain).clamp(-self.ceiling, self.ceiling));
+            }
+            return;
+        }
+
         for frame in frames {
             let input = frame.map(clean);
-            let peak = input[0].abs().max(input[1].abs());
+            let fir_peak = self.estimator.push_step_peak(input);
+            self.tp_hold[self.tp_pos] = fir_peak;
+            self.tp_pos = (self.tp_pos + 1) % self.tp_hold.len();
+
+            let delayed = self.delay[self.delay_pos];
+            self.delay[self.delay_pos] = input;
+            self.delay_pos = (self.delay_pos + 1) % LIMITER_TRUE_PEAK_LATENCY_FRAMES;
+
+            let sample_peak = delayed[0].abs().max(delayed[1].abs());
+            let peak = self.tp_hold.iter().copied().fold(sample_peak, f32::max);
             let target = if peak > self.ceiling {
                 self.ceiling / peak
             } else {
@@ -1514,7 +1578,8 @@ impl Limiter {
             } else {
                 (1.0 + self.release * (self.gain - 1.0)).min(target)
             };
-            *frame = input.map(|sample| (sample * self.gain).clamp(-self.ceiling, self.ceiling));
+            *frame =
+                delayed.map(|sample| clean((sample * self.gain).clamp(-self.ceiling, self.ceiling)));
         }
     }
 }
@@ -2364,8 +2429,10 @@ mod tests {
         let limiter = effect(EffectSettings::Limiter {
             ceiling_db: -6.0,
             release_ms: 100.0,
+            true_peak: false,
         });
         let mut chain = chain(&[limiter], 48_000);
+        assert_eq!(chain.latency_frames(), 0);
         let ceiling = db_gain(-6.0);
         let mut loud = [[4.0, 2.0], [-20.0, 10.0], [f32::MAX, f32::MAX * 0.5]];
         chain.process(&mut loud);
@@ -2383,6 +2450,39 @@ mod tests {
     }
 
     #[test]
+    fn limiter_true_peak_4x_catches_intersample_peaks_with_bounded_latency() {
+        let tp_limiter = effect(EffectSettings::Limiter {
+            ceiling_db: -3.0,
+            release_ms: 120.0,
+            true_peak: true,
+        });
+        let mut tp_chain = chain(&[tp_limiter], 48_000);
+        assert_eq!(tp_chain.latency_frames(), LIMITER_TRUE_PEAK_LATENCY_FRAMES);
+
+        // Fs/4 sine wave at +PI/4 phase has sample magnitude 0.636 (< -3.9 dBFS)
+        // yet intersample true peak reaches ~0.90 (-0.91 dBTP), well above -3 dBTP.
+        let input: Vec<[f32; 2]> = (0..4096)
+            .map(|i| {
+                let s = (std::f32::consts::FRAC_PI_2 * i as f32 + std::f32::consts::FRAC_PI_4).sin()
+                    * 0.9;
+                [s, -s]
+            })
+            .collect();
+
+        let mut tp_out = input.clone();
+        tp_chain.process(&mut tp_out);
+        let mut estimator = crate::mix_assistant::TruePeakEstimator::default();
+        for &frame in &tp_out[128..] {
+            estimator.push(frame);
+        }
+        let tp_db = estimator.finish().unwrap();
+        assert!(
+            tp_db <= -2.95,
+            "4x true-peak limiter should hold steady intersample output under -3 dBTP, got {tp_db}"
+        );
+    }
+
+    #[test]
     fn saturation_changes_timbre_and_chain_order_changes_the_result() {
         let saturation = effect(EffectSettings::Saturation {
             drive_db: 24.0,
@@ -2397,6 +2497,7 @@ mod tests {
         let limiter = effect(EffectSettings::Limiter {
             ceiling_db: -6.0,
             release_ms: 80.0,
+            true_peak: false,
         });
         let mut before = chain(&[gain.clone(), limiter.clone()], 48_000);
         let mut after = chain(&[limiter, gain], 48_000);
@@ -2581,6 +2682,7 @@ mod tests {
             effect(EffectSettings::Limiter {
                 ceiling_db: f32::NAN,
                 release_ms: 0.0,
+                true_peak: false,
             }),
             effect(EffectSettings::Gain {
                 gain_db: f32::INFINITY,

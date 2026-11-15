@@ -35,16 +35,39 @@ pub enum GeneratedPartKind {
     Interpretation,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportFormat {
+    #[default]
+    Wav,
+    Flac,
+}
+impl ExportFormat {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wav => "WAV (Lossless PCM24 / Float32)",
+            Self::Flac => "FLAC (24-bit Lossless)",
+        }
+    }
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Flac => "flac",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExportOptions {
     pub quality: RenderQuality,
     pub sample_rate: u32,
+    pub format: ExportFormat,
 }
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
             quality: RenderQuality::HighQuality,
             sample_rate: 48_000,
+            format: ExportFormat::Wav,
         }
     }
 }
@@ -191,16 +214,47 @@ struct ManifestPart {
     legacy_detected: bool,
     clips: Vec<Uuid>,
     source_clips: Vec<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     wav: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flac: Option<String>,
     midi: Option<String>,
 }
 
-/// Mixes are PCM24 WAV. Bundles contain stereo float32 WAV so isolated stems
-/// retain headroom, and generated parts additionally retain editable MIDI.
-/// All files retain absolute song timing from zero. Stems honor mute/solo;
-/// generated parts include all identified parts, including muted alternatives.
-/// Bundle destinations must be new folders. A sibling staging folder is
-/// published only after all renders, MIDI files and the manifest succeed.
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn convert_float_wav_to_flac_24(wav_path: &Path, flac_path: &Path) -> Result<(), String> {
+    let wave = crate::model::load_wave(wav_path)?;
+    crate::flac::encode_flac_24(flac_path, wave.sample_rate, 2, wave.samples.as_flattened())
+}
+
+fn bundle_audio_format_label(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::Wav => "stereo IEEE float32 WAV",
+        ExportFormat::Flac => "stereo 24-bit lossless FLAC",
+    }
+}
+
+fn bundle_file_format_label(format: ExportFormat) -> String {
+    match format {
+        ExportFormat::Wav => "float32 WAV".into(),
+        ExportFormat::Flac => "FLAC 24-bit".into(),
+    }
+}
+
+/// Mixes are PCM24 WAV or 24-bit lossless FLAC. Bundles contain stereo
+/// float32 WAV or 24-bit FLAC stems, and generated parts additionally retain
+/// editable MIDI. All files retain absolute song timing from zero. Stems honor
+/// mute/solo; generated parts include all identified parts, including muted
+/// alternatives. Bundle destinations must be new folders. A sibling staging
+/// folder is published only after all renders, MIDI files and the manifest
+/// succeed.
 pub fn export_audio(
     project: &Project,
     directory: &Path,
@@ -219,23 +273,63 @@ pub fn export_audio(
     let directory = absolute(&current, directory);
     let destination = absolute(&current, destination);
     if kind == ExportKind::Mix {
-        crate::audio::render_export_wav_with_cancel(
-            project,
-            &directory,
-            &destination,
-            options.sample_rate,
-            options.quality == RenderQuality::HighQuality,
-            false,
-            cancelled,
-        )?;
-        return Ok(ExportReport {
-            files: vec![ExportedFile {
-                path: destination.clone(),
-                track: None,
-                format: "PCM24 WAV".into(),
-            }],
-            destination,
-        });
+        return match options.format {
+            ExportFormat::Wav => {
+                crate::audio::render_export_wav_with_cancel(
+                    project,
+                    &directory,
+                    &destination,
+                    options.sample_rate,
+                    options.quality == RenderQuality::HighQuality,
+                    false,
+                    cancelled,
+                )?;
+                Ok(ExportReport {
+                    files: vec![ExportedFile {
+                        path: destination.clone(),
+                        track: None,
+                        format: "PCM24 WAV".into(),
+                    }],
+                    destination,
+                })
+            }
+            ExportFormat::Flac => {
+                if destination.is_dir() {
+                    return Err("Choose a file path for the FLAC export".into());
+                }
+                crate::audio::protect_render_destination(project, &directory, &destination)?;
+                let parent = destination
+                    .parent()
+                    .filter(|p| p.is_dir())
+                    .ok_or_else(|| "Choose an existing folder for the export".to_string())?;
+                let token = Uuid::new_v4();
+                let tmp_wav = TempFileGuard(parent.join(format!(".noctave-flac-src-{token}.wav")));
+                let stage_flac =
+                    TempFileGuard(parent.join(format!(".noctave-flac-stage-{token}.flac")));
+                crate::audio::render_export_wav_with_cancel(
+                    project,
+                    &directory,
+                    &tmp_wav.0,
+                    options.sample_rate,
+                    options.quality == RenderQuality::HighQuality,
+                    true,
+                    cancelled,
+                )?;
+                check_cancel(cancelled)?;
+                convert_float_wav_to_flac_24(&tmp_wav.0, &stage_flac.0)?;
+                check_cancel(cancelled)?;
+                std::fs::rename(&stage_flac.0, &destination)
+                    .map_err(|error| format!("Cannot write FLAC export: {error}"))?;
+                Ok(ExportReport {
+                    files: vec![ExportedFile {
+                        path: destination.clone(),
+                        track: None,
+                        format: "FLAC 24-bit".into(),
+                    }],
+                    destination,
+                })
+            }
+        };
     }
     if destination.exists() {
         return Err("Choose a new export folder; existing folders are preserved".into());
@@ -290,7 +384,7 @@ pub fn export_audio(
             kind,
             quality: options.quality,
             sample_rate: options.sample_rate,
-            audio_format: "stereo IEEE float32 WAV",
+            audio_format: bundle_audio_format_label(options.format),
             start_beat: 0.0,
             body_end_beat: project.playback_clip_end_beats().max(
                 if options.quality == RenderQuality::Draft {
@@ -325,7 +419,7 @@ pub fn export_audio(
                 },
             ),
             master_processing_included: false,
-            description: "Song-aligned post-track-effect/fader/pan contributions; master gain and effects excluded. WAV tails follow the complete arrangement. MIDI retains tempo and musical timing. Parts without a sound source are exported as MIDI only.",
+            description: "Song-aligned post-track-effect/fader/pan contributions; master gain and effects excluded. Audio tails follow the complete arrangement. MIDI retains tempo and musical timing. Parts without a sound source are exported as MIDI only.",
             parts: Vec::new(),
         };
         let mut files = Vec::new();
@@ -334,6 +428,7 @@ pub fn export_audio(
             let base = format!("{:03}-{}", index + 1, safe_name(&track.name));
             let isolated = isolated_track(project, track.id);
             let mut wav = None;
+            let mut flac = None;
             let mut midi = None;
             let usable_cache = options.quality == RenderQuality::Draft
                 && (track.render_cache.as_ref().is_some_and(|cache| {
@@ -344,22 +439,32 @@ pub fn export_audio(
                     .into_iter()
                     .any(|rc| absolute(&directory, Path::new(&rc.path)).is_file()));
             if track.kind != TrackKind::Midi || track.has_instrument() || usable_cache {
-                let filename = format!("{base}.wav");
+                let filename = format!("{base}.{}", options.format.extension());
+                let out_path = staging.join(&filename);
+                let tmp_guard = (options.format == ExportFormat::Flac)
+                    .then(|| TempFileGuard(staging.join(format!(".tmp-{base}.wav"))));
+                let render_target = tmp_guard.as_ref().map_or(out_path.as_path(), |g| &g.0);
                 crate::audio::render_export_wav_with_cancel(
                     &isolated,
                     &directory,
-                    &staging.join(&filename),
+                    render_target,
                     options.sample_rate,
                     options.quality == RenderQuality::HighQuality,
                     true,
                     cancelled,
                 )?;
+                if let Some(tmp_wav) = tmp_guard {
+                    check_cancel(cancelled)?;
+                    convert_float_wav_to_flac_24(&tmp_wav.0, &out_path)?;
+                    flac = Some(filename.clone());
+                } else {
+                    wav = Some(filename.clone());
+                }
                 files.push(ExportedFile {
                     path: destination.join(&filename),
                     track: Some(track.id),
-                    format: "float32 WAV".into(),
+                    format: bundle_file_format_label(options.format),
                 });
-                wav = Some(filename);
             } else if kind == ExportKind::Stems {
                 return Err(format!(
                     "MIDI track '{}' needs an instrument or valid cache before stem export",
@@ -418,6 +523,7 @@ pub fn export_audio(
                     .filter_map(|clip| clip.source_clip)
                     .collect(),
                 wav,
+                flac,
                 midi,
             });
         }
@@ -465,7 +571,7 @@ fn export_routed_bundle(
             kind: ExportKind::Stems,
             quality: options.quality,
             sample_rate: options.sample_rate,
-            audio_format: "stereo IEEE float32 WAV",
+            audio_format: bundle_audio_format_label(options.format),
             start_beat: 0.0,
             body_end_beat: project.playback_clip_end_beats(),
             master_processing_included: false,
@@ -474,6 +580,8 @@ fn export_routed_bundle(
         };
         let mut files = Vec::with_capacity(nodes.len());
         let mut destinations = Vec::with_capacity(nodes.len());
+        let mut tmp_guards = Vec::new();
+        let mut flac_jobs = Vec::new();
         for (index, &id) in nodes.iter().enumerate() {
             let (name, role, node, clips, source_clips) =
                 if let Some(track) = project.find_track(id) {
@@ -499,12 +607,26 @@ fn export_routed_bundle(
                 } else {
                     return Err("An exported mixer channel no longer exists".into());
                 };
-            let filename = format!("{:03}-{}.wav", index + 1, safe_name(&name));
-            destinations.push((id, staging.join(&filename)));
+            let base = format!("{:03}-{}", index + 1, safe_name(&name));
+            let filename = format!("{base}.{}", options.format.extension());
+            let final_stage_path = staging.join(&filename);
+            let (wav, flac) = match options.format {
+                ExportFormat::Wav => {
+                    destinations.push((id, final_stage_path));
+                    (Some(filename.clone()), None)
+                }
+                ExportFormat::Flac => {
+                    let tmp_path = staging.join(format!(".tmp-{base}.wav"));
+                    destinations.push((id, tmp_path.clone()));
+                    flac_jobs.push((tmp_path.clone(), final_stage_path));
+                    tmp_guards.push(TempFileGuard(tmp_path));
+                    (None, Some(filename.clone()))
+                }
+            };
             files.push(ExportedFile {
                 path: destination.join(&filename),
                 track: Some(id),
-                format: "float32 WAV".into(),
+                format: bundle_file_format_label(options.format),
             });
             manifest.parts.push(ManifestPart {
                 track: id,
@@ -515,7 +637,8 @@ fn export_routed_bundle(
                 legacy_detected: false,
                 clips,
                 source_clips,
-                wav: Some(filename),
+                wav,
+                flac,
                 midi: None,
             });
         }
@@ -527,6 +650,11 @@ fn export_routed_bundle(
             options.quality == RenderQuality::HighQuality,
             cancelled,
         )?;
+        for (tmp_wav, flac_dest) in &flac_jobs {
+            check_cancel(cancelled)?;
+            convert_float_wav_to_flac_24(tmp_wav, flac_dest)?;
+        }
+        drop(tmp_guards);
         check_cancel(cancelled)?;
         std::fs::write(
             staging.join("manifest.json"),
@@ -698,6 +826,7 @@ mod tests {
                 ExportOptions {
                     quality,
                     sample_rate: 8000,
+                    ..Default::default()
                 },
                 &AtomicBool::new(false),
             )
@@ -829,6 +958,7 @@ mod tests {
                 ExportOptions {
                     quality,
                     sample_rate: 8_000,
+                    ..Default::default()
                 },
                 &AtomicBool::new(false),
             )
@@ -1216,6 +1346,7 @@ mod tests {
         let options = ExportOptions {
             quality: RenderQuality::Draft,
             sample_rate: 8000,
+            ..Default::default()
         };
         let stems = export_audio(
             &project,
@@ -1324,6 +1455,7 @@ mod tests {
                 ExportOptions {
                     sample_rate: 8000,
                     quality,
+                    ..Default::default()
                 },
                 &AtomicBool::new(false),
             )
@@ -1418,5 +1550,112 @@ mod tests {
             std::fs::read(directory.path().join("source.wav")).unwrap(),
             bytes
         );
+    }
+
+    #[test]
+    fn export_audio_writes_valid_24_bit_flac_mix_and_stems() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = fixture(directory.path());
+
+        let mix_flac = directory.path().join("master.flac");
+        let mix_report = export_audio(
+            &project,
+            directory.path(),
+            &mix_flac,
+            ExportKind::Mix,
+            ExportOptions {
+                quality: RenderQuality::Draft,
+                sample_rate: 8_000,
+                format: ExportFormat::Flac,
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(mix_report.files.len(), 1);
+        assert_eq!(mix_report.files[0].format, "FLAC 24-bit");
+        let mix_bytes = std::fs::read(&mix_flac).unwrap();
+        assert!(mix_bytes.len() >= 42);
+        assert_eq!(&mix_bytes[0..4], b"fLaC");
+        let sample_rate = ((mix_bytes[18] as u32) << 12)
+            | ((mix_bytes[19] as u32) << 4)
+            | ((mix_bytes[20] as u32) >> 4);
+        let channels = ((mix_bytes[20] >> 1) & 0x07) + 1;
+        let bits_per_sample = (((mix_bytes[20] & 0x01) << 4) | (mix_bytes[21] >> 4)) + 1;
+        assert_eq!(sample_rate, 8_000);
+        assert_eq!(channels, 2);
+        assert_eq!(bits_per_sample, 24);
+        assert!(std::fs::read_dir(directory.path()).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".noctave-flac-")
+        }));
+
+        // Source-protection still blocks overwriting a referenced clip path.
+        let source_bytes = std::fs::read(directory.path().join("source.wav")).unwrap();
+        assert!(
+            export_audio(
+                &project,
+                directory.path(),
+                &directory.path().join("source.wav"),
+                ExportKind::Mix,
+                ExportOptions {
+                    quality: RenderQuality::Draft,
+                    sample_rate: 8_000,
+                    format: ExportFormat::Flac,
+                },
+                &AtomicBool::new(false),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            std::fs::read(directory.path().join("source.wav")).unwrap(),
+            source_bytes
+        );
+
+        let stems_dir = directory.path().join("stems-flac");
+        let stems_report = export_audio(
+            &project,
+            directory.path(),
+            &stems_dir,
+            ExportKind::Stems,
+            ExportOptions {
+                quality: RenderQuality::Draft,
+                sample_rate: 8_000,
+                format: ExportFormat::Flac,
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(!stems_report.files.is_empty());
+        for file in &stems_report.files {
+            assert_eq!(file.format, "FLAC 24-bit");
+            assert_eq!(
+                file.path.extension().and_then(|e| e.to_str()),
+                Some("flac")
+            );
+            let stem_bytes = std::fs::read(&file.path).unwrap();
+            assert_eq!(&stem_bytes[0..4], b"fLaC");
+        }
+        assert!(std::fs::read_dir(&stems_dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".tmp-")
+        }));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(stems_dir.join("manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["audio_format"], "stereo 24-bit lossless FLAC");
+        let parts = manifest["parts"].as_array().unwrap();
+        assert!(!parts.is_empty());
+        assert!(parts.iter().all(|part| {
+            part["flac"]
+                .as_str()
+                .is_some_and(|name| name.ends_with(".flac"))
+                && part.get("wav").is_none()
+        }));
     }
 }

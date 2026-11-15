@@ -793,6 +793,7 @@ fn drum_pad_stems_reconstruct_group_mix_and_source_cannot_be_frozen() {
     let options = crate::export::ExportOptions {
         quality: crate::export::RenderQuality::Draft,
         sample_rate: 48000,
+        ..Default::default()
     };
     crate::export::export_audio(
         &project,

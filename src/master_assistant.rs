@@ -542,7 +542,17 @@ fn propose(
         })
         .sum::<f32>();
     if peak + actual_gain > PEAK_CEILING - PEAK_MARGIN - 0.1 {
-        suggestion(&mut changes, project, "Control master sample peaks", "Append native stereo-linked limiting at −1.15 dBFS. Its output is re-rendered, including reconstructed intersample-peak estimation; an output trim is added only when measurement requires it.".into(), EffectSettings::Limiter { ceiling_db:PEAK_CEILING-PEAK_MARGIN, release_ms:120.0 });
+        suggestion(
+            &mut changes,
+            project,
+            "Control master true peaks",
+            "Append native 4x BS.1770-5 true-peak stereo-linked limiting at −1.15 dBTP. Its output is re-rendered, including reconstructed intersample-peak estimation; an output trim is added only when measurement requires it.".into(),
+            EffectSettings::Limiter {
+                ceiling_db: PEAK_CEILING - PEAK_MARGIN,
+                release_ms: 120.0,
+                true_peak: true,
+            },
+        );
     }
     changes
 }
@@ -581,6 +591,7 @@ fn validate_correction(settings: &EffectSettings) -> Result<(), String> {
         EffectSettings::Limiter {
             ceiling_db,
             release_ms,
+            ..
         } => (-3.0..=-1.0).contains(ceiling_db) && (80.0..=250.0).contains(release_ms),
         _ => false,
     };

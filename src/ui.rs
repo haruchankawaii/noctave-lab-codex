@@ -6,7 +6,7 @@ use crate::auto_mix::AutoMixPreview;
 use crate::bass::BassPreview;
 use crate::chord_map::{ChordFamily, ChordFunction, ChordId, GraphOptions, MapStyle};
 use crate::drums::DrumSettings;
-use crate::export::RenderQuality;
+use crate::export::{ExportFormat, RenderQuality};
 use crate::external_drum_rack::PadPreset;
 use crate::harmony::{HarmonyGenre, HarmonyMood, HarmonyPreview};
 use crate::ideas::IdeaPreviewMode;
@@ -357,6 +357,7 @@ pub enum UiAction {
     ImportMidi,
     ExportMidi,
     ExportWav,
+    ExportFlac,
     ExportStems,
     ExportGeneratedParts,
     CancelExport,
@@ -784,6 +785,7 @@ pub struct DawUi {
     pub separation_dialog: SeparationDialogState,
     pub transcription_dialog: TranscriptionDialogState,
     pub export_quality_setting: RenderQuality,
+    pub export_format_setting: ExportFormat,
 
     // AI / Assistant states synced with backend *_app.rs
     pub harmony_pending: bool,
@@ -921,6 +923,7 @@ impl DawUi {
             separation_dialog: SeparationDialogState::default(),
             transcription_dialog: TranscriptionDialogState::default(),
             export_quality_setting: RenderQuality::HighQuality,
+            export_format_setting: ExportFormat::Wav,
             harmony_pending: false,
             harmony_preview_state: None,
             harmony_message: String::new(),
@@ -1322,6 +1325,10 @@ impl DawUi {
 
     pub fn export_quality(&self) -> RenderQuality {
         self.export_quality_setting
+    }
+
+    pub fn export_format(&self) -> ExportFormat {
+        self.export_format_setting
     }
 
     pub fn sync_audio_draft(&mut self, audio: &AudioView) {

@@ -4167,8 +4167,9 @@ fn show_native_effect_editor(
                 changed |= widgets::knob_f32(ui, ui.id().with(("st_mx", eff_id)), k3, "Mix", mix, 0.0, 1.0, 1.0, 11.5, |v| format!("{:.0}%", v * 100.0));
             });
         }
-        EffectSettings::Limiter { ceiling_db, release_ms } => {
+        EffectSettings::Limiter { ceiling_db, release_ms, true_peak } => {
             let cl = *ceiling_db;
+            let tp = *true_peak;
             draw_fx_viz_box(ui, inner_w, 82.0, |p, plot| {
                 p.line_segment(
                     [Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.top())],
@@ -4176,15 +4177,23 @@ fn show_native_effect_editor(
                 );
                 let ceil_norm = ((cl + 24.0) / 24.0).clamp(0.12, 0.94);
                 draw_fx_curve(p, plot, 32, |tx| tx.min(ceil_norm));
+                let mode_tag = if tp { " · TP 4x" } else { " · Sample" };
                 p.text(
                     Pos2::new(plot.left() + 2.0, plot.bottom() - 2.0),
                     Align2::LEFT_BOTTOM,
-                    format!("Ceiling {cl:.1} dB"),
+                    format!("Ceiling {cl:.1} dB{mode_tag}"),
                     theme::font_mono(9.5),
                     theme::TEXT_MUTED,
                 );
             });
             ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if theme::active_pill_button(ui, "4x True-Peak", *true_peak, 24.0).clicked() {
+                    *true_peak = !*true_peak;
+                    changed = true;
+                }
+            });
+            ui.add_space(4.0);
             let k_w = ((inner_w - 8.0) / 2.0).max(100.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;

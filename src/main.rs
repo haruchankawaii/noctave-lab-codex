@@ -127,7 +127,7 @@ enum JobResult {
 enum SnapshotAction {
     ExternalDrums(external_drums_app::DrumRackRequest),
     Save(PathBuf),
-    Export(PathBuf),
+    Export(PathBuf, export::ExportFormat),
     ExportBundle(PathBuf, export::ExportKind, export::ExportOptions),
     Recovery(PathBuf),
     Freeze(Uuid, Option<cache_app::RegionJobMeta>),
@@ -1980,13 +1980,14 @@ impl App {
             self.note_routes.retain(|_, routes| !routes.is_empty());
         }
     }
-    fn export(&mut self, path: PathBuf) {
+    fn export(&mut self, path: PathBuf, format: export::ExportFormat) {
         self.export_with_options(
             path,
             export::ExportKind::Mix,
             export::ExportOptions {
                 quality: self.ui.export_quality(),
                 sample_rate: self.settings.sample_rate,
+                format,
             },
         );
     }
@@ -3034,25 +3035,34 @@ impl App {
                     };
                 }
             }
-            UiAction::ExportWav => {
+            UiAction::ExportWav | UiAction::ExportFlac => {
                 if self.mix_busy() || self.mix_jobs.pending() {
                     self.message =
                         "Wait for the current render or instrument state snapshot".into();
                     return;
                 }
+                let format = if matches!(action, UiAction::ExportFlac) {
+                    export::ExportFormat::Flac
+                } else {
+                    export::ExportFormat::Wav
+                };
+                let (filter_name, default_name) = match format {
+                    export::ExportFormat::Wav => ("WAV", "song.wav"),
+                    export::ExportFormat::Flac => ("FLAC", "song.flac"),
+                };
                 if let Some(path) = self
                     .file_dialog()
-                    .add_filter("WAV", &["wav"])
-                    .set_file_name("song.wav")
+                    .add_filter(filter_name, &[format.extension()])
+                    .set_file_name(default_name)
                     .save_file()
                 {
                     self.stop_recording();
                     self.sync();
                     if let Some(engine) = &self.engine {
-                        self.snapshot = Some(SnapshotAction::Export(path));
+                        self.snapshot = Some(SnapshotAction::Export(path, format));
                         engine.request_states();
                     } else {
-                        self.export(path);
+                        self.export(path, format);
                     }
                 }
             }
@@ -3076,6 +3086,7 @@ impl App {
                     let options = export::ExportOptions {
                         quality: self.ui.export_quality(),
                         sample_rate: self.settings.sample_rate,
+                        format: self.ui.export_format(),
                     };
                     self.sync();
                     if let Some(engine) = &self.engine {
@@ -3093,7 +3104,7 @@ impl App {
                         "Cancelling export; current project and source audio preserved".into();
                 } else if matches!(
                     self.snapshot,
-                    Some(SnapshotAction::Export(_) | SnapshotAction::ExportBundle(_, _, _))
+                    Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _))
                 ) {
                     self.snapshot = Some(SnapshotAction::CancelledMix);
                     self.message = "Export cancelled before rendering".into();
@@ -4134,7 +4145,7 @@ impl App {
                                     self.apply_drum_rack(request)
                                 }
                                 SnapshotAction::Save(path) => self.save_now(path),
-                                SnapshotAction::Export(path) => self.export(path),
+                                SnapshotAction::Export(path, format) => self.export(path, format),
                                 SnapshotAction::ExportBundle(path, kind, options) => {
                                     self.export_with_options(path, kind, options)
                                 }
@@ -4731,7 +4742,7 @@ impl eframe::App for App {
             export_pending: self.export_running
                 || matches!(
                     self.snapshot,
-                    Some(SnapshotAction::Export(_) | SnapshotAction::ExportBundle(_, _, _))
+                    Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _))
                 ),
             idea_preview: self.idea_preview.map(|preview| UiIdeaPreview {
                 source: preview.source,
@@ -4910,7 +4921,7 @@ fn cli(args: &[String]) -> Result<bool, String> {
         }
         Some("--export" | "--export-stems" | "--export-parts") => {
             let path = Path::new(args.get(1).ok_or("Provide a project JSON path")?);
-            let dest = Path::new(args.get(2).ok_or("Provide an output WAV path")?);
+            let dest = Path::new(args.get(2).ok_or("Provide an output WAV/FLAC path")?);
             let project = Project::load(path)?;
             let kind = match args[0].as_str() {
                 "--export-stems" => export::ExportKind::Stems,
@@ -4921,6 +4932,16 @@ fn cli(args: &[String]) -> Result<bool, String> {
                 export::RenderQuality::Draft
             } else {
                 export::RenderQuality::HighQuality
+            };
+            let format = if args.iter().any(|arg| arg == "--flac")
+                || dest
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("flac"))
+            {
+                export::ExportFormat::Flac
+            } else {
+                export::ExportFormat::Wav
             };
             let rate = args
                 .windows(2)
@@ -4936,6 +4957,7 @@ fn cli(args: &[String]) -> Result<bool, String> {
                 export::ExportOptions {
                     quality,
                     sample_rate: rate,
+                    format,
                 },
                 &AtomicBool::new(false),
             )?;

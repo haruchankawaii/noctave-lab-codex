@@ -791,6 +791,7 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                 S::Limiter {
                     ceiling_db: -1.0,
                     release_ms: 100.0,
+                    true_peak: false,
                 },
             ),
             preset(
@@ -800,6 +801,17 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                 S::Limiter {
                     ceiling_db: -3.0,
                     release_ms: 220.0,
+                    true_peak: false,
+                },
+            ),
+            preset(
+                "True-Peak 4x",
+                "Mastering",
+                "4x BS.1770-5 oversampled intersample true-peak ceiling at -1.0 dBTP.",
+                S::Limiter {
+                    ceiling_db: -1.0,
+                    release_ms: 120.0,
+                    true_peak: true,
                 },
             ),
         ],

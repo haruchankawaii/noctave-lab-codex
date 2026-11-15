@@ -1,4 +1,4 @@
-use crate::export::RenderQuality;
+use crate::export::{ExportFormat, RenderQuality};
 use crate::harmony::{pitch_class_name, TonalMode};
 use crate::phosphor::regular as icons;
 use crate::theme::{
@@ -541,6 +541,10 @@ pub fn show(
                             actions.push(UiAction::ExportWav);
                             ui.close();
                         }
+                        if ui.button("Export Master Mix (FLAC 24-bit)...").clicked() {
+                            actions.push(UiAction::ExportFlac);
+                            ui.close();
+                        }
                         if ui.button("Export Individual Track Stems...").clicked() {
                             actions.push(UiAction::ExportStems);
                             ui.close();
@@ -552,6 +556,17 @@ pub fn show(
                         if ui.button("Export Project MIDI (.mid)...").clicked() {
                             actions.push(UiAction::ExportMidi);
                             ui.close();
+                        }
+                        ui.separator();
+                        ui.label(theme::text_semibold("Bundle Audio Format", 11.0, TEXT_MUTED));
+                        for fmt in [ExportFormat::Wav, ExportFormat::Flac] {
+                            if ui
+                                .selectable_label(ui_state.export_format_setting == fmt, fmt.label())
+                                .clicked()
+                            {
+                                ui_state.export_format_setting = fmt;
+                                ui.close();
+                            }
                         }
                         ui.separator();
                         ui.label(theme::text_semibold("Render Quality", 11.0, TEXT_MUTED));

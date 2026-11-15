@@ -2080,6 +2080,7 @@ mod tests {
                     settings: crate::effects::EffectSettings::Limiter {
                         ceiling_db: -1.0,
                         release_ms: 80.0,
+                        true_peak: true,
                     },
                 },
             }],

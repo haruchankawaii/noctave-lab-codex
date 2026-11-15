@@ -6951,7 +6951,7 @@ fn prepare_frozen_cache_source(project: &Project) -> Result<Project, String> {
     Ok(source)
 }
 
-fn protect_render_destination(
+pub fn protect_render_destination(
     project: &Project,
     directory: &Path,
     destination: &Path,
@@ -9311,6 +9311,7 @@ mod tests {
             effect(EffectSettings::Limiter {
                 ceiling_db: -12.0,
                 release_ms: 80.0,
+                true_peak: false,
             }),
         ];
         let input = [[0.7, -0.3]; BLOCK];

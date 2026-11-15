@@ -219,6 +219,8 @@ pub enum EffectSettings {
     Limiter {
         ceiling_db: f32,
         release_ms: f32,
+        #[serde(default)]
+        true_peak: bool,
     },
     Gain {
         gain_db: f32,
@@ -416,6 +418,7 @@ impl EffectSettings {
             EffectKind::Limiter => Self::Limiter {
                 ceiling_db: -1.0,
                 release_ms: 80.0,
+                true_peak: false,
             },
             EffectKind::Gain => Self::Gain { gain_db: 0.0 },
             EffectKind::StereoWidth => Self::StereoWidth { width: 1.0 },
@@ -577,6 +580,7 @@ impl EffectSettings {
             Self::Limiter {
                 ceiling_db,
                 release_ms,
+                ..
             } => range(*ceiling_db, -24.0, 0.0) && range(*release_ms, 10.0, 2000.0),
             Self::Gain { gain_db } => range(*gain_db, -60.0, 24.0),
             Self::StereoWidth { width } => range(*width, 0.0, 2.0),

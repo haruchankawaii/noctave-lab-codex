@@ -783,6 +783,7 @@ fn preset_settings(note: u8, preset: PadPreset) -> (f32, f32, Vec<AudioEffect>) 
     effects.push(effect(EffectSettings::Limiter {
         ceiling_db: -3.0,
         release_ms: 80.0,
+        true_peak: false,
     }));
     (gain, pan, effects)
 }

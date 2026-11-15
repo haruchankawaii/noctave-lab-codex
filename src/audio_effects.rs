@@ -847,6 +847,7 @@ mod tests {
         limiter.settings = EffectSettings::Limiter {
             ceiling_db: -6.0,
             release_ms: 100.0,
+            true_peak: false,
         };
         let mut rack = AudioRack::new(48_000);
         rack.update(

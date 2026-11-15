@@ -521,7 +521,7 @@ const TRUE_PEAK_FIR: [[f64; 4]; 12] = [
 ];
 
 /// BS.1770-5 Annex 2 four-phase FIR intersample true-peak estimator at 48 kHz.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TruePeakEstimator {
     history: [[f64; 2]; 12],
     position: usize,
@@ -529,11 +529,16 @@ pub struct TruePeakEstimator {
 }
 
 impl TruePeakEstimator {
-    pub fn push(&mut self, frame: [f32; 2]) {
-        self.history[self.position] = frame.map(f64::from);
-        self.maximum = self
-            .maximum
-            .max(f64::from(frame[0].abs().max(frame[1].abs())));
+    /// Pushes one stereo frame into the BS.1770-5 4x polyphase FIR and returns
+    /// the reconstructed linear magnitude peak across both channels and all four phases.
+    /// Zero heap allocation; safe for the real-time audio thread.
+    pub fn push_step_peak(&mut self, frame: [f32; 2]) -> f32 {
+        let clean_frame = [
+            if frame[0].is_finite() { frame[0] } else { 0.0 },
+            if frame[1].is_finite() { frame[1] } else { 0.0 },
+        ];
+        self.history[self.position] = clean_frame.map(f64::from);
+        let mut step_max = f64::from(clean_frame[0].abs().max(clean_frame[1].abs()));
         let mut outputs = [[0.0_f64; 2]; 4];
         for (tap, coefficients) in TRUE_PEAK_FIR.iter().enumerate() {
             let sample = self.history[(self.position + 12 - tap) % 12];
@@ -543,9 +548,21 @@ impl TruePeakEstimator {
             }
         }
         for output in outputs {
-            self.maximum = self.maximum.max(output[0].abs().max(output[1].abs()));
+            step_max = step_max.max(output[0].abs().max(output[1].abs()));
         }
         self.position = (self.position + 1) % 12;
+        step_max as f32
+    }
+
+    pub fn push(&mut self, frame: [f32; 2]) {
+        let step_max = self.push_step_peak(frame);
+        self.maximum = self.maximum.max(f64::from(step_max));
+    }
+
+    pub fn reset(&mut self) {
+        self.history.fill([0.0; 2]);
+        self.position = 0;
+        self.maximum = 0.0;
     }
 
     pub fn finish(mut self) -> Option<f32> {

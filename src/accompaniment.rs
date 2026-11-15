@@ -1242,6 +1242,7 @@ mod tests {
             crate::export::ExportOptions {
                 quality: crate::export::RenderQuality::HighQuality,
                 sample_rate: 16_000,
+                ..Default::default()
             },
             &AtomicBool::new(false),
         )

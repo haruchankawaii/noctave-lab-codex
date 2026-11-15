@@ -14,6 +14,7 @@ pub mod dsp;
 pub mod effects;
 pub mod export;
 pub mod external_drum_rack;
+pub mod flac;
 pub mod guitar_denoise;
 pub mod guitar_focus;
 pub mod guitar_tones;
