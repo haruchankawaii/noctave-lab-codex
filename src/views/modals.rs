@@ -1410,6 +1410,238 @@ fn show_mix_assistant_tab(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut
     }
 }
 
+fn show_reference_track_panel(
+    ui: &mut egui::Ui,
+    ui_state: &mut DawUi,
+    actions: &mut Vec<UiAction>,
+    for_master: bool,
+) {
+    let audio_clips: Vec<(Uuid, String)> = ui_state
+        .project
+        .tracks
+        .iter()
+        .flat_map(|track| {
+            track
+                .clips
+                .iter()
+                .filter(|clip| matches!(clip.content, ClipContent::Audio { .. }))
+                .map(move |clip| (clip.id, format!("{} · {}", track.name, clip.name)))
+        })
+        .collect();
+
+    let (ref_profile, mut match_strength) = if for_master {
+        (
+            ui_state.project.master_settings.reference.clone(),
+            ui_state.project.master_settings.match_strength,
+        )
+    } else {
+        (
+            ui_state.project.auto_mix_settings.reference.clone(),
+            ui_state.project.auto_mix_settings.match_strength,
+        )
+    };
+    let baseline_metrics: Option<MixMetrics> = if for_master {
+        ui_state.master_preview().map(|p| p.baseline.metrics.clone())
+    } else {
+        ui_state
+            .auto_mix_preview()
+            .map(|p| p.baseline.master.clone())
+            .or_else(|| ui_state.mix_report().map(|r| r.master.clone()))
+    };
+
+    theme::inner_card_frame().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::text_semibold(
+                "Reference Track",
+                12.0,
+                theme::TEXT_PRIMARY,
+            ));
+            let busy = ui_state.reference_pending_flag;
+            if ui
+                .add_enabled_ui(!busy, |ui| {
+                    theme::outline_button(ui, "Load Reference...", 26.0).clicked()
+                })
+                .inner
+            {
+                actions.push(UiAction::LoadReferenceTrack { for_master });
+            }
+
+            let clip_hint = if audio_clips.is_empty() {
+                "No Audio Clips"
+            } else {
+                "Use Clip..."
+            };
+            ui.add_enabled_ui(!busy && !audio_clips.is_empty(), |ui| {
+                egui::ComboBox::from_id_salt(("reference_clip_cb", for_master))
+                    .width(128.0)
+                    .selected_text(clip_hint)
+                    .show_ui(ui, |ui| {
+                        for (clip_id, label) in &audio_clips {
+                            if ui.selectable_label(false, label).clicked() {
+                                actions.push(UiAction::AnalyzeClipAsReference {
+                                    clip: *clip_id,
+                                    for_master,
+                                });
+                            }
+                        }
+                    });
+            });
+
+            if ref_profile.is_some()
+                && !busy
+                && theme::outline_button(ui, "Clear", 26.0).clicked()
+            {
+                actions.push(UiAction::ClearReferenceTrack { for_master });
+            }
+            if busy {
+                ui.add(egui::Spinner::new().size(14.0));
+            }
+            if !ui_state.reference_message_text.is_empty() {
+                ui.label(theme::text_regular(
+                    &ui_state.reference_message_text,
+                    11.0,
+                    theme::TEXT_SECONDARY,
+                ));
+            }
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::text_regular(
+                "Match Strength:",
+                11.5,
+                theme::TEXT_SECONDARY,
+            ));
+            let mut pct = (match_strength * 100.0).round().clamp(0.0, 100.0);
+            let resp = ui.add(
+                egui::Slider::new(&mut pct, 0.0..=100.0)
+                    .suffix("%")
+                    .max_decimals(0),
+            );
+            if resp.drag_started() || (resp.changed() && !resp.dragged()) {
+                ui_state.checkpoint();
+            }
+            if resp.changed() {
+                match_strength = (pct / 100.0).clamp(0.0, 1.0);
+                if for_master {
+                    ui_state.project.master_settings.match_strength = match_strength;
+                } else {
+                    ui_state.project.auto_mix_settings.match_strength = match_strength;
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+        });
+
+        if let Some(reference) = &ref_profile {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(theme::text_semibold(&reference.name, 11.5, ACCENT_BLUE));
+                ui.label(theme::text_regular(
+                    format!(
+                        "{} Hz · {:.1}s",
+                        reference.source_sample_rate, reference.duration_seconds
+                    ),
+                    11.0,
+                    theme::TEXT_SECONDARY,
+                ));
+                ui.label(theme::text_regular(
+                    format!(
+                        "LUFS: {} · Peak: {} · True Peak: {} · Crest: {} · Width: {:.0}%",
+                        format_opt_metric(reference.metrics.loudness_lufs, |v| format!("{v:.1}")),
+                        format_opt_metric(reference.metrics.peak_db, |v| format!("{v:.1} dB")),
+                        format_opt_metric(reference.estimated_true_peak_db, |v| {
+                            format!("{v:.1} dBTP")
+                        }),
+                        format_opt_metric(reference.metrics.crest_db, |v| format!("{v:.1} dB")),
+                        reference.metrics.stereo_width * 100.0,
+                    ),
+                    11.0,
+                    theme::TEXT_PRIMARY,
+                ));
+            });
+
+            ui.horizontal(|ui| {
+                ui.label(theme::text_semibold(
+                    "8-Band Spectrum:",
+                    10.5,
+                    theme::TEXT_SECONDARY,
+                ));
+                ui.label(theme::text_regular("Ref", 10.5, ACCENT_BLUE));
+                if baseline_metrics.is_some() {
+                    ui.label(theme::text_regular("Baseline", 10.5, ACCENT_AMBER));
+                }
+            });
+
+            let chart_w = ui.available_width().max(260.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(chart_w, 60.0), Sense::hover());
+            let painter = ui.painter_at(rect);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+                StrokeKind::Inside,
+            );
+            let max_energy = reference
+                .metrics
+                .bands
+                .iter()
+                .chain(baseline_metrics.iter().flat_map(|b| b.bands.iter()))
+                .copied()
+                .fold(0.25_f32, f32::max);
+            let inner = rect.shrink2(Vec2::new(6.0, 4.0));
+            let col_w = inner.width() / 8.0;
+            let bar_area_h = (inner.height() - 14.0).max(16.0);
+            let base_y = inner.top() + bar_area_h;
+
+            const SHORT_BAND_LABELS: [&str; 8] = [
+                "<80", "80–200", "200–500", "500–1.2k", "1.2–3k", "3–6k", "6–12k", "12k+",
+            ];
+            for (idx, short_label) in SHORT_BAND_LABELS.iter().enumerate() {
+                let col_x = inner.left() + col_w * idx as f32;
+                let ref_norm = (reference.metrics.bands[idx] / max_energy).clamp(0.0, 1.0);
+                let ref_h = (ref_norm * bar_area_h).max(2.0);
+                let bar_w = if baseline_metrics.is_some() {
+                    (col_w * 0.32).max(4.0)
+                } else {
+                    (col_w * 0.56).max(6.0)
+                };
+                let cx = col_x + col_w * 0.5;
+                let ref_rect = if baseline_metrics.is_some() {
+                    Rect::from_min_max(
+                        Pos2::new(cx - bar_w - 1.5, base_y - ref_h),
+                        Pos2::new(cx - 1.5, base_y),
+                    )
+                } else {
+                    Rect::from_min_max(
+                        Pos2::new(cx - bar_w * 0.5, base_y - ref_h),
+                        Pos2::new(cx + bar_w * 0.5, base_y),
+                    )
+                };
+                painter.rect_filled(ref_rect, CornerRadius::same(2), ACCENT_BLUE);
+
+                if let Some(baseline) = &baseline_metrics {
+                    let mix_norm = (baseline.bands[idx] / max_energy).clamp(0.0, 1.0);
+                    let mix_h = (mix_norm * bar_area_h).max(2.0);
+                    let mix_rect = Rect::from_min_max(
+                        Pos2::new(cx + 1.5, base_y - mix_h),
+                        Pos2::new(cx + 1.5 + bar_w, base_y),
+                    );
+                    painter.rect_filled(mix_rect, CornerRadius::same(2), ACCENT_AMBER);
+                }
+
+                painter.text(
+                    Pos2::new(cx, inner.bottom() - 1.0),
+                    Align2::CENTER_BOTTOM,
+                    *short_label,
+                    theme::font_regular(9.0),
+                    theme::TEXT_MUTED,
+                );
+                let _ = BAND_LABELS[idx];
+            }
+        }
+    });
+    ui.add_space(4.0);
+}
+
 fn show_auto_mix_tab(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
     let locked_ui = ui_state.auto_mix_pending_flag || ui_state.auto_mix_previewing_flag;
     ui.add_enabled_ui(!locked_ui, |ui| {
@@ -1461,6 +1693,8 @@ fn show_auto_mix_tab(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut Vec<
                 ui.label(theme::text_semibold(s.label(), 11.5, ACCENT_BLUE));
             }
         });
+        ui.add_space(4.0);
+        show_reference_track_panel(ui, ui_state, actions, false);
     });
 
     let (eff_start, eff_len) = ui_state
@@ -1713,6 +1947,8 @@ fn show_master_assistant_tab(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &
             actions.push(UiAction::ProjectChanged);
         }
         show_master_locks_section(ui, ui_state, actions);
+        ui.add_space(4.0);
+        show_reference_track_panel(ui, ui_state, actions, true);
     });
 
     ui.add_space(6.0);

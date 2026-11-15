@@ -5,7 +5,9 @@
 //! an engineering estimate, not a certified delivery-compliance meter.
 use crate::audio;
 use crate::effects::{AudioEffect, EffectKind, EffectSettings, EqBand, EqFilter, MAX_EFFECTS};
-use crate::mix_assistant::{self, MixAnalyzer, MixMetrics, MixSettings};
+use crate::mix_assistant::{
+    self, MixAnalyzer, MixMetrics, MixSettings, ReferenceProfile, TruePeakEstimator, blend_f32,
+};
 use crate::model::Project;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -74,6 +76,10 @@ pub struct MasterLocks {
     pub limiter: bool,
 }
 
+fn default_match_strength() -> f32 {
+    0.7
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MasterSettings {
@@ -83,6 +89,10 @@ pub struct MasterSettings {
     pub saturation: bool,
     pub stereo_control: bool,
     pub locks: MasterLocks,
+    #[serde(default)]
+    pub reference: Option<ReferenceProfile>,
+    #[serde(default = "default_match_strength")]
+    pub match_strength: f32,
 }
 impl Default for MasterSettings {
     fn default() -> Self {
@@ -93,11 +103,19 @@ impl Default for MasterSettings {
             saturation: false,
             stereo_control: true,
             locks: MasterLocks::default(),
+            reference: None,
+            match_strength: default_match_strength(),
         }
     }
 }
 impl MasterSettings {
     pub fn validate(&self) -> Result<(), String> {
+        if !self.match_strength.is_finite() || !(0.0..=1.0).contains(&self.match_strength) {
+            return Err("Master Match Strength must be between 0.0 and 1.0".into());
+        }
+        if let Some(reference) = &self.reference {
+            reference.validate()?;
+        }
         self.mix_settings().validate()
     }
     pub fn end_beat(&self) -> f64 {
@@ -207,117 +225,6 @@ pub fn input_signature(project: &Project, directory: &Path) -> String {
     format!("master-v{VERSION}-{:016x}", hash.finish())
 }
 
-// Four phases of the 12-tap interpolation FIR published in BS.1770-5 Annex 2.
-// Floating-point accumulation needs no initial integer headroom attenuation.
-const TRUE_PEAK_FIR: [[f64; 4]; 12] = [
-    [
-        0.0017089843750,
-        -0.0291748046875,
-        -0.0189208984375,
-        -0.0083007812500,
-    ],
-    [
-        0.0109863281250,
-        0.0292968750000,
-        0.0330810546875,
-        0.0148925781250,
-    ],
-    [
-        -0.0196533203125,
-        -0.0517578125000,
-        -0.0582275390625,
-        -0.0266113281250,
-    ],
-    [
-        0.0332031250000,
-        0.0891113281250,
-        0.1015625000000,
-        0.0476074218750,
-    ],
-    [
-        -0.0594482421875,
-        -0.1665039062500,
-        -0.2003173828125,
-        -0.1022949218750,
-    ],
-    [
-        0.1373291015625,
-        0.4650878906250,
-        0.7797851562500,
-        0.9721679687500,
-    ],
-    [
-        0.9721679687500,
-        0.7797851562500,
-        0.4650878906250,
-        0.1373291015625,
-    ],
-    [
-        -0.1022949218750,
-        -0.2003173828125,
-        -0.1665039062500,
-        -0.0594482421875,
-    ],
-    [
-        0.0476074218750,
-        0.1015625000000,
-        0.0891113281250,
-        0.0332031250000,
-    ],
-    [
-        -0.0266113281250,
-        -0.0582275390625,
-        -0.0517578125000,
-        -0.0196533203125,
-    ],
-    [
-        0.0148925781250,
-        0.0330810546875,
-        0.0292968750000,
-        0.0109863281250,
-    ],
-    [
-        -0.0083007812500,
-        -0.0189208984375,
-        -0.0291748046875,
-        0.0017089843750,
-    ],
-];
-#[derive(Default)]
-struct TruePeak {
-    history: [[f64; 2]; 12],
-    position: usize,
-    maximum: f64,
-}
-impl TruePeak {
-    fn push(&mut self, frame: [f32; 2]) {
-        self.history[self.position] = frame.map(f64::from);
-        self.maximum = self
-            .maximum
-            .max(f64::from(frame[0].abs().max(frame[1].abs())));
-        let mut outputs = [[0.0_f64; 2]; 4];
-        for (tap, coefficients) in TRUE_PEAK_FIR.iter().enumerate() {
-            let sample = self.history[(self.position + 12 - tap) % 12];
-            for (phase, coefficient) in coefficients.iter().enumerate() {
-                outputs[phase][0] += sample[0] * coefficient;
-                outputs[phase][1] += sample[1] * coefficient;
-            }
-        }
-        for output in outputs {
-            self.maximum = self.maximum.max(output[0].abs().max(output[1].abs()));
-        }
-        self.position = (self.position + 1) % 12;
-    }
-    fn finish(mut self) -> Option<f32> {
-        // Flush interpolation history so a late peak isn't omitted.
-        for _ in 0..12 {
-            self.push([0.0; 2]);
-        }
-        (self.maximum > 0.0 && self.maximum.is_finite())
-            .then(|| (20.0 * self.maximum.log10()) as f32)
-    }
-}
-
 fn measure(
     project: &Project,
     directory: &Path,
@@ -326,7 +233,7 @@ fn measure(
     check_cancel(cancelled)?;
     let settings = project.master_settings.mix_settings();
     let mut analyzer = MixAnalyzer::new(project, &settings, SAMPLE_RATE)?;
-    let mut peak = TruePeak::default();
+    let mut peak = TruePeakEstimator::default();
     let mut cursor = 0;
     let mut invalid = false;
     audio::analyze_mix_audio(
@@ -402,6 +309,23 @@ fn usable(report: &MasterReport) -> bool {
         && report.metrics.loudness_lufs.is_some_and(f32::is_finite)
         && report.estimated_true_peak_db.is_some_and(f32::is_finite)
 }
+fn effective_target_lufs(project: &Project, target: MasterTarget) -> f32 {
+    let base = target.target_lufs();
+    let strength = project.master_settings.match_strength.clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return base;
+    }
+    project
+        .master_settings
+        .reference
+        .as_ref()
+        .and_then(|r| r.metrics.loudness_lufs)
+        .filter(|l| l.is_finite())
+        .map_or(base, |ref_lufs| {
+            blend_f32(base, ref_lufs.clamp(-24.0, -7.0), strength)
+        })
+}
+
 fn propose(
     project: &Project,
     report: &MasterReport,
@@ -415,15 +339,67 @@ fn propose(
     let lufs = metrics.loudness_lufs.unwrap();
     let peak = report.estimated_true_peak_db.unwrap();
     let crest = metrics.crest_db.unwrap_or(0.0);
-    // A broad dominant bass or mid band supports a modest cut. A spectrum is
-    // never forced to match a fixed genre curve and high-frequency tilt stays intact.
-    if let Some((band, _)) = metrics
+    let strength = project
+        .master_settings
+        .reference
+        .as_ref()
+        .map_or(0.0, |_| project.master_settings.match_strength.clamp(0.0, 1.0));
+
+    if let Some(ref_profile) = &project.master_settings.reference
+        && strength > 0.0
+    {
+        let deltas = mix_assistant::compute_reference_eq_bands(
+            metrics,
+            &ref_profile.metrics,
+            strength,
+            true,
+        );
+        if !deltas.is_empty() {
+            let mut bands = [EqBand {
+                enabled: false,
+                filter: EqFilter::Bell,
+                frequency_hz: 1000.0,
+                gain_db: 0.0,
+                q: 0.85,
+            }; 8];
+            let mut summary = Vec::new();
+            for (slot, &(band_idx, freq, filter, gain_db, q)) in
+                deltas.iter().take(8).enumerate()
+            {
+                bands[slot] = EqBand {
+                    enabled: true,
+                    filter,
+                    frequency_hz: freq,
+                    gain_db,
+                    q,
+                };
+                summary.push(format!(
+                    "{} ({:+.1} dB)",
+                    mix_assistant::BAND_LABELS[band_idx], gain_db
+                ));
+            }
+            suggestion(
+                &mut changes,
+                project,
+                "Reference tonal match EQ",
+                format!(
+                    "Blends coarse spectral energy toward reference '{}' at {:.0}% Match Strength ({}).",
+                    ref_profile.name,
+                    strength * 100.0,
+                    summary.join(", ")
+                ),
+                EffectSettings::Eq { bands },
+            );
+        }
+    } else if let Some((band, _)) = metrics
         .bands
         .iter()
         .take(4)
         .enumerate()
         .find(|(_, energy)| **energy > 0.55)
     {
+        // A broad dominant bass or mid band supports a modest cut. A spectrum is
+        // never forced to match a fixed genre curve and high-frequency tilt stays intact.
         let centres = [50.0, 125.0, 315.0, 780.0];
         let mut bands = [EqBand {
             enabled: false,
@@ -454,7 +430,21 @@ fn propose(
     if project.master_settings.saturation && target != MasterTarget::Dynamic {
         suggestion(&mut changes, project, "Optional gentle saturation", "The user enabled saturation. Add 1 dB drive at 10% wet after the saved rack; this is a character choice, not a measured defect.".into(), EffectSettings::Saturation { drive_db:1.0, mix:0.1 });
     }
-    if crest > target.minimum_crest() + 5.0 && target != MasterTarget::Dynamic {
+    let desired_crest = project
+        .master_settings
+        .reference
+        .as_ref()
+        .and_then(|r| r.metrics.crest_db)
+        .filter(|rc| rc.is_finite() && strength > 0.0)
+        .map_or(target.minimum_crest() + 5.0, |ref_crest| {
+            blend_f32(
+                target.minimum_crest() + 5.0,
+                ref_crest.max(target.minimum_crest()),
+                strength,
+            )
+            .max(target.minimum_crest())
+        });
+    if crest > desired_crest && target != MasterTarget::Dynamic {
         let ratio = match target {
             MasterTarget::Balanced => 1.3,
             MasterTarget::Loud => 1.6,
@@ -466,7 +456,7 @@ fn propose(
             project,
             "Gentle transient glue",
             format!(
-                "Measured crest is {crest:.1} dB. Use {ratio:.1}:1 compression with a 30 ms attack and no automatic makeup; re-rendering validates the resulting dynamics."
+                "Measured crest is {crest:.1} dB (target floor {desired_crest:.1} dB). Use {ratio:.1}:1 compression with a 30 ms attack and no automatic makeup; re-rendering validates the resulting dynamics."
             ),
             EffectSettings::Compressor {
                 threshold_db,
@@ -492,6 +482,28 @@ fn propose(
             ),
             EffectSettings::StereoWidth { width: 0.8 },
         );
+    } else if project.master_settings.stereo_control
+        && let Some(ref_profile) = &project.master_settings.reference
+        && strength > 0.0
+        && metrics.correlation.is_some_and(|value| value >= -0.05)
+    {
+        let width_delta = (ref_profile.metrics.stereo_width - metrics.stereo_width) * strength;
+        if width_delta.abs() >= 0.08 {
+            let width = (1.0 + width_delta * 1.4).clamp(0.65, 1.35);
+            suggestion(
+                &mut changes,
+                project,
+                "Reference stereo width alignment",
+                format!(
+                    "Reference '{}' measures {:.0}% stereo width vs current {:.0}%. Scaled side width to {width:.2}x at {:.0}% Match Strength while preserving mono center.",
+                    ref_profile.name,
+                    ref_profile.metrics.stereo_width * 100.0,
+                    metrics.stereo_width * 100.0,
+                    strength * 100.0
+                ),
+                EffectSettings::StereoWidth { width },
+            );
+        }
     }
     let limiter_locked = MasterChange::AppendEffect {
         settings: EffectSettings::new(EffectKind::Limiter),
@@ -504,7 +516,8 @@ fn propose(
             .limiting_budget()
             .min((crest - target.minimum_crest()).max(0.0))
     };
-    let gain_db = (target.target_lufs() - lufs)
+    let goal_lufs = effective_target_lufs(project, target);
+    let gain_db = (goal_lufs - lufs)
         .min(PEAK_CEILING - PEAK_MARGIN - peak + budget)
         .clamp(-24.0, 12.0);
     if gain_db.abs() >= 0.1 {
@@ -513,9 +526,8 @@ fn propose(
             project,
             "Measured loudness drive",
             format!(
-                "The range measures {lufs:.1} LUFS; {} aims for {:.1} LUFS. Drive is bounded to +12/−24 dB and {budget:.1} dB estimated transient reduction, limited further by the measured crest. The target may remain unattained when preserving dynamics takes priority.",
-                target.label(),
-                target.target_lufs()
+                "The range measures {lufs:.1} LUFS; {} aims for {goal_lufs:.1} LUFS. Drive is bounded to +12/−24 dB and {budget:.1} dB estimated transient reduction, limited further by the measured crest. The target may remain unattained when preserving dynamics takes priority.",
+                target.label()
             ),
             EffectSettings::Gain { gain_db },
         );
@@ -541,9 +553,11 @@ fn validate_correction(settings: &EffectSettings) -> Result<(), String> {
         EffectSettings::Gain { gain_db } => (-24.0..=12.0).contains(gain_db),
         EffectSettings::Eq { bands } => bands.iter().all(|band| {
             !band.enabled
-                || (band.filter == EqFilter::Bell
-                    && (-2.0..=0.0).contains(&band.gain_db)
-                    && (0.5..=1.5).contains(&band.q))
+                || (matches!(
+                    band.filter,
+                    EqFilter::Bell | EqFilter::LowShelf | EqFilter::HighShelf
+                ) && (-4.5..=3.5).contains(&band.gain_db)
+                    && (0.4..=2.0).contains(&band.q))
         }),
         EffectSettings::Compressor {
             threshold_db,
@@ -563,7 +577,7 @@ fn validate_correction(settings: &EffectSettings) -> Result<(), String> {
         EffectSettings::Saturation { drive_db, mix } => {
             (0.0..=2.0).contains(drive_db) && (0.0..=0.15).contains(mix)
         }
-        EffectSettings::StereoWidth { width } => (0.5..=1.0).contains(width),
+        EffectSettings::StereoWidth { width } => (0.5..=1.35).contains(width),
         EffectSettings::Limiter {
             ceiling_db,
             release_ms,
@@ -610,7 +624,7 @@ fn apply_changes(project: &Project, changes: &[MasterSuggestion]) -> Result<Proj
     Ok(candidate)
 }
 
-fn score(report: &MasterReport, target: MasterTarget) -> f32 {
+fn score(report: &MasterReport, target_lufs: f32, target: MasterTarget) -> f32 {
     if !usable(report) {
         return 0.0;
     }
@@ -618,7 +632,7 @@ fn score(report: &MasterReport, target: MasterTarget) -> f32 {
     let loudness = report.metrics.loudness_lufs.unwrap();
     let crest = report.metrics.crest_db.unwrap_or(0.0);
     let peak_score = (1.0 - (peak - PEAK_CEILING).max(0.0) / 3.0).clamp(0.0, 1.0);
-    let target_score = (1.0 - (loudness - target.target_lufs()).abs() / 12.0).clamp(0.0, 1.0);
+    let target_score = (1.0 - (loudness - target_lufs).abs() / 12.0).clamp(0.0, 1.0);
     let dynamics_score = (crest / target.minimum_crest()).clamp(0.0, 1.0);
     (50.0 * peak_score + 25.0 * target_score + 25.0 * dynamics_score).clamp(0.0, 100.0)
 }
@@ -631,11 +645,31 @@ fn render_candidate(
     cancelled: &AtomicBool,
 ) -> Result<MasterCandidate, String> {
     let mut changes = propose(project, baseline, target);
-    let mut reasons = vec![format!(
-        "{} is a {:.1} LUFS starting point with a −1 dB reconstructed-peak estimate ceiling. The score weights peak margin 50%, target proximity 25%, and crest retention 25%; it does not predict translation or taste.",
-        target.label(),
-        target.target_lufs()
-    )];
+    let goal_lufs = effective_target_lufs(project, target);
+    let strength = project
+        .master_settings
+        .reference
+        .as_ref()
+        .map_or(0.0, |_| project.master_settings.match_strength.clamp(0.0, 1.0));
+    let mut reasons = vec![if let (Some(reference), true) = (
+        project.master_settings.reference.as_ref(),
+        strength > 0.0,
+    ) {
+        format!(
+            "{} blends {:.0}% toward reference '{}' for a {:.1} LUFS target with a -1 dB reconstructed-peak ceiling while keeping a {:.1} dB minimum crest floor.",
+            target.label(),
+            strength * 100.0,
+            reference.name,
+            goal_lufs,
+            target.minimum_crest(),
+        )
+    } else {
+        format!(
+            "{} is a {:.1} LUFS starting point with a −1 dB reconstructed-peak estimate ceiling. The score weights peak margin 50%, target proximity 25%, and crest retention 25%; it does not predict translation or taste.",
+            target.label(),
+            goal_lufs,
+        )
+    }];
     if !usable(baseline) {
         reasons.push("Silence, very quiet audio or a range lacking a complete loudness block has no dependable loudness target. No processor or gain boost is proposed.".into());
     }
@@ -689,9 +723,9 @@ fn render_candidate(
     if report
         .metrics
         .loudness_lufs
-        .is_some_and(|value| (value - target.target_lufs()).abs() > 1.0)
+        .is_some_and(|value| (value - goal_lufs).abs() > 1.0)
     {
-        reasons.push("The rendered loudness remains more than 1 LU from the target. Conservative drive, transient budgets, existing processors and locks take priority over forcing a loudness number.".into());
+        reasons.push("The rendered loudness remains more than 1 LU from the blended target. Conservative drive, transient budgets, existing processors and locks take priority over forcing a loudness number.".into());
     }
     if baseline
         .metrics
@@ -711,7 +745,7 @@ fn render_candidate(
     check_cancel(cancelled)?;
     Ok(MasterCandidate {
         target,
-        score: score(&report, target),
+        score: score(&report, goal_lufs, target),
         changes,
         report,
         reasons,
@@ -986,7 +1020,7 @@ mod tests {
 
     #[test]
     fn reconstructed_peak_catches_intersample_peaks_and_flushes_final_samples() {
-        let mut meter = TruePeak::default();
+        let mut meter = TruePeakEstimator::default();
         let mut sampled = 0.0_f32;
         for index in 0..9600 {
             let value = (std::f32::consts::FRAC_PI_2 * index as f32 + std::f32::consts::FRAC_PI_4)
@@ -1000,9 +1034,85 @@ mod tests {
             estimate > 20.0 * sampled.log10() + 2.0,
             "{estimate} vs {sampled}"
         );
-        let mut final_sample = TruePeak::default();
+        let mut final_sample = TruePeakEstimator::default();
         final_sample.push([0.95, 0.0]);
         assert!(final_sample.finish().unwrap() >= 20.0 * 0.95_f32.log10());
-        assert!(TruePeak::default().finish().is_none());
+        assert!(TruePeakEstimator::default().finish().is_none());
+    }
+
+    #[test]
+    fn reference_track_match_strength_scales_master_proposals_and_enforces_crest_floor() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut project = fixture(directory.path(), 0.25);
+
+        let brickwalled_ref = ReferenceProfile {
+            name: "Bright Loud Ref".into(),
+            source_path: None,
+            source_sample_rate: 48_000,
+            duration_seconds: 15.0,
+            metrics: MixMetrics {
+                peak_db: Some(-0.2),
+                rms_db: Some(-6.0),
+                loudness_lufs: Some(-5.0),
+                crest_db: Some(4.0),
+                correlation: Some(0.5),
+                stereo_width: 0.42,
+                bands: [0.06, 0.08, 0.10, 0.12, 0.16, 0.20, 0.18, 0.10],
+                active_rms_db: Some(-6.0),
+            },
+            estimated_true_peak_db: Some(0.1),
+        };
+
+        project.master_settings.match_strength = -0.1;
+        assert!(project.master_settings.validate().is_err());
+        project.master_settings.match_strength = 1.5;
+        assert!(project.master_settings.validate().is_err());
+        project.master_settings.match_strength = f32::NAN;
+        assert!(project.master_settings.validate().is_err());
+
+        project.master_settings.reference = Some(brickwalled_ref);
+        project.master_settings.match_strength = 0.0;
+        assert!(project.master_settings.validate().is_ok());
+        assert!(
+            (effective_target_lufs(&project, MasterTarget::Balanced) - (-14.0)).abs() < 1e-4
+        );
+
+        project.master_settings.match_strength = 0.5;
+        assert!(
+            (effective_target_lufs(&project, MasterTarget::Balanced) - (-10.5)).abs() < 1e-4
+        );
+
+        project.master_settings.match_strength = 1.0;
+        assert!(
+            (effective_target_lufs(&project, MasterTarget::Balanced) - (-7.0)).abs() < 1e-4
+        );
+
+        let preview =
+            generate_cancellable(&project, directory.path(), &AtomicBool::new(false)).unwrap();
+        let balanced = preview
+            .candidates
+            .iter()
+            .find(|c| c.target == MasterTarget::Balanced)
+            .unwrap();
+        assert!(
+            balanced
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("Bright Loud Ref") && reason.contains("100%")),
+            "expected reference blend reason in {:?}",
+            balanced.reasons
+        );
+        for suggestion in &balanced.changes {
+            let MasterChange::AppendEffect { settings } = &suggestion.change;
+            validate_correction(settings).unwrap();
+        }
+        assert!(
+            balanced
+                .report
+                .estimated_true_peak_db
+                .is_some_and(|peak| peak <= PEAK_CEILING + 0.1),
+            "true peak ceiling should hold: {:?}",
+            balanced.report.estimated_true_peak_db
+        );
     }
 }

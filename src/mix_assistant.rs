@@ -26,7 +26,7 @@ pub const BAND_LABELS: [&str; 8] = [
     "6–12 kHz",
     "Above 12 kHz",
 ];
-const BAND_CENTRES: [f32; 8] = [50.0, 125.0, 315.0, 780.0, 1900.0, 4200.0, 8500.0, 15000.0];
+pub const BAND_CENTRES: [f32; 8] = [50.0, 125.0, 315.0, 780.0, 1900.0, 4200.0, 8500.0, 15000.0];
 const MAX_TRACKS: usize = 128;
 const ANALYSIS_VERSION: u32 = 2;
 
@@ -78,7 +78,8 @@ pub struct MixLocks {
     pub pan: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MixMetrics {
     pub peak_db: Option<f32>,
     pub rms_db: Option<f32>,
@@ -92,6 +93,36 @@ pub struct MixMetrics {
     /// Mean stereo RMS of 100 ms windows above -65 dBFS and no more than
     /// 25 dB below the highest window RMS; a single sample cannot set this gate.
     pub active_rms_db: Option<f32>,
+}
+
+/// Offline measured profile of an imported or session reference audio track.
+/// Stored as lightweight measurements rather than duplicating programme PCM.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReferenceProfile {
+    pub name: String,
+    pub source_path: Option<String>,
+    pub source_sample_rate: u32,
+    pub duration_seconds: f64,
+    pub metrics: MixMetrics,
+    pub estimated_true_peak_db: Option<f32>,
+}
+
+impl ReferenceProfile {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.trim().is_empty() || self.source_sample_rate == 0 {
+            return Err("Reference profile is missing source metadata".into());
+        }
+        if !self.duration_seconds.is_finite() || self.duration_seconds <= 0.0 {
+            return Err("Reference duration must be finite and positive".into());
+        }
+        if !self.metrics.stereo_width.is_finite()
+            || self.metrics.bands.iter().any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return Err("Reference profile contains non-finite measurements".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -410,6 +441,363 @@ fn power_db(value: f64) -> Option<f32> {
 }
 fn loudness(power: f64) -> Option<f32> {
     power_db(power).map(|db| db - 0.691)
+}
+
+// Four phases of the 12-tap interpolation FIR published in BS.1770-5 Annex 2.
+// Floating-point accumulation needs no initial integer headroom attenuation.
+const TRUE_PEAK_FIR: [[f64; 4]; 12] = [
+    [
+        0.0017089843750,
+        -0.0291748046875,
+        -0.0189208984375,
+        -0.0083007812500,
+    ],
+    [
+        0.0109863281250,
+        0.0292968750000,
+        0.0330810546875,
+        0.0148925781250,
+    ],
+    [
+        -0.0196533203125,
+        -0.0517578125000,
+        -0.0582275390625,
+        -0.0266113281250,
+    ],
+    [
+        0.0332031250000,
+        0.0891113281250,
+        0.1015625000000,
+        0.0476074218750,
+    ],
+    [
+        -0.0594482421875,
+        -0.1665039062500,
+        -0.2003173828125,
+        -0.1022949218750,
+    ],
+    [
+        0.1373291015625,
+        0.4650878906250,
+        0.7797851562500,
+        0.9721679687500,
+    ],
+    [
+        0.9721679687500,
+        0.7797851562500,
+        0.4650878906250,
+        0.1373291015625,
+    ],
+    [
+        -0.1022949218750,
+        -0.2003173828125,
+        -0.1665039062500,
+        -0.0594482421875,
+    ],
+    [
+        0.0476074218750,
+        0.1015625000000,
+        0.0891113281250,
+        0.0332031250000,
+    ],
+    [
+        -0.0266113281250,
+        -0.0582275390625,
+        -0.0517578125000,
+        -0.0196533203125,
+    ],
+    [
+        0.0148925781250,
+        0.0330810546875,
+        0.0292968750000,
+        0.0109863281250,
+    ],
+    [
+        -0.0083007812500,
+        -0.0189208984375,
+        -0.0291748046875,
+        0.0017089843750,
+    ],
+];
+
+/// BS.1770-5 Annex 2 four-phase FIR intersample true-peak estimator at 48 kHz.
+#[derive(Default)]
+pub struct TruePeakEstimator {
+    history: [[f64; 2]; 12],
+    position: usize,
+    maximum: f64,
+}
+
+impl TruePeakEstimator {
+    pub fn push(&mut self, frame: [f32; 2]) {
+        self.history[self.position] = frame.map(f64::from);
+        self.maximum = self
+            .maximum
+            .max(f64::from(frame[0].abs().max(frame[1].abs())));
+        let mut outputs = [[0.0_f64; 2]; 4];
+        for (tap, coefficients) in TRUE_PEAK_FIR.iter().enumerate() {
+            let sample = self.history[(self.position + 12 - tap) % 12];
+            for (phase, coefficient) in coefficients.iter().enumerate() {
+                outputs[phase][0] += sample[0] * coefficient;
+                outputs[phase][1] += sample[1] * coefficient;
+            }
+        }
+        for output in outputs {
+            self.maximum = self.maximum.max(output[0].abs().max(output[1].abs()));
+        }
+        self.position = (self.position + 1) % 12;
+    }
+
+    pub fn finish(mut self) -> Option<f32> {
+        // Flush interpolation history so a late peak isn't omitted.
+        for _ in 0..12 {
+            self.push([0.0; 2]);
+        }
+        (self.maximum > 0.0 && self.maximum.is_finite())
+            .then(|| (20.0 * self.maximum.log10()) as f32)
+    }
+}
+
+/// Linearly blends `base` toward `target` using `strength` clamped to `[0.0, 1.0]`.
+pub fn blend_f32(base: f32, target: f32, strength: f32) -> f32 {
+    let t = strength.clamp(0.0, 1.0);
+    base + (target - base) * t
+}
+
+/// Windowed-sinc stereo resampler targeting 48 kHz so non-48 kHz reference
+/// recordings obtain accurate BS.1770 LUFS, 8-band energy, and 4x true-peak metrics.
+pub fn resample_stereo_to_48k(samples: &[[f32; 2]], src_rate: u32) -> Vec<[f32; 2]> {
+    const DST_RATE: u32 = 48_000;
+    if src_rate == DST_RATE || src_rate == 0 || samples.is_empty() {
+        return samples.to_vec();
+    }
+    let ratio = src_rate as f64 / f64::from(DST_RATE);
+    let radius = (12.0 * ratio.max(1.0)).ceil() as isize;
+    let cutoff = 0.45 * (1.0 / ratio).min(1.0);
+    let output_count = (samples.len() as f64 / ratio).ceil().max(1.0) as usize;
+    let mut output = Vec::with_capacity(output_count);
+    let mut kernels = HashMap::<u64, Vec<f64>>::new();
+    let len = samples.len() as isize;
+
+    for index in 0..output_count {
+        let position = index as f64 * ratio;
+        let center = position.floor() as isize;
+        let fraction = position - center as f64;
+        let key = (fraction * 1_000_000.0).round() as u64;
+        let kernel = kernels.entry(key).or_insert_with(|| {
+            let mut weights = Vec::with_capacity((2 * radius + 1) as usize);
+            let mut sum = 0.0;
+            let r_f = radius as f64;
+            for offset in -radius..=radius {
+                let x = offset as f64 - fraction;
+                let sinc = if x.abs() < 1e-12 {
+                    2.0 * cutoff
+                } else {
+                    (2.0 * std::f64::consts::PI * cutoff * x).sin() / (std::f64::consts::PI * x)
+                };
+                let norm = (x / r_f).clamp(-1.0, 1.0);
+                let window = 0.5 * (1.0 + (std::f64::consts::PI * norm).cos());
+                let w = sinc * window;
+                weights.push(w);
+                sum += w;
+            }
+            if sum.abs() > 1e-12 {
+                for w in &mut weights {
+                    *w /= sum;
+                }
+            }
+            weights
+        });
+
+        let mut acc = [0.0_f64; 2];
+        for (k_idx, offset) in (-radius..=radius).enumerate() {
+            let sample_idx = (center + offset).clamp(0, len - 1) as usize;
+            let w = kernel[k_idx];
+            acc[0] += f64::from(samples[sample_idx][0]) * w;
+            acc[1] += f64::from(samples[sample_idx][1]) * w;
+        }
+        output.push([acc[0] as f32, acc[1] as f32]);
+    }
+    output
+}
+
+struct TempFileGuard(PathBuf);
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Loads a reference audio file offline using native WAV decoding (`load_wave`),
+/// falling back gracefully to `ffmpeg` (when installed) for MP3/FLAC/OGG/M4A.
+pub fn load_reference_wave(path: &Path) -> Result<crate::model::WaveData, String> {
+    const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Cannot read reference file {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err("Reference path is not a regular file".into());
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err("Reference audio file must be 512 MB or smaller".into());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext == "wav" {
+        return crate::model::load_wave(path);
+    }
+    if let Ok(wave) = crate::model::load_wave(path) {
+        return Ok(wave);
+    }
+    if !["mp3", "flac", "ogg", "m4a", "aac", "aif", "aiff", "wma"].contains(&ext.as_str()) {
+        return Err(format!(
+            "Unsupported reference format '.{ext}'; choose WAV, FLAC, MP3, OGG, or M4A"
+        ));
+    }
+    let tmp_path = std::env::temp_dir().join(format!("noctave-ref-{}.wav", Uuid::new_v4()));
+    let _guard = TempFileGuard(tmp_path.clone());
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args([
+        "-v",
+        "error",
+        "-nostdin",
+        "-y",
+        "-t",
+        "1200",
+        "-i",
+    ])
+    .arg(path)
+    .args(["-f", "wav", "-acodec", "pcm_f32le", "-ar", "48000", "-ac", "2"])
+    .arg(&tmp_path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().map_err(|_| {
+        format!("Cannot decode .{ext} reference directly; use WAV or install ffmpeg on PATH")
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            format!("ffmpeg could not decode reference audio ({})", path.display())
+        } else {
+            format!("Reference audio decode failed: {detail}")
+        });
+    }
+    crate::model::load_wave(&tmp_path)
+}
+
+/// Computes offline 8-band spectrum, BS.1770-5 gated LUFS, crest factor,
+/// stereo width, and 4x true-peak metrics from decoded audio frames.
+pub fn analyze_reference_wave(
+    name: impl Into<String>,
+    source_path: Option<String>,
+    wave: &crate::model::WaveData,
+) -> Result<ReferenceProfile, String> {
+    if !(8_000..=384_000).contains(&wave.sample_rate) {
+        return Err("Reference audio sample rate must be between 8 and 384 kHz".into());
+    }
+    if wave.samples.is_empty() {
+        return Err("Reference audio file contains no samples".into());
+    }
+    if wave
+        .samples
+        .iter()
+        .flatten()
+        .any(|sample| !sample.is_finite())
+    {
+        return Err("Reference audio contains non-finite samples".into());
+    }
+    let duration_seconds = wave.samples.len() as f64 / f64::from(wave.sample_rate);
+    if !duration_seconds.is_finite() || duration_seconds > 1200.0 {
+        return Err("Reference audio exceeds the 20-minute offline analysis limit".into());
+    }
+    let frames_48k = resample_stereo_to_48k(&wave.samples, wave.sample_rate);
+    let mut acc = Accumulator::new(48_000);
+    let mut tp = TruePeakEstimator::default();
+    for frame in &frames_48k {
+        acc.sample(*frame);
+        tp.push(*frame);
+    }
+    let metrics = acc.metrics();
+    let estimated_true_peak_db = tp.finish();
+    let raw_name = name.into();
+    let clean_name = if raw_name.trim().is_empty() {
+        "Reference Audio".to_string()
+    } else {
+        raw_name
+    };
+    let profile = ReferenceProfile {
+        name: clean_name,
+        source_path,
+        source_sample_rate: wave.sample_rate,
+        duration_seconds,
+        metrics,
+        estimated_true_peak_db,
+    };
+    profile.validate()?;
+    Ok(profile)
+}
+
+/// Offline loader + analyzer entry point for reference files on disk.
+pub fn analyze_reference_file(path: impl AsRef<Path>) -> Result<ReferenceProfile, String> {
+    let path = path.as_ref();
+    let wave = load_reference_wave(path)?;
+    let display_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Reference Audio")
+        .to_string();
+    analyze_reference_wave(display_name, Some(path.to_string_lossy().into_owned()), &wave)
+}
+
+/// Computes bounded per-band EQ deltas `(band_index, frequency_hz, filter, gain_db, q)`
+/// aligning `mix` spectral distribution toward `reference`, weighted by `match_strength`.
+/// Sorted by largest absolute adjustment first.
+pub fn compute_reference_eq_bands(
+    mix: &MixMetrics,
+    reference: &MixMetrics,
+    match_strength: f32,
+    allow_boost: bool,
+) -> Vec<(usize, f32, EqFilter, f32, f32)> {
+    let strength = match_strength.clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return Vec::new();
+    }
+    let mix_total: f32 = mix.bands.iter().sum();
+    let ref_total: f32 = reference.bands.iter().sum();
+    if mix_total <= 0.0 || ref_total <= 0.0 {
+        return Vec::new();
+    }
+    let mut corrections = Vec::new();
+    for (idx, (&mix_e, &ref_e)) in mix.bands.iter().zip(&reference.bands).enumerate() {
+        if mix_e < 1e-4 && ref_e < 1e-4 {
+            continue;
+        }
+        let ratio = ref_e.max(1e-4) / mix_e.max(1e-4);
+        let raw_db = 10.0 * ratio.log10();
+        let scaled = raw_db * strength * 0.65;
+        let max_cut = -4.5;
+        let max_boost = if allow_boost { 3.0 } else { 0.0 };
+        let clamped = scaled.clamp(max_cut, max_boost);
+        if clamped.abs() < 0.45 {
+            continue;
+        }
+        let filter = if allow_boost && idx == 0 {
+            EqFilter::LowShelf
+        } else if allow_boost && idx == 7 {
+            EqFilter::HighShelf
+        } else {
+            EqFilter::Bell
+        };
+        corrections.push((idx, BAND_CENTRES[idx], filter, clamped, 0.85));
+    }
+    corrections.sort_by(|a, b| b.3.abs().total_cmp(&a.3.abs()));
+    corrections
 }
 
 pub struct MixAnalyzer {
@@ -2078,5 +2466,65 @@ mod tests {
                 .iter()
                 .any(|note| note.contains("Corrections were suppressed"))
         );
+    }
+
+    #[test]
+    fn reference_track_loader_computes_lufs_spectrum_crest_width_and_eq_deltas() {
+        let dir = tempfile::tempdir().unwrap();
+        let ref_wav = dir.path().join("ref_44k.wav");
+        // Write 1.2s stereo 44.1 kHz WAV with mid/side separation & high-shelf brightness (3 kHz + 400 Hz).
+        let rate = 44_100_u32;
+        let mut writer = hound::WavWriter::create(
+            &ref_wav,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: rate,
+                bits_per_sample: 24,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        let scale = (1_u64 << 23) as f32;
+        for i in 0..(rate as usize * 6 / 5) {
+            let t = i as f32 / rate as f32;
+            let body = (std::f32::consts::TAU * 420.0 * t).sin() * 0.25;
+            let air = (std::f32::consts::TAU * 4200.0 * t).sin() * 0.30;
+            let left = (body + air).clamp(-0.98, 0.98);
+            let right = (body - air).clamp(-0.98, 0.98);
+            writer.write_sample((left * scale) as i32).unwrap();
+            writer.write_sample((right * scale) as i32).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let profile = analyze_reference_file(&ref_wav).unwrap();
+        assert_eq!(profile.name, "ref_44k.wav");
+        assert_eq!(profile.source_sample_rate, 44_100);
+        assert!((profile.duration_seconds - 1.2).abs() < 0.01);
+        assert!(profile.metrics.loudness_lufs.is_some());
+        assert!(profile.estimated_true_peak_db.is_some());
+        assert!(profile.metrics.crest_db.is_some_and(|c| c > 0.0));
+        assert!(profile.metrics.stereo_width > 0.25);
+        let sum_bands: f32 = profile.metrics.bands.iter().sum();
+        assert!((sum_bands - 1.0).abs() < 0.01);
+        // Dominant energy resides around 200-500 Hz (band 2) and 3-6 kHz (band 5).
+        assert!(profile.metrics.bands[5] > 0.2);
+
+        // Error handling for bad extension / missing file
+        let bad_ext = dir.path().join("bad.xyz");
+        std::fs::write(&bad_ext, b"1234").unwrap();
+        assert!(analyze_reference_file(&bad_ext).is_err());
+        assert!(analyze_reference_file(dir.path().join("missing.wav")).is_err());
+
+        // EQ deltas scale with match_strength and respect cuts-only vs allow_boost.
+        let mut muddy_mix = profile.metrics.clone();
+        muddy_mix.bands = [0.45, 0.30, 0.15, 0.05, 0.02, 0.01, 0.01, 0.01];
+        assert!(compute_reference_eq_bands(&muddy_mix, &profile.metrics, 0.0, true).is_empty());
+        let half = compute_reference_eq_bands(&muddy_mix, &profile.metrics, 0.5, true);
+        let full = compute_reference_eq_bands(&muddy_mix, &profile.metrics, 1.0, true);
+        assert!(!half.is_empty());
+        assert!(full[0].3.abs() >= half[0].3.abs());
+        let cuts_only = compute_reference_eq_bands(&muddy_mix, &profile.metrics, 1.0, false);
+        assert!(!cuts_only.is_empty());
+        assert!(cuts_only.iter().all(|(_, _, f, g, _)| *f == EqFilter::Bell && *g <= 0.0));
     }
 }

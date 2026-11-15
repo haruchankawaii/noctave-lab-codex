@@ -460,6 +460,9 @@ pub enum UiAction {
     PreviewAutoMix { candidate: Option<usize> },
     StopAutoMixPreview,
     ApplyAutoMix { candidate: usize },
+    LoadReferenceTrack { for_master: bool },
+    AnalyzeClipAsReference { clip: Uuid, for_master: bool },
+    ClearReferenceTrack { for_master: bool },
     AnalyzeMaster,
     GenerateAutoMaster,
     CancelMaster,
@@ -838,6 +841,9 @@ pub struct DawUi {
     pub master_preview_processed: bool,
     pub master_applied_flag: bool,
 
+    pub reference_pending_flag: bool,
+    pub reference_message_text: String,
+
     pub show_tempo_lane: bool,
     pub clip_clipboard: Option<crate::model::Clip>,
     pub note_clipboard: Vec<crate::model::Note>,
@@ -963,6 +969,8 @@ impl DawUi {
             master_previewing: false,
             master_preview_processed: true,
             master_applied_flag: false,
+            reference_pending_flag: false,
+            reference_message_text: String::new(),
             show_tempo_lane: true,
             clip_clipboard: None,
             note_clipboard: Vec::new(),
@@ -1007,6 +1015,8 @@ impl DawUi {
         self.master_selected_changes.clear();
         self.idea_preview_tracks.clear();
         self.idea_audition = None;
+        self.reference_pending_flag = false;
+        self.reference_message_text.clear();
     }
 
     pub fn project_changed(&mut self) {

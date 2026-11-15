@@ -94,6 +94,11 @@ enum JobResult {
         project: Uuid,
         result: Result<Box<master_assistant::MasterPreview>, String>,
     },
+    ReferenceAnalyzed {
+        project: Uuid,
+        for_master: bool,
+        result: Result<mix_assistant::ReferenceProfile, String>,
+    },
     Freeze {
         session: Uuid,
         project: Uuid,
@@ -2439,6 +2444,110 @@ impl App {
             }
         }
     }
+    fn spawn_reference_analysis(&mut self, path: PathBuf, for_master: bool) {
+        if self.ui.reference_pending_flag {
+            self.ui.reference_message_text =
+                "Wait for the current reference analysis to finish".into();
+            return;
+        }
+        let project = self.ui.project.id;
+        let (tx, rx) = mpsc::channel();
+        self.jobs.push(rx);
+        self.ui.reference_pending_flag = true;
+        self.ui.reference_message_text = format!(
+            "Analyzing reference '{}'...",
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "audio".into())
+        );
+        std::thread::spawn(move || {
+            let result = mix_assistant::analyze_reference_file(&path);
+            let _ = tx.send(JobResult::ReferenceAnalyzed {
+                project,
+                for_master,
+                result,
+            });
+        });
+    }
+    fn load_reference_track(&mut self, for_master: bool) {
+        if self.ui.reference_pending_flag {
+            self.ui.reference_message_text =
+                "Wait for the current reference analysis to finish".into();
+            return;
+        }
+        if let Some(path) = self
+            .file_dialog()
+            .add_filter("Audio reference", &["wav", "mp3", "flac", "ogg", "m4a"])
+            .pick_file()
+        {
+            self.spawn_reference_analysis(path, for_master);
+        }
+    }
+    fn analyze_clip_as_reference(&mut self, clip_id: Uuid, for_master: bool) {
+        let Some(clip) = self.ui.project.find_clip(clip_id) else {
+            self.ui.reference_message_text = "Selected audio clip no longer exists".into();
+            return;
+        };
+        let model::ClipContent::Audio { path, .. } = &clip.content else {
+            self.ui.reference_message_text = "Reference analysis requires an audio clip".into();
+            return;
+        };
+        let resolved = model::Project::resolve_audio_path(path, &self.directory);
+        self.spawn_reference_analysis(resolved, for_master);
+    }
+    fn clear_reference_track(&mut self, for_master: bool) {
+        self.ui.checkpoint();
+        if for_master {
+            self.ui.project.master_settings.reference = None;
+            self.stop_master_preview();
+        } else {
+            self.ui.project.auto_mix_settings.reference = None;
+            self.stop_auto_mix_preview();
+        }
+        self.ui.project_changed();
+        self.sync_needed = true;
+        self.ui.reference_message_text = "Reference track cleared".into();
+    }
+    fn finish_reference_analysis(
+        &mut self,
+        project: Uuid,
+        for_master: bool,
+        result: Result<mix_assistant::ReferenceProfile, String>,
+    ) {
+        self.ui.reference_pending_flag = false;
+        if project != self.ui.project.id {
+            return;
+        }
+        match result {
+            Ok(profile) => {
+                self.ui.checkpoint();
+                let lufs = profile
+                    .metrics
+                    .loudness_lufs
+                    .map_or("--".into(), |value| format!("{value:.1} LUFS"));
+                let summary = format!(
+                    "Loaded reference '{}' ({lufs}, {:.0}% width)",
+                    profile.name,
+                    profile.metrics.stereo_width * 100.0
+                );
+                if for_master {
+                    self.ui.project.master_settings.reference = Some(profile);
+                    self.stop_master_preview();
+                } else {
+                    self.ui.project.auto_mix_settings.reference = Some(profile);
+                    self.stop_auto_mix_preview();
+                }
+                self.ui.project_changed();
+                self.sync_needed = true;
+                self.ui.reference_message_text = summary.clone();
+                self.message = summary;
+            }
+            Err(error) => {
+                self.ui.reference_message_text = error.clone();
+                self.message = error;
+            }
+        }
+    }
     fn assign_instrument(&mut self, track: Uuid, plugin: model::PluginRef) {
         self.release_track_notes(track);
         let identity = (plugin.path.clone(), plugin.class_id.clone());
@@ -3577,6 +3686,11 @@ impl App {
             UiAction::PreviewAutoMix { candidate } => self.request_auto_mix_preview(candidate),
             UiAction::StopAutoMixPreview => self.stop_auto_mix_preview(),
             UiAction::ApplyAutoMix { candidate } => self.request_auto_mix_apply(candidate),
+            UiAction::LoadReferenceTrack { for_master } => self.load_reference_track(for_master),
+            UiAction::AnalyzeClipAsReference { clip, for_master } => {
+                self.analyze_clip_as_reference(clip, for_master)
+            }
+            UiAction::ClearReferenceTrack { for_master } => self.clear_reference_track(for_master),
             UiAction::AnalyzeMaster => self.request_master(false),
             UiAction::GenerateAutoMaster => self.request_master(true),
             UiAction::CancelMaster => self.cancel_master(),
@@ -4248,6 +4362,11 @@ impl App {
                     project,
                     result,
                 } => self.finish_master(request, project, result),
+                JobResult::ReferenceAnalyzed {
+                    project,
+                    for_master,
+                    result,
+                } => self.finish_reference_analysis(project, for_master, result),
                 JobResult::Mix {
                     request,
                     project,

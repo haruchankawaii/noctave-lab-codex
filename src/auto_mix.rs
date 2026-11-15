@@ -4,7 +4,10 @@
 //! source audio is created, replaced or rewritten.
 use crate::audio;
 use crate::effects::MAX_EFFECTS;
-use crate::mix_assistant::{self, MixAnalyzer, MixChange, MixReport, MixSettings, MixSuggestion};
+use crate::mix_assistant::{
+    self, BAND_LABELS, MixAnalyzer, MixChange, MixReport, MixSettings, MixSuggestion,
+    ReferenceProfile,
+};
 use crate::model::Project;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -15,6 +18,10 @@ use uuid::Uuid;
 const RATE: u32 = 48_000;
 const MAX_SECTIONS: usize = 8;
 const VERSION: u32 = 1;
+
+fn default_match_strength() -> f32 {
+    0.7
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoMixStyle {
@@ -33,10 +40,36 @@ impl AutoMixStyle {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AutoMixSettings {
     pub section: Option<Uuid>,
+    #[serde(default)]
+    pub reference: Option<ReferenceProfile>,
+    #[serde(default = "default_match_strength")]
+    pub match_strength: f32,
+}
+
+impl Default for AutoMixSettings {
+    fn default() -> Self {
+        Self {
+            section: None,
+            reference: None,
+            match_strength: default_match_strength(),
+        }
+    }
+}
+
+impl AutoMixSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.match_strength.is_finite() || !(0.0..=1.0).contains(&self.match_strength) {
+            return Err("Auto Mix Match Strength must be between 0.0 and 1.0".into());
+        }
+        if let Some(reference) = &self.reference {
+            reference.validate()?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -268,33 +301,110 @@ fn section_energy(spans: &[SectionSpan], reports: &[MixReport]) -> f32 {
     if weight > 0.0 { sum / weight } else { 0.5 }
 }
 
-fn style_changes(baseline: &MixReport, style: AutoMixStyle, energy: f32) -> Vec<MixSuggestion> {
-    baseline.suggestions.iter().filter_map(|suggestion| {
-        let included = match suggestion.change {
-            MixChange::Gain { .. } | MixChange::Eq { .. } => true,
-            MixChange::Compression { .. } => style == AutoMixStyle::Punchy,
-            MixChange::Pan { .. } => style == AutoMixStyle::Wide,
-        };
-        if !included { return None; }
-        let mut suggestion = suggestion.clone();
-        match &mut suggestion.change {
-            MixChange::Eq { gain_db, .. } if style == AutoMixStyle::Natural => {
-                *gain_db *= 0.6 + 0.2 * (1.0 - energy);
-                suggestion.reason.push_str(" Natural uses a smaller cut to preserve the current tone.");
+fn style_changes(
+    baseline: &MixReport,
+    style: AutoMixStyle,
+    energy: f32,
+    project: &Project,
+) -> Vec<MixSuggestion> {
+    let settings = &project.auto_mix_settings;
+    let strength = settings
+        .reference
+        .as_ref()
+        .map_or(0.0, |_| settings.match_strength.clamp(0.0, 1.0));
+    let style_scale = match style {
+        AutoMixStyle::Natural => 0.65,
+        AutoMixStyle::Punchy => 0.85,
+        AutoMixStyle::Wide => 1.0,
+    } * strength;
+    let width_delta = settings
+        .reference
+        .as_ref()
+        .filter(|_| strength > 0.0)
+        .map_or(0.0, |r| {
+            (r.metrics.stereo_width - baseline.master.stereo_width) * style_scale
+        });
+
+    let mut out: Vec<MixSuggestion> = baseline
+        .suggestions
+        .iter()
+        .filter_map(|suggestion| {
+            let included = match suggestion.change {
+                MixChange::Gain { .. } | MixChange::Eq { .. } => true,
+                MixChange::Compression { .. } => style == AutoMixStyle::Punchy,
+                MixChange::Pan { .. } => style == AutoMixStyle::Wide,
+            };
+            if !included {
+                return None;
             }
-            MixChange::Compression { attack_ms, release_ms, .. } => {
-                *attack_ms = 25.0 + 15.0 * energy;
-                *release_ms = 220.0 - 80.0 * energy;
-                suggestion.reason.push_str(" Punchy keeps a slow attack and no makeup gain; section energy informs the timing, and actual rendering checks the result.");
+            let mut suggestion = suggestion.clone();
+            match &mut suggestion.change {
+                MixChange::Eq { gain_db, .. } if style == AutoMixStyle::Natural => {
+                    *gain_db *= 0.6 + 0.2 * (1.0 - energy);
+                    suggestion
+                        .reason
+                        .push_str(" Natural uses a smaller cut to preserve the current tone.");
+                }
+                MixChange::Compression {
+                    attack_ms,
+                    release_ms,
+                    ..
+                } => {
+                    *attack_ms = 25.0 + 15.0 * energy;
+                    *release_ms = 220.0 - 80.0 * energy;
+                    suggestion.reason.push_str(" Punchy keeps a slow attack and no makeup gain; section energy informs the timing, and actual rendering checks the result.");
+                }
+                MixChange::Pan { pan } => {
+                    let spread_scale = (1.0 + width_delta * 1.4).clamp(0.75, 1.35);
+                    *pan = (pan.signum() * (0.15 + 0.15 * energy) * spread_scale)
+                        .clamp(-0.35, 0.35);
+                    suggestion.reason.push_str(
+                        " Wide keeps placement gentle; section energy informs its depth.",
+                    );
+                }
+                _ => {}
             }
-            MixChange::Pan { pan } => {
-                *pan = pan.signum() * (0.15 + 0.15 * energy);
-                suggestion.reason.push_str(" Wide keeps placement gentle; section energy informs its depth.");
+            Some(suggestion)
+        })
+        .collect();
+
+    if let Some(ref_profile) = &settings.reference
+        && style_scale > 0.0
+    {
+        let has_master_eq = out
+            .iter()
+            .any(|s| s.track.is_none() && matches!(s.change, MixChange::Eq { .. }));
+        let free_slots = MAX_EFFECTS.saturating_sub(project.master_effects.len());
+        if !has_master_eq && !project.master_mix_locks.eq && free_slots >= 2 {
+            let deltas = mix_assistant::compute_reference_eq_bands(
+                &baseline.master,
+                &ref_profile.metrics,
+                style_scale,
+                false,
+            );
+            if let Some(&(band_idx, freq, _, gain_db, q)) = deltas.first() {
+                let next_id = out.iter().map(|s| s.id).max().map_or(0, |m| m + 1);
+                out.push(MixSuggestion {
+                    id: next_id,
+                    track: None,
+                    title: format!("Reference tonal trim ({})", BAND_LABELS[band_idx]),
+                    reason: format!(
+                        "Reference '{}' has less relative {} energy; gentle {:.1} dB trim scaled by {:.0}% Match Strength without headroom boost.",
+                        ref_profile.name,
+                        BAND_LABELS[band_idx],
+                        gain_db,
+                        strength * 100.0
+                    ),
+                    change: MixChange::Eq {
+                        frequency_hz: freq,
+                        gain_db: gain_db.clamp(-5.5, -0.45),
+                        q,
+                    },
+                });
             }
-            _ => {}
         }
-        Some(suggestion)
-    }).collect()
+    }
+    out
 }
 
 fn apply_changes(
@@ -465,6 +575,7 @@ pub fn generate_cancellable(
 ) -> Result<AutoMixPreview, String> {
     check_cancel(cancelled)?;
     project.validate()?;
+    project.auto_mix_settings.validate()?;
     let settings = effective_settings(project)?;
     let spans = section_spans(project, &settings)?;
     let signature = input_signature(project, directory);
@@ -474,7 +585,7 @@ pub fn generate_cancellable(
     let mut candidates = Vec::new();
     for style in AutoMixStyle::ALL {
         check_cancel(cancelled)?;
-        let mut changes = style_changes(&baseline.report, style, energy);
+        let mut changes = style_changes(&baseline.report, style, energy, project);
         let mut candidate = apply_changes(project, &baseline.report, &changes)
             .map_err(|error| format!("{} candidate unavailable: {error}", style.label()))?;
         let mut measured = measure(&candidate, directory, &settings, &spans, cancelled)?;
@@ -482,6 +593,15 @@ pub fn generate_cancellable(
             "{} uses only measured, unlocked corrections. Scores are headroom/overlap/dynamics/phase/intent heuristics; listen before applying.",
             style.label()
         )];
+        if let Some(ref_profile) = &project.auto_mix_settings.reference
+            && project.auto_mix_settings.match_strength > 0.0
+        {
+            reasons.push(format!(
+                "Reference guide '{}' applied at {:.0}% Match Strength (preserving mix locks and headroom).",
+                ref_profile.name,
+                project.auto_mix_settings.match_strength * 100.0
+            ));
+        }
         if settings.selected_track.is_none()
             && !project.master_mix_locks.gain
             && let Some(peak) = measured
@@ -1013,6 +1133,81 @@ mod tests {
             generate_cancellable(&project, directory.path(), &AtomicBool::new(false))
                 .unwrap_err()
                 .contains("120 seconds")
+        );
+    }
+
+    #[test]
+    fn reference_profile_guides_subtractive_tonal_trim_and_stereo_spread_with_match_strength() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut project, _) = fixture(directory.path());
+
+        let warm_wide_ref = ReferenceProfile {
+            name: "Warm Wide Master".into(),
+            source_path: None,
+            source_sample_rate: 48_000,
+            duration_seconds: 18.0,
+            metrics: mix_assistant::MixMetrics {
+                peak_db: Some(-1.0),
+                rms_db: Some(-12.0),
+                loudness_lufs: Some(-12.0),
+                crest_db: Some(9.0),
+                correlation: Some(0.55),
+                stereo_width: 0.42,
+                bands: [0.34, 0.24, 0.14, 0.08, 0.06, 0.05, 0.05, 0.04],
+                active_rms_db: Some(-12.0),
+            },
+            estimated_true_peak_db: Some(-0.9),
+        };
+
+        project.auto_mix_settings.match_strength = -0.1;
+        assert!(project.auto_mix_settings.validate().is_err());
+        project.auto_mix_settings.match_strength = 1.2;
+        assert!(project.auto_mix_settings.validate().is_err());
+
+        project.auto_mix_settings.reference = Some(warm_wide_ref);
+        project.auto_mix_settings.match_strength = 1.0;
+        let preview =
+            generate_cancellable(&project, directory.path(), &AtomicBool::new(false)).unwrap();
+        let wide = preview
+            .candidates
+            .iter()
+            .find(|c| c.style == AutoMixStyle::Wide)
+            .unwrap();
+        assert!(
+            wide.reasons
+                .iter()
+                .any(|reason| reason.contains("Warm Wide Master") && reason.contains("100%")),
+            "expected reference guidance reason in {:?}",
+            wide.reasons
+        );
+        let has_ref_eq = wide.changes.iter().any(|suggestion| {
+            suggestion.track.is_none()
+                && suggestion.title.starts_with("Reference tonal trim")
+                && matches!(
+                    suggestion.change,
+                    MixChange::Eq { gain_db, .. } if (-6.0..=0.0).contains(&gain_db)
+                )
+        });
+        assert!(
+            has_ref_eq,
+            "expected subtractive master reference trim in {:?}",
+            wide.changes
+        );
+
+        project.master_mix_locks.eq = true;
+        let locked_preview =
+            generate_cancellable(&project, directory.path(), &AtomicBool::new(false)).unwrap();
+        let locked_wide = locked_preview
+            .candidates
+            .iter()
+            .find(|c| c.style == AutoMixStyle::Wide)
+            .unwrap();
+        assert!(
+            !locked_wide.changes.iter().any(|suggestion| {
+                suggestion.track.is_none()
+                    && suggestion.title.starts_with("Reference tonal trim")
+            }),
+            "master EQ lock should block reference trim"
         );
     }
 }

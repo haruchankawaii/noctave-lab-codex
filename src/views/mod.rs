@@ -2397,4 +2397,92 @@ mod tests {
             crate::cache::CacheGranularity::Section
         );
     }
+
+    #[test]
+    fn assistant_reference_track_panel_renders_metrics_bands_and_actions() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+        let ref_profile = crate::mix_assistant::ReferenceProfile {
+            name: "Studio Reference".into(),
+            source_path: None,
+            source_sample_rate: 48_000,
+            duration_seconds: 12.5,
+            metrics: crate::mix_assistant::MixMetrics {
+                peak_db: Some(-1.0),
+                rms_db: Some(-12.2),
+                loudness_lufs: Some(-11.4),
+                crest_db: Some(8.6),
+                correlation: Some(0.62),
+                stereo_width: 0.36,
+                bands: [0.18, 0.16, 0.14, 0.12, 0.12, 0.11, 0.10, 0.07],
+                active_rms_db: Some(-12.2),
+            },
+            estimated_true_peak_db: Some(-0.9),
+        };
+
+        ui.project.auto_mix_settings.reference = Some(ref_profile.clone());
+        ui.project.auto_mix_settings.match_strength = 0.75;
+        ui.assistant_modal = crate::ui::AssistantModal::AutoMix;
+        let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, auto_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        for expected in [
+            "Reference Track",
+            "Match Strength:",
+            "Studio Reference",
+            "LUFS: -11.4",
+            "Width: 36%",
+            "8-Band Spectrum:",
+            "<80",
+            "12k+",
+        ] {
+            assert!(
+                find_rendered_text(&auto_out, expected).0.is_some(),
+                "expected '{expected}' in Auto-Mix reference panel"
+            );
+        }
+        let load_pos = find_rendered_text(&auto_out, "Load Reference...")
+            .0
+            .expect("Load Reference button should render");
+        let load_actions = click_at(&ctx, &mut ui, &audio, load_pos);
+        assert!(
+            load_actions
+                .iter()
+                .any(|a| matches!(a, UiAction::LoadReferenceTrack { for_master: false })),
+            "clicking Load Reference... in Auto-Mix should emit LoadReferenceTrack {{ for_master: false }}"
+        );
+
+        let ref_y = find_rendered_text(&auto_out, "Reference Track")
+            .0
+            .expect("Reference Track header should render")
+            .y;
+        let clear_pos = find_exact_text_near_y(&auto_out, "Clear", ref_y)
+            .expect("Clear button should render when reference is loaded");
+        let clear_actions = click_at(&ctx, &mut ui, &audio, clear_pos);
+        assert!(
+            clear_actions
+                .iter()
+                .any(|a| matches!(a, UiAction::ClearReferenceTrack { for_master: false })),
+            "clicking Clear in Auto-Mix should emit ClearReferenceTrack {{ for_master: false }}"
+        );
+
+        ui.project.master_settings.reference = Some(ref_profile);
+        ui.project.master_settings.match_strength = 0.80;
+        ui.assistant_modal = crate::ui::AssistantModal::Master;
+        let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, master_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let master_ref_y = find_rendered_text(&master_out, "Reference Track")
+            .0
+            .expect("Master Reference Track header should render")
+            .y;
+        let master_clear = find_exact_text_near_y(&master_out, "Clear", master_ref_y)
+            .expect("Clear button should render in Master modal");
+        let master_actions = click_at(&ctx, &mut ui, &audio, master_clear);
+        assert!(
+            master_actions
+                .iter()
+                .any(|a| matches!(a, UiAction::ClearReferenceTrack { for_master: true })),
+            "clicking Clear in Master should emit ClearReferenceTrack {{ for_master: true }}"
+        );
+    }
 }
