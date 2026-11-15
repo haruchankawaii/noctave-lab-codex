@@ -1438,9 +1438,15 @@ pub fn show(
                         } else {
                             format!("{} clips", track.clips.len())
                         };
+                        let (tr_l, tr_r, tr_has_meter) = super::mixing::mixer_channel_meter(
+                            crate::routing::MixerNode::Track(track.id),
+                            &ui_state.project,
+                            audio,
+                        );
+                        let sub_right_pad = if tr_has_meter { 16.0 } else { 6.0 };
                         let sub_clip = Rect::from_min_max(
                             Pos2::new(bx, btn_y),
-                            Pos2::new(full_header_rect.right() - 6.0, y1 - 2.0),
+                            Pos2::new(full_header_rect.right() - sub_right_pad, y1 - 2.0),
                         );
                         pt_vp.with_clip_rect(sub_clip).text(
                             Pos2::new(bx, btn_y + 8.5),
@@ -1449,6 +1455,39 @@ pub fn show(
                             theme::font_regular(10.0),
                             TEXT_MUTED,
                         );
+
+                        if tr_has_meter && vis_y1 > btn_y + 6.0 {
+                            let m_top = btn_y.max(vis_y0 + 1.0);
+                            let m_bot = (y1 - 4.0).min(vis_y1 - 2.0);
+                            let m_span = (m_bot - m_top).max(4.0);
+                            let m_x = full_header_rect.right() - 12.0;
+                            for (ch, pk) in [tr_l, tr_r].into_iter().enumerate() {
+                                let ch_x = m_x + ch as f32 * 4.0;
+                                let slot_r = Rect::from_min_max(
+                                    Pos2::new(ch_x, m_top),
+                                    Pos2::new(ch_x + 2.5, m_bot),
+                                );
+                                pt_vp.rect_filled(slot_r, CornerRadius::same(1), SURFACE_SUBTLE);
+                                let h = pk.clamp(0.0, 1.0) * m_span;
+                                if h > 0.5 {
+                                    let col = if pk > 0.9 {
+                                        PLAYHEAD_RED
+                                    } else if pk > 0.72 {
+                                        ACCENT_AMBER
+                                    } else {
+                                        crate::theme::ACCENT_GREEN
+                                    };
+                                    pt_vp.rect_filled(
+                                        Rect::from_min_max(
+                                            Pos2::new(ch_x, m_bot - h),
+                                            Pos2::new(ch_x + 2.5, m_bot),
+                                        ),
+                                        CornerRadius::same(1),
+                                        col,
+                                    );
+                                }
+                            }
+                        }
 
                         if hdr_resp.clicked() {
                             ui_state.select_track(track.id);

@@ -222,19 +222,22 @@ pub(crate) fn mixer_channel_meter(
     project: &crate::model::Project,
     audio: &AudioView,
 ) -> (f32, f32, bool) {
+    let playback = match node {
+        MixerNode::Master => Some([audio.peak_left, audio.peak_right]),
+        MixerNode::Track(id) | MixerNode::Bus(id) => audio.channel_peaks.get(&id).copied(),
+    };
     match node {
-        MixerNode::Master => (
-            audio.peak_left.clamp(0.0, 1.0),
-            audio.peak_right.clamp(0.0, 1.0),
-            true,
-        ),
+        MixerNode::Master => {
+            let [l, r] = playback.unwrap_or([0.0, 0.0]);
+            (l.clamp(0.0, 1.0), r.clamp(0.0, 1.0), true)
+        }
         MixerNode::Track(tid) => {
-            if let Some(t) = project.find_track(tid)
+            let input_lr = if let Some(t) = project.find_track(tid)
                 && matches!(t.kind, TrackKind::Audio | TrackKind::Idea)
                 && (t.armed || t.monitor)
             {
                 let ch_max = audio.input_peak_channels[0].max(audio.input_peak_channels[1]);
-                let (l, r) = match t.audio_input {
+                Some(match t.audio_input {
                     Some(AudioInputSource::Mono1) => {
                         let p = if ch_max > 0.0 {
                             audio.input_peak_channels[0]
@@ -258,13 +261,26 @@ pub(crate) fn mixer_channel_meter(
                             (audio.input_peak, audio.input_peak)
                         }
                     }
-                };
-                (l.clamp(0.0, 1.0), r.clamp(0.0, 1.0), true)
+                })
+            } else {
+                None
+            };
+            match (playback, input_lr) {
+                (Some([pl, pr]), Some((il, ir))) => {
+                    (pl.max(il).clamp(0.0, 1.0), pr.max(ir).clamp(0.0, 1.0), true)
+                }
+                (Some([pl, pr]), None) => (pl.clamp(0.0, 1.0), pr.clamp(0.0, 1.0), true),
+                (None, Some((il, ir))) => (il.clamp(0.0, 1.0), ir.clamp(0.0, 1.0), true),
+                (None, None) => (0.0, 0.0, false),
+            }
+        }
+        MixerNode::Bus(_) => {
+            if let Some([pl, pr]) = playback {
+                (pl.clamp(0.0, 1.0), pr.clamp(0.0, 1.0), true)
             } else {
                 (0.0, 0.0, false)
             }
         }
-        MixerNode::Bus(_) => (0.0, 0.0, false),
     }
 }
 
@@ -997,7 +1013,7 @@ fn draw_strip_shell(
                     Sense::hover(),
                 )
                 .on_hover_text(
-                    "Master shows live stereo output peak. Arm or Monitor an Audio/Idea track to meter live input peak; per-channel playback telemetry is inactive.",
+                    "Channel meter is inactive while the audio engine is stopped. Arm or Monitor an Audio/Idea track to meter live input.",
                 );
             }
 

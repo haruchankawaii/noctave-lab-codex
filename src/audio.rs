@@ -175,8 +175,111 @@ impl Default for AudioSettings {
     }
 }
 
+pub const MAX_METER_TRACKS: usize = 128;
+pub const MAX_METER_BUSES: usize = crate::routing::MAX_BUSES;
+
+#[derive(Default)]
+struct AtomicMeterSlot {
+    seq: AtomicU64,
+    id_hi: AtomicU64,
+    id_lo: AtomicU64,
+    left: AtomicU32,
+    right: AtomicU32,
+}
+
+impl AtomicMeterSlot {
+    fn store(&self, id: Uuid, peaks: [f32; 2]) {
+        let (hi, lo) = id.as_u64_pair();
+        let l = if peaks[0].is_finite() {
+            peaks[0].clamp(0.0, 4.0)
+        } else {
+            0.0
+        };
+        let r = if peaks[1].is_finite() {
+            peaks[1].clamp(0.0, 4.0)
+        } else {
+            0.0
+        };
+        let base = self.seq.load(Ordering::Relaxed) & !1;
+        self.seq.store(base.wrapping_add(1), Ordering::Release);
+        std::sync::atomic::fence(Ordering::Release);
+        self.id_hi.store(hi, Ordering::Relaxed);
+        self.id_lo.store(lo, Ordering::Relaxed);
+        self.left.store(l.to_bits(), Ordering::Relaxed);
+        self.right.store(r.to_bits(), Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
+        self.seq.store(base.wrapping_add(2), Ordering::Release);
+    }
+
+    fn clear(&self) {
+        if self.id_hi.load(Ordering::Relaxed) == 0 && self.id_lo.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let base = self.seq.load(Ordering::Relaxed) & !1;
+        self.seq.store(base.wrapping_add(1), Ordering::Release);
+        std::sync::atomic::fence(Ordering::Release);
+        self.id_hi.store(0, Ordering::Relaxed);
+        self.id_lo.store(0, Ordering::Relaxed);
+        self.left.store(0, Ordering::Relaxed);
+        self.right.store(0, Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
+        self.seq.store(base.wrapping_add(2), Ordering::Release);
+    }
+
+    fn load(&self) -> Option<(Uuid, [f32; 2])> {
+        for _ in 0..4 {
+            let s1 = self.seq.load(Ordering::Acquire);
+            if s1 & 1 != 0 {
+                std::hint::spin_loop();
+                continue;
+            }
+            let hi = self.id_hi.load(Ordering::Relaxed);
+            let lo = self.id_lo.load(Ordering::Relaxed);
+            let l = f32::from_bits(self.left.load(Ordering::Relaxed));
+            let r = f32::from_bits(self.right.load(Ordering::Relaxed));
+            std::sync::atomic::fence(Ordering::Acquire);
+            let s2 = self.seq.load(Ordering::Acquire);
+            if s1 == s2 {
+                if hi == 0 && lo == 0 {
+                    return None;
+                }
+                if l.is_finite() && r.is_finite() {
+                    return Some((Uuid::from_u64_pair(hi, lo), [l, r]));
+                }
+                return None;
+            }
+        }
+        None
+    }
+}
+
+struct AtomicMeterBank<const N: usize>([AtomicMeterSlot; N]);
+
+impl<const N: usize> Default for AtomicMeterBank<N> {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| AtomicMeterSlot::default()))
+    }
+}
+
+fn smooth_meter_peak(prev: [f32; 2], block_peak: [f32; 2], frames: usize, rate: u32) -> [f32; 2] {
+    let dt = frames as f32 / rate.max(1) as f32;
+    let decay = (-dt / 0.14_f32).exp();
+    std::array::from_fn(|ch| {
+        let peak = if block_peak[ch].is_finite() {
+            block_peak[ch].abs()
+        } else {
+            0.0
+        };
+        let held = (prev[ch] * decay).max(peak);
+        if held < 1e-4 { 0.0 } else { held }
+    })
+}
+
 #[derive(Default)]
 struct Shared {
+    channel_meters_active: AtomicBool,
+    track_meters: AtomicMeterBank<MAX_METER_TRACKS>,
+    bus_meters: AtomicMeterBank<MAX_METER_BUSES>,
     running: AtomicBool,
     playing: AtomicBool,
     recording: AtomicBool,
@@ -295,6 +398,7 @@ pub struct AudioStatus {
     pub output_peak: f32,
     pub output_peak_left: f32,
     pub output_peak_right: f32,
+    pub channel_peaks: HashMap<Uuid, [f32; 2]>,
     pub output_buffer_frames: u32,
     pub underruns: u64,
     pub input_drops: u64,
@@ -1376,6 +1480,17 @@ impl Engine {
             output_peak_right: f32::from_bits(
                 self.shared.output_peak_right.load(Ordering::Relaxed),
             ),
+            channel_peaks: if self.shared.channel_meters_active.load(Ordering::Acquire) {
+                self.shared
+                    .track_meters
+                    .0
+                    .iter()
+                    .chain(self.shared.bus_meters.0.iter())
+                    .filter_map(AtomicMeterSlot::load)
+                    .collect()
+            } else {
+                HashMap::new()
+            },
             output_buffer_frames: self.shared.output_buffer_frames.load(Ordering::Relaxed),
             underruns: self.shared.underruns.load(Ordering::Relaxed),
             input_drops: self.shared.input_drops.load(Ordering::Relaxed),
@@ -1886,6 +2001,7 @@ struct RenderTrack {
     drum_audio: Option<DrumAudioMixer>,
     suppressed_drum_lane: bool,
     source_peak: f32,
+    meter_peak: [f32; 2],
     source_note_seen: bool,
 }
 
@@ -1897,6 +2013,7 @@ struct DrumAudioBus {
     effects: AudioRack,
     process_effects: bool,
     delay: std::collections::VecDeque<[f32; 2]>,
+    meter_peak: [f32; 2],
 }
 
 /// Storage is prepared during project updates. Each native output is read once,
@@ -1909,6 +2026,7 @@ struct DrumAudioMixer {
     dry: Box<[[f32; 2]; BLOCK]>,
     dry_delay: std::collections::VecDeque<[f32; 2]>,
     latency: usize,
+    rate: u32,
     transport: (f64, i64, f64, bool),
 }
 
@@ -1922,6 +2040,7 @@ impl DrumAudioMixer {
             dry: Box::new([[0.0; 2]; BLOCK]),
             dry_delay: Default::default(),
             latency: 0,
+            rate: 48_000,
             transport: (120.0, 0, 0.0, false),
         }
     }
@@ -1944,6 +2063,7 @@ impl DrumAudioMixer {
         &mut self, project: &Project, effective: &Project, source: Uuid, rate: u32,
         directory: &Path, live: bool, transfers: &mut effect_graph::EffectTransfers,
     ) -> Result<(), String> {
+        self.rate = rate.max(1);
         let mut previous = std::mem::take(&mut self.routes);
         for route in crate::external_drum_rack::audio_routes(project, source) {
             let Some(lane) = effective.find_track(route.lane) else {
@@ -1961,6 +2081,7 @@ impl DrumAudioMixer {
                     effects: AudioRack::new(rate),
                     process_effects: false,
                     delay: Default::default(),
+                    meter_peak: [0.0; 2],
                 });
             bus.gain = lane.gain;
             bus.pan = lane.pan;
@@ -2003,6 +2124,7 @@ impl DrumAudioMixer {
         for route in &mut self.routes {
             route.effects.reset();
             route.delay.iter_mut().for_each(|frame| *frame = [0.0; 2]);
+            route.meter_peak = [0.0; 2];
         }
         self.dry_delay
             .iter_mut()
@@ -2023,6 +2145,11 @@ impl DrumAudioMixer {
         left.fill(0.0);
         right.fill(0.0);
         let mut peak = 0.0_f32;
+        for route in &mut self.routes {
+            if route.bus >= buses {
+                route.meter_peak = smooth_meter_peak(route.meter_peak, [0.0; 2], count, self.rate);
+            }
+        }
         // Accumulate unmapped outputs separately so their common alignment
         // queue advances once per sample rather than once per output bus.
         self.dry[..count].fill([0.0; 2]);
@@ -2057,6 +2184,7 @@ impl DrumAudioMixer {
                 let pan = route.pan.clamp(-1.0, 1.0);
                 let l = route.gain * (1.0 - pan.max(0.0));
                 let r = route.gain * (1.0 + pan.min(0.0));
+                let mut bus_peak = [0.0_f32; 2];
                 for i in 0..count {
                     let frame = self.frames[i];
                     let frame = if route.delay.is_empty() {
@@ -2066,9 +2194,14 @@ impl DrumAudioMixer {
                         route.delay.push_back(frame);
                         delayed
                     };
-                    left[i] += frame[0] * l;
-                    right[i] += frame[1] * r;
+                    let sl = frame[0] * l;
+                    let sr = frame[1] * r;
+                    bus_peak[0] = bus_peak[0].max(sl.abs());
+                    bus_peak[1] = bus_peak[1].max(sr.abs());
+                    left[i] += sl;
+                    right[i] += sr;
                 }
+                route.meter_peak = smooth_meter_peak(route.meter_peak, bus_peak, count, self.rate);
             } else {
                 for (mixed, frame) in self.dry[..count].iter_mut().zip(&self.frames[..count]) {
                     mixed[0] += frame[0];
@@ -2148,6 +2281,7 @@ pub struct Renderer {
     midi_recording_tracks: HashSet<Uuid>,
     master_effects: AudioRack,
     bus_effects: Vec<(Uuid, AudioRack)>,
+    bus_meter_peaks: Vec<(Uuid, [f32; 2])>,
     routing: Option<routed_audio::RoutingRuntime>,
     routing_source_latency: Vec<usize>,
     routing_rack_latency: Vec<usize>,
@@ -2460,6 +2594,7 @@ impl Renderer {
             midi_recording_tracks: HashSet::new(),
             master_effects: AudioRack::new(rate),
             bus_effects: Vec::new(),
+            bus_meter_peaks: Vec::new(),
             routing: None,
             routing_source_latency: Vec::new(),
             routing_rack_latency: Vec::new(),
@@ -2648,6 +2783,11 @@ impl Renderer {
                     .as_mut()
                     .map(|rt| std::mem::replace(&mut rt.effects, AudioRack::new(self.rate)))
             };
+            let retained_peak = if same_project {
+                previous.as_ref().map_or([0.0; 2], |rt| rt.meter_peak)
+            } else {
+                [0.0; 2]
+            };
             let mut rt = if keep {
                 previous.unwrap()
             } else {
@@ -2669,6 +2809,7 @@ impl Renderer {
                     drum_audio: None,
                     suppressed_drum_lane: false,
                     source_peak: 0.0,
+                    meter_peak: retained_peak,
                     source_note_seen: false,
                 }
             };
@@ -3011,7 +3152,16 @@ impl Renderer {
             project.time_signature,
         )?;
         let mut old_buses = std::mem::take(&mut self.bus_effects);
+        let old_bus_peaks = std::mem::take(&mut self.bus_meter_peaks);
         for bus in &effective_project.routing.buses {
+            let prev_peak = if same_project {
+                old_bus_peaks
+                    .iter()
+                    .find_map(|&(id, p)| (id == bus.id).then_some(p))
+                    .unwrap_or([0.0; 2])
+            } else {
+                [0.0; 2]
+            };
             let mut effects = if same_project {
                 old_buses
                     .iter()
@@ -3029,6 +3179,7 @@ impl Renderer {
                 project.time_signature,
             )?;
             self.bus_effects.push((bus.id, effects));
+            self.bus_meter_peaks.push((bus.id, prev_peak));
         }
         if project.routing.is_empty() {
             self.routing = None;
@@ -3310,9 +3461,13 @@ impl Renderer {
             track.panic_source();
             track.pending.clear();
             track.effects.reset();
+            track.meter_peak = [0.0; 2];
             if let Some(mixer) = &mut track.drum_audio {
                 mixer.reset();
             }
+        }
+        for (_, peak) in &mut self.bus_meter_peaks {
+            *peak = [0.0; 2];
         }
         self.master_effects.reset();
         for (_, rack) in &mut self.bus_effects {
@@ -3321,6 +3476,50 @@ impl Renderer {
         if let Some(routing) = &mut self.routing {
             routing.reset();
         }
+    }
+
+    pub fn track_meter_peak(&self, track_id: Uuid) -> Option<[f32; 2]> {
+        let track = self.tracks.iter().find(|t| t.track.id == track_id)?;
+        if track.suppressed_drum_lane {
+            for parent in &self.tracks {
+                if let Some(mixer) = &parent.drum_audio
+                    && let Some(route) = mixer.routes.iter().find(|r| r.lane == track_id)
+                {
+                    return Some(route.meter_peak);
+                }
+            }
+        }
+        Some(track.meter_peak)
+    }
+
+    pub fn bus_meter_peak(&self, bus_id: Uuid) -> Option<[f32; 2]> {
+        self.bus_meter_peaks
+            .iter()
+            .find_map(|&(id, peak)| (id == bus_id).then_some(peak))
+    }
+
+    fn publish_channel_meters(&self, shared: &Shared) {
+        let track_n = self.tracks.len().min(MAX_METER_TRACKS);
+        for (i, track) in self.tracks.iter().take(track_n).enumerate() {
+            let peak = if track.suppressed_drum_lane {
+                self.track_meter_peak(track.track.id)
+                    .unwrap_or(track.meter_peak)
+            } else {
+                track.meter_peak
+            };
+            shared.track_meters.0[i].store(track.track.id, peak);
+        }
+        for slot in &shared.track_meters.0[track_n..] {
+            slot.clear();
+        }
+        let bus_n = self.bus_meter_peaks.len().min(MAX_METER_BUSES);
+        for (i, &(bus_id, peak)) in self.bus_meter_peaks.iter().take(bus_n).enumerate() {
+            shared.bus_meters.0[i].store(bus_id, peak);
+        }
+        for slot in &shared.bus_meters.0[bus_n..] {
+            slot.clear();
+        }
+        shared.channel_meters_active.store(true, Ordering::Release);
     }
     fn start_preview(&mut self, request: Uuid, start: f64, end: f64) -> Result<(), String> {
         if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
@@ -3815,6 +4014,7 @@ impl Renderer {
                 self.position,
                 self.playing,
             )?;
+            let mut block_peak = [0.0_f32; 2];
             for i in 0..frames {
                 let frame = processed[i];
                 let delayed = if track.delay.is_empty() {
@@ -3829,6 +4029,12 @@ impl Renderer {
                         delayed[0] * track.track.gain * l,
                         delayed[1] * track.track.gain * r,
                     ];
+                    if contribution[0].is_finite() {
+                        block_peak[0] = block_peak[0].max(contribution[0].abs());
+                    }
+                    if contribution[1].is_finite() {
+                        block_peak[1] = block_peak[1].max(contribution[1].abs());
+                    }
                     output[i][0] += contribution[0];
                     output[i][1] += contribution[1];
                     if let Some(capture) = &mut self.mix_capture
@@ -3844,6 +4050,7 @@ impl Renderer {
                     }
                 }
             }
+            track.meter_peak = smooth_meter_peak(track.meter_peak, block_peak, frames, self.rate);
         }
         if let Some(routing) = &mut self.routing {
             for ordinal in 0..routing.plan.order.len() {
@@ -3885,7 +4092,42 @@ impl Renderer {
                     }
                 });
             }
+            for (node_idx, &node) in routing.plan.nodes.iter().enumerate() {
+                let mut block_peak = [0.0_f32; 2];
+                for frame in &routing.output(node_idx)[..frames] {
+                    if frame[0].is_finite() {
+                        block_peak[0] = block_peak[0].max(frame[0].abs());
+                    }
+                    if frame[1].is_finite() {
+                        block_peak[1] = block_peak[1].max(frame[1].abs());
+                    }
+                }
+                match node {
+                    MixerNode::Track(_) => {
+                        if let Some(track) = self.tracks.get_mut(node_idx) {
+                            track.meter_peak = smooth_meter_peak(
+                                track.meter_peak,
+                                block_peak,
+                                frames,
+                                self.rate,
+                            );
+                        }
+                    }
+                    MixerNode::Bus(bus_id) => {
+                        if let Some((_, prev)) =
+                            self.bus_meter_peaks.iter_mut().find(|(id, _)| *id == bus_id)
+                        {
+                            *prev = smooth_meter_peak(*prev, block_peak, frames, self.rate);
+                        }
+                    }
+                    MixerNode::Master => {}
+                }
+            }
             output[..frames].copy_from_slice(&routing.output(routing.plan.master)[..frames]);
+        } else {
+            for (_, prev) in &mut self.bus_meter_peaks {
+                *prev = smooth_meter_peak(*prev, [0.0; 2], frames, self.rate);
+            }
         }
         // Timing cues bypass creative master processing: a full-wet delay must
         // never move the recording count-in or metronome clicks to a later beat.
@@ -5353,6 +5595,11 @@ fn render_worker(
                 .map_or(0, |index| index as u32 + 1),
             Ordering::Relaxed,
         );
+        if let Some(preview) = &native_preview {
+            preview.renderer.publish_channel_meters(&shared);
+        } else {
+            renderer.publish_channel_meters(&shared);
+        }
         if live_project_revision == shared.monitor_revision.load(Ordering::SeqCst) {
             renderer.poll_instrument_startups();
             renderer.poll_effects();
@@ -5725,6 +5972,11 @@ fn render_worker(
                 .map_or(0, |index| index as u32 + 1),
             Ordering::Relaxed,
         );
+        if let Some(preview) = &native_preview {
+            preview.renderer.publish_channel_meters(&shared);
+        } else {
+            renderer.publish_channel_meters(&shared);
+        }
         let preview_complete = if let Some(preview) = &mut native_preview {
             preview.renderer.preview_complete.take()
         } else {
@@ -11606,5 +11858,80 @@ mod tests {
             signal_peak(&samples) < held_peak * 0.01 + 1e-5,
             "Last note-off left a stuck live voice"
         );
+    }
+
+    #[test]
+    fn renderer_tracks_and_buses_publish_lock_free_stereo_meter_peaks() {
+        let mut project = Project::new();
+        let active_id = project.add_track(TrackKind::Midi);
+        let muted_id = project.add_track(TrackKind::Midi);
+        {
+            let active = project.find_track_mut(active_id).unwrap();
+            active.native_instrument = Some(crate::synth::NativeInstrument::Synth(Default::default()));
+            active.pan = -1.0; // hard left to verify stereo balance
+            active.clips.push(crate::model::Clip::midi(
+                "Note",
+                0.0,
+                2.0,
+                vec![crate::model::Note {
+                    pitch: 60,
+                    start_beat: 0.0,
+                    length_beats: 1.5,
+                    velocity: 0.9,
+                    string_position: None,
+                }],
+            ));
+        }
+        {
+            let muted = project.find_track_mut(muted_id).unwrap();
+            muted.native_instrument = Some(crate::synth::NativeInstrument::Synth(Default::default()));
+            muted.muted = true;
+            muted.clips.push(crate::model::Clip::midi(
+                "Muted",
+                0.0,
+                2.0,
+                vec![crate::model::Note {
+                    pitch: 64,
+                    start_beat: 0.0,
+                    length_beats: 1.5,
+                    velocity: 0.9,
+                    string_position: None,
+                }],
+            ));
+        }
+        let bus_id = crate::routing::add_bus(&mut project, "Synth Bus").unwrap();
+        crate::routing::set_track_output(&mut project, active_id, crate::routing::RoutingDestination::Bus(bus_id)).unwrap();
+
+        let mut renderer = Renderer::new(project, Path::new("."), 48_000).unwrap();
+        renderer.play();
+        let mut out = vec![[0.0; 2]; 1024];
+        renderer.render(&[], &mut out).unwrap();
+
+        let [al, ar] = renderer.track_meter_peak(active_id).expect("active track peak");
+        assert!(al > 0.05 && ar < 0.001, "expected hard-left track peak, got [{al}, {ar}]");
+        let [ml, mr] = renderer.track_meter_peak(muted_id).expect("muted track peak");
+        assert_eq!([ml, mr], [0.0, 0.0]);
+        let [bl, br] = renderer.bus_meter_peak(bus_id).expect("bus peak");
+        assert!(bl > 0.05 && br < 0.001, "expected hard-left bus peak, got [{bl}, {br}]");
+
+        let shared = Shared::default();
+        renderer.publish_channel_meters(&shared);
+        assert!(shared.channel_meters_active.load(Ordering::Acquire));
+        let loaded: HashMap<Uuid, [f32; 2]> = shared
+            .track_meters
+            .0
+            .iter()
+            .chain(shared.bus_meters.0.iter())
+            .filter_map(AtomicMeterSlot::load)
+            .collect();
+        assert_eq!(loaded.get(&active_id), Some(&[al, ar]));
+        assert_eq!(loaded.get(&muted_id), Some(&[0.0, 0.0]));
+        assert_eq!(loaded.get(&bus_id), Some(&[bl, br]));
+
+        // Stopping & panicking clears meter peaks cleanly back to zero.
+        renderer.panic();
+        renderer.publish_channel_meters(&shared);
+        assert_eq!(renderer.track_meter_peak(active_id), Some([0.0, 0.0]));
+        assert_eq!(renderer.bus_meter_peak(bus_id), Some([0.0, 0.0]));
     }
 }

@@ -4350,6 +4350,7 @@ impl eframe::App for App {
             position_beats: status.position_beats,
             peak_left: status.output_peak_left,
             peak_right: status.output_peak_right,
+            channel_peaks: status.channel_peaks,
             input_peak: status.input_peak,
             input_raw_peak: status.input_raw_peak,
             input_peak_channels: status.input_peak_channels,

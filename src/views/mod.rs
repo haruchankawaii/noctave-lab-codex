@@ -1476,6 +1476,30 @@ mod tests {
             mixing::mixer_channel_meter(MixerNode::Track(idea_tid), &ui.project, &audio),
             (0.55, 0.55, true)
         );
+
+        let mut live_audio = audio;
+        live_audio.channel_peaks.insert(midi_tid, [0.61, 0.38]);
+        live_audio.channel_peaks.insert(bus_id, [0.45, 0.42]);
+        live_audio.channel_peaks.insert(audio_tid, [0.20, 0.70]);
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Track(midi_tid), &ui.project, &live_audio),
+            (0.61, 0.38, true)
+        );
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Bus(bus_id), &ui.project, &live_audio),
+            (0.45, 0.42, true)
+        );
+        // Armed stereo track merges playback peak and input monitoring peak cleanly.
+        assert_eq!(
+            mixing::mixer_channel_meter(MixerNode::Track(audio_tid), &ui.project, &live_audio),
+            (0.55, 0.70, true)
+        );
+
+        let ctx = egui::Context::default();
+        ui.workspace = WorkspaceTab::Arrange;
+        let _ = run_frame(&ctx, &mut ui, &live_audio, None);
+        ui.workspace = WorkspaceTab::Mixing;
+        let _ = run_frame(&ctx, &mut ui, &live_audio, None);
     }
 
     #[test]
