@@ -1900,4 +1900,155 @@ mod tests {
         );
         let _ = run_frame(&ctx, &mut ui, &audio, None);
     }
+
+    #[test]
+    fn assistant_modal_and_inspector_locks_expose_all_controls() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+
+        let track_a = ui.project.add_track(TrackKind::Midi);
+        let track_b = ui.project.add_track(TrackKind::Audio);
+        ui.project.master_mix_locks.eq = true;
+        ui.project.find_track_mut(track_a).unwrap().mix_locks.gain = true;
+
+        ui.show_inspector = true;
+        ui.selected_track = Some(track_a);
+        ui.selected_mixer_node = Some(crate::routing::MixerNode::Track(track_a));
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        ui.selected_mixer_node = Some(crate::routing::MixerNode::Master);
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        let sample_metrics = crate::mix_assistant::MixMetrics {
+            peak_db: Some(-3.2),
+            rms_db: Some(-16.4),
+            loudness_lufs: Some(-14.2),
+            crest_db: Some(11.0),
+            correlation: Some(0.78),
+            stereo_width: 0.34,
+            bands: [0.125; 8],
+            active_rms_db: Some(-15.0),
+        };
+
+        ui.assistant_modal = crate::ui::AssistantModal::Mix;
+        ui.mix_report_state = Some(crate::mix_assistant::MixReport {
+            signature: "sig".into(),
+            settings: ui.project.mix_settings.clone(),
+            sample_rate: 48_000,
+            tracks: vec![crate::mix_assistant::TrackAnalysis {
+                track: track_a,
+                name: "Lead Synth".into(),
+                metrics: sample_metrics.clone(),
+            }],
+            master: sample_metrics.clone(),
+            masking: vec![crate::mix_assistant::MaskingPair {
+                left: track_a,
+                right: track_b,
+                band: 2,
+                windows: 12,
+                overlap: 0.42,
+            }],
+            suggestions: vec![
+                crate::mix_assistant::MixSuggestion {
+                    id: 0,
+                    track: Some(track_a),
+                    title: "Trim Lead gain by -2.0 dB".into(),
+                    reason: "Active level sits above target mix headroom".into(),
+                    change: crate::mix_assistant::MixChange::Gain { delta_db: -2.0 },
+                },
+                crate::mix_assistant::MixSuggestion {
+                    id: 1,
+                    track: Some(track_b),
+                    title: "Carve 280 Hz -2.5 dB".into(),
+                    reason: "Masks Lead Synth in 200-500 Hz".into(),
+                    change: crate::mix_assistant::MixChange::Eq {
+                        frequency_hz: 280.0,
+                        gain_db: -2.5,
+                        q: 1.4,
+                    },
+                },
+            ],
+            notes: vec!["48 kHz integrated BS.1770-5 measurement".into()],
+        });
+        ui.mix_selected_indices.insert(1);
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        ui.assistant_modal = crate::ui::AssistantModal::AutoMix;
+        let baseline_report = ui.mix_report_state.as_ref().unwrap().clone();
+        let sec_id = Uuid::new_v4();
+        ui.project.sections.push(crate::model::SongSection {
+            id: sec_id,
+            name: "Chorus".into(),
+            start_beat: 0.0,
+            length_beats: 8.0,
+            locked: false,
+            design: Default::default(),
+        });
+        ui.project.auto_mix_settings.section = Some(sec_id);
+        let score = crate::auto_mix::MixScore {
+            total: 84.5,
+            headroom: 88.0,
+            masking: 78.0,
+            dynamics: 85.0,
+            phase: 92.0,
+            intent: 80.0,
+        };
+        ui.auto_mix_preview_state = Some(crate::auto_mix::AutoMixPreview {
+            signature: "auto_sig".into(),
+            settings: ui.project.auto_mix_settings.clone(),
+            baseline: baseline_report.clone(),
+            candidates: vec![crate::auto_mix::AutoMixCandidate {
+                style: crate::auto_mix::AutoMixStyle::Punchy,
+                changes: baseline_report.suggestions.clone(),
+                score,
+                report: baseline_report,
+                sections: vec![crate::auto_mix::SectionMixScore {
+                    section: sec_id,
+                    name: "Chorus".into(),
+                    energy: 0.72,
+                    score,
+                }],
+                reasons: vec!["Adds punch while preserving locked Mix channels".into()],
+            }],
+        });
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+
+        ui.assistant_modal = crate::ui::AssistantModal::Master;
+        ui.project.master_settings.saturation = true;
+        ui.project.master_settings.stereo_control = true;
+        ui.project.master_settings.locks.limiter = true;
+        let master_report = crate::master_assistant::MasterReport {
+            metrics: sample_metrics,
+            estimated_true_peak_db: Some(-1.05),
+            sample_rate: 48_000,
+            suggestions: vec![crate::master_assistant::MasterSuggestion {
+                id: 0,
+                title: "Safety True-Peak Limiter".into(),
+                reason: "Holds output under -1.0 dBTP".into(),
+                change: crate::master_assistant::MasterChange::AppendEffect {
+                    settings: crate::effects::EffectSettings::Limiter {
+                        ceiling_db: -1.0,
+                        release_ms: 80.0,
+                    },
+                },
+            }],
+            notes: vec!["4-phase Annex 2 FIR true-peak estimate at 48 kHz".into()],
+        };
+        ui.master_preview_state = Some(crate::master_assistant::MasterPreview {
+            signature: "m_sig".into(),
+            project_signature: "p_sig".into(),
+            settings: ui.project.master_settings.clone(),
+            baseline: master_report.clone(),
+            candidates: vec![crate::master_assistant::MasterCandidate {
+                target: crate::master_assistant::MasterTarget::Balanced,
+                changes: master_report.suggestions.clone(),
+                report: master_report,
+                score: 91.0,
+                reasons: vec!["Hits -14 LUFS balanced loudness without overshoot".into()],
+            }],
+        });
+        ui.master_selected_candidate = 0;
+        let _ = run_frame(&ctx, &mut ui, &audio, None);
+    }
 }

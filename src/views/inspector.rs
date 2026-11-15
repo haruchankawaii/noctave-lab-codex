@@ -1,4 +1,5 @@
 use crate::effects::{AudioEffect, EffectKind, EffectSettings};
+use crate::mix_assistant::MixLocks;
 use crate::model::{AudioInputSource, TrackKind};
 use crate::phosphor::regular as icons;
 use crate::routing::{self, MixerBus, MixerNode, RoutingDestination, SendTap};
@@ -7,7 +8,7 @@ use crate::theme::{
     PLAYHEAD_RED, SURFACE_MUTED, SURFACE_SUBTLE, SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED,
     TEXT_PRIMARY, TEXT_SECONDARY,
 };
-use crate::ui::{AudioView, BottomTab, DawUi, KanalTab, UiAction};
+use crate::ui::{AssistantModal, AudioView, BottomTab, DawUi, KanalTab, UiAction};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
@@ -427,6 +428,38 @@ fn show_channel_tab(
 
     ui.add_space(10.0);
 
+    // Mix / Master Assistant Locks for Track & Master
+    match node {
+        MixerNode::Track(track_id) => {
+            if let Some(mut locks) = ui_state.project.find_track(track_id).map(|t| t.mix_locks)
+                && draw_mix_locks_section(ui, "ASSISTANT LOCKS", &mut locks)
+            {
+                ui_state.checkpoint();
+                if let Some(t) = ui_state.project.find_track_mut(track_id) {
+                    t.mix_locks = locks;
+                }
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+            ui.add_space(10.0);
+        }
+        MixerNode::Master => {
+            let mut locks = ui_state.project.master_mix_locks;
+            if draw_mix_locks_section(ui, "MASTER ASSISTANT LOCKS", &mut locks) {
+                ui_state.checkpoint();
+                ui_state.project.master_mix_locks = locks;
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+            ui.add_space(6.0);
+            if theme::outline_button(ui, "Open Master Assistant", 28.0).clicked() {
+                ui_state.assistant_modal = AssistantModal::Master;
+            }
+            ui.add_space(10.0);
+        }
+        MixerNode::Bus(_) => {}
+    }
+
     // Sends Header + Quick Add Send
     if node != MixerNode::Master {
         ui.horizontal(|ui| {
@@ -540,6 +573,23 @@ fn show_channel_tab(
     let add_resp = theme::dashed_add_button(ui, "Add effect", w, 38.0);
     let add_id = ui.make_persistent_id(("insp_add_fx_btn", node));
     add_effect_popup(ui_state, &add_resp, add_id, audio, actions, node);
+}
+
+fn draw_mix_locks_section(ui: &mut egui::Ui, heading: &str, locks: &mut MixLocks) -> bool {
+    let mut changed = false;
+    ui.label(theme::text_semibold(heading, 10.5, TEXT_FAINT));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for (lbl, val) in [
+            ("Gain", &mut locks.gain),
+            ("EQ", &mut locks.eq),
+            ("Comp", &mut locks.compression),
+            ("Pan", &mut locks.pan),
+        ] {
+            changed |= ui.checkbox(val, lbl).changed();
+        }
+    });
+    changed
 }
 
 fn show_effects_tab(

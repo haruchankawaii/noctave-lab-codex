@@ -5,7 +5,8 @@ use crate::chord_map::{
     ChordFamily, ChordFunction, GraphOptions, MapStyle, build_graph, voice_chord_for_style,
 };
 use crate::harmony::{ChordData, TonalMode, pitch_class_name};
-use crate::master_assistant::MasterTarget;
+use crate::master_assistant::{MasterTarget, SAMPLE_RATE as MASTER_SAMPLE_RATE};
+use crate::mix_assistant::{BAND_LABELS, MAX_ANALYSIS_SECONDS, MixMetrics};
 use crate::model::{Clip, ClipContent, HarmonyEvent, Note, TrackKind};
 use crate::phosphor;
 use crate::theme::{self, ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN};
@@ -856,11 +857,10 @@ fn show_assistant_modal(
     let mut open = ui_state.assistant_modal != AssistantModal::None;
     egui::Window::new(format!("{} Mix & Master Assistant", phosphor::regular::SPARKLE))
         .open(&mut open)
-        .default_width(580.0)
-        .default_height(420.0)
+        .default_width(660.0)
+        .default_height(560.0)
         .frame(theme::main_card_frame().inner_margin(Margin::same(16)))
         .show(ctx, |ui| {
-            // Switcher bar
             ui.horizontal(|ui| {
                 for (m, lbl) in [
                     (AssistantModal::Mix, "Mix Assistant"),
@@ -879,221 +879,973 @@ fn show_assistant_modal(
             ui.add_space(8.0);
 
             match ui_state.assistant_modal {
-                AssistantModal::Mix => {
-                    ui.horizontal(|ui| {
-                        if ui_state.mix_pending_flag {
-                            ui.spinner();
-                            if theme::outline_button(ui, "Cancel", 28.0).clicked() {
-                                actions.push(UiAction::CancelMix);
-                            }
-                        } else if theme::primary_button(ui, "Analyze Mix", 28.0).clicked() {
-                            actions.push(UiAction::AnalyzeMix);
-                        }
-                        if !ui_state.mix_message_text.is_empty() {
-                            ui.label(theme::text_regular(&ui_state.mix_message_text, 11.5, theme::TEXT_MUTED));
-                        }
-                    });
-                    if let Some(report) = &ui_state.mix_report_state {
-                        ui.add_space(6.0);
-                        ui.label(theme::text_semibold(
-                            format!("{} suggestions available", report.suggestions.len()),
-                            12.0,
-                            ACCENT_BLUE,
-                        ));
-                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                            for (i, sug) in report.suggestions.iter().enumerate() {
-                                let mut sel = ui_state.mix_selected_indices.contains(&i);
-                                if ui.checkbox(&mut sel, &sug.title).changed() {
-                                    if sel {
-                                        ui_state.mix_selected_indices.insert(i);
-                                    } else {
-                                        ui_state.mix_selected_indices.remove(&i);
-                                    }
-                                }
-                            }
-                        });
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if ui_state.mix_previewing {
-                                if theme::active_pill_button(ui, "Stop Preview", true, 28.0).clicked() {
-                                    actions.push(UiAction::StopMixPreview);
-                                }
-                            } else if theme::outline_button(ui, "Preview Mix", 28.0).clicked() {
-                                actions.push(UiAction::PreviewMix {
-                                    processed: ui_state.mix_preview_processed,
-                                });
-                            }
-                            if theme::primary_button(ui, "Apply Suggestions", 28.0).clicked() {
-                                actions.push(UiAction::ApplyMix {
-                                    selected: ui_state.mix_selected_indices.iter().copied().collect(),
-                                });
-                            }
-                            if theme::outline_button(ui, "Reset Mix", 28.0).clicked() {
-                                actions.push(UiAction::ResetMix);
-                            }
-                        });
-                    }
-                }
-                AssistantModal::AutoMix => {
-                    ui.horizontal(|ui| {
-                        ui.label(theme::text_regular("Reference Style:", 11.5, theme::TEXT_SECONDARY));
-                        for s in AutoMixStyle::ALL {
-                            ui.label(theme::text_semibold(s.label(), 11.5, ACCENT_BLUE));
-                        }
-                        if ui_state.auto_mix_pending_flag {
-                            ui.spinner();
-                            if theme::outline_button(ui, "Cancel", 28.0).clicked() {
-                                actions.push(UiAction::CancelAutoMix);
-                            }
-                        } else if theme::primary_button(ui, "Generate Auto-Mix", 28.0).clicked() {
-                            actions.push(UiAction::GenerateAutoMix);
-                        }
-                        if ui_state.auto_mix_previewing_flag
-                            && theme::outline_button(ui, "Stop Preview", 28.0).clicked()
-                        {
-                            actions.push(UiAction::StopAutoMixPreview);
-                        }
-                    });
-                    if !ui_state.auto_mix_message_text.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(theme::text_regular(
-                            &ui_state.auto_mix_message_text,
-                            11.5,
-                            theme::TEXT_MUTED,
-                        ));
-                    }
-                    if let Some(preview) = &ui_state.auto_mix_preview_state {
-                        ui.add_space(6.0);
-                        for (idx, cand) in preview.candidates.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.label(theme::text_bold(
-                                    format!("{} (Score {:.0})", cand.style.label(), cand.score.total),
-                                    12.0,
-                                    theme::TEXT_PRIMARY,
-                                ));
-                                let is_previewing_this = ui_state.auto_mix_previewing_flag
-                                    && ui_state.auto_mix_preview_candidate == Some(idx);
-                                if is_previewing_this {
-                                    if theme::active_pill_button(ui, "Stop Preview", true, 24.0).clicked() {
-                                        actions.push(UiAction::StopAutoMixPreview);
-                                    }
-                                } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
-                                    actions.push(UiAction::PreviewAutoMix { candidate: Some(idx) });
-                                }
-                                if theme::primary_button(ui, "Apply", 24.0).clicked() {
-                                    actions.push(UiAction::ApplyAutoMix { candidate: idx });
-                                }
-                            });
-                        }
-                    }
-                }
-                AssistantModal::Master => {
-                    ui.horizontal(|ui| {
-                        for t in MasterTarget::ALL {
-                            if theme::active_pill_button(
-                                ui,
-                                t.label(),
-                                ui_state.project.master_settings.target == t,
-                                26.0,
-                            )
-                            .clicked()
-                            {
-                                ui_state.project.master_settings.target = t;
-                            }
-                        }
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui_state.master_pending_flag {
-                            ui.spinner();
-                            if theme::outline_button(ui, "Cancel", 28.0).clicked() {
-                                actions.push(UiAction::CancelMaster);
-                            }
-                        } else {
-                            if theme::outline_button(ui, "Analyze Master", 28.0).clicked() {
-                                actions.push(UiAction::AnalyzeMaster);
-                            }
-                            if theme::primary_button(ui, "Auto-Master", 28.0).clicked() {
-                                actions.push(UiAction::GenerateAutoMaster);
-                            }
-                        }
-                        if ui_state.master_previewing
-                            && theme::outline_button(ui, "Stop Preview", 28.0).clicked()
-                        {
-                            actions.push(UiAction::StopMasterPreview);
-                        }
-                        if ui_state.master_applied_flag
-                            && theme::outline_button(ui, "Reset Master", 28.0).clicked()
-                        {
-                            actions.push(UiAction::ResetMaster);
-                        }
-                        if !ui_state.master_message_text.is_empty() {
-                            ui.label(theme::text_regular(&ui_state.master_message_text, 11.5, theme::TEXT_MUTED));
-                        }
-                    });
-                    if let Some(preview) = &ui_state.master_preview_state {
-                        ui.add_space(6.0);
-                        for (idx, cand) in preview.candidates.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.label(theme::text_bold(
-                                    format!("{} (Score {:.0})", cand.target.label(), cand.score),
-                                    12.0,
-                                    theme::TEXT_PRIMARY,
-                                ));
-                                if ui_state.master_previewing
-                                    && ui_state.master_selected_candidate == idx
-                                {
-                                    if theme::active_pill_button(ui, "Stop Preview", true, 24.0).clicked() {
-                                        actions.push(UiAction::StopMasterPreview);
-                                    }
-                                } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
-                                    ui_state.master_selected_candidate = idx;
-                                    actions.push(UiAction::PreviewMaster {
-                                        candidate: Some(idx),
-                                        selected: ui_state.master_selected_changes.iter().copied().collect(),
-                                    });
-                                }
-                                if theme::primary_button(ui, "Apply Selected", 24.0).clicked() {
-                                    ui_state.master_selected_candidate = idx;
-                                    actions.push(UiAction::ApplyMaster {
-                                        candidate: idx,
-                                        selected: ui_state.master_selected_changes.iter().copied().collect(),
-                                    });
-                                }
-                                if theme::outline_button(ui, "Auto-Apply All", 24.0).clicked() {
-                                    actions.push(UiAction::ApplyAutoMaster { candidate: idx });
-                                }
-                            });
-                            if ui_state.master_selected_candidate == idx && !cand.changes.is_empty() {
-                                ui.indent(("master_cand_changes", idx), |ui| {
-                                    for (change_idx, ch) in cand.changes.iter().enumerate() {
-                                        let mut checked =
-                                            ui_state.master_selected_changes.contains(&change_idx);
-                                        if ui
-                                            .checkbox(
-                                                &mut checked,
-                                                format!("{} — {}", ch.title, ch.reason),
-                                            )
-                                            .changed()
-                                        {
-                                            if checked {
-                                                ui_state.master_selected_changes.insert(change_idx);
-                                            } else {
-                                                ui_state.master_selected_changes.remove(&change_idx);
-                                            }
-                                        }
-                                    }
-                                });
-                            }
-                        }
-                    }
-                }
+                AssistantModal::Mix => show_mix_assistant_tab(ui, ui_state, actions),
+                AssistantModal::AutoMix => show_auto_mix_tab(ui, ui_state, actions),
+                AssistantModal::Master => show_master_assistant_tab(ui, ui_state, actions),
                 AssistantModal::None => {}
             }
         });
 
     if !open {
         ui_state.assistant_modal = AssistantModal::None;
+    }
+}
+
+fn assistant_time_window(
+    project: &crate::model::Project,
+    start_beat: f64,
+    length_beats: f64,
+) -> (f64, bool, Option<&'static str>) {
+    let end_beat = start_beat + length_beats;
+    let seconds = project.seconds_between(start_beat, end_beat);
+    let end_seconds = project.seconds_at_beat(end_beat);
+    if !start_beat.is_finite()
+        || start_beat < 0.0
+        || !length_beats.is_finite()
+        || length_beats <= 0.0
+    {
+        return (seconds, false, Some("Analysis range must be finite and positive."));
+    }
+    if seconds <= 0.0 || seconds > MAX_ANALYSIS_SECONDS {
+        return (
+            seconds,
+            false,
+            Some("Analysis range must be under 120 seconds."),
+        );
+    }
+    if end_seconds > 1200.0 {
+        return (
+            seconds,
+            false,
+            Some("Analysis end position exceeds the 20-minute limit."),
+        );
+    }
+    (seconds, true, None)
+}
+
+fn assistant_bar_range_row(
+    ui: &mut egui::Ui,
+    project: &crate::model::Project,
+    start_beat: &mut f64,
+    length_beats: &mut f64,
+) -> bool {
+    let mut changed = false;
+    let bpb = project.beats_per_bar().max(1.0);
+    let mut start_bar = (*start_beat / bpb) + 1.0;
+    let mut length_bars = *length_beats / bpb;
+    let (seconds, valid, err) = assistant_time_window(project, *start_beat, *length_beats);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::text_regular("Start Bar:", 11.5, theme::TEXT_SECONDARY));
+        if ui
+            .add(
+                egui::DragValue::new(&mut start_bar)
+                    .range(1.0..=512.0)
+                    .speed(0.1)
+                    .fixed_decimals(2),
+            )
+            .changed()
+        {
+            *start_beat = ((start_bar - 1.0) * bpb).max(0.0);
+            changed = true;
+        }
+        ui.label(theme::text_regular("Length Bars:", 11.5, theme::TEXT_SECONDARY));
+        if ui
+            .add(
+                egui::DragValue::new(&mut length_bars)
+                    .range(0.25..=128.0)
+                    .speed(0.1)
+                    .fixed_decimals(2),
+            )
+            .changed()
+        {
+            *length_beats = (length_bars * bpb).max(0.25);
+            changed = true;
+        }
+        if let Some([ls, le]) = project.loop_region
+            && le > ls
+            && theme::outline_button(ui, "Use Loop", 24.0).clicked()
+        {
+            *start_beat = ls.max(0.0);
+            *length_beats = (le - ls).max(0.25);
+            changed = true;
+        }
+        let dur_color = if valid {
+            theme::TEXT_MUTED
+        } else {
+            theme::PLAYHEAD_RED
+        };
+        ui.label(theme::text_mono(format!("{seconds:.1} s"), 11.0, dur_color));
+    });
+    if let Some(msg) = err {
+        ui.label(theme::text_regular(msg, 11.0, theme::PLAYHEAD_RED));
+    }
+    changed
+}
+
+fn format_opt_metric(val: Option<f32>, fmt: impl FnOnce(f32) -> String) -> String {
+    val.map_or_else(|| "—".to_string(), fmt)
+}
+
+fn show_mix_metrics_card(
+    ui: &mut egui::Ui,
+    metrics: &MixMetrics,
+    true_peak_db: Option<f32>,
+    sample_rate: u32,
+    heading: &str,
+) {
+    egui::Frame::new()
+        .fill(theme::SURFACE_SUBTLE)
+        .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(theme::text_semibold(heading, 11.5, theme::TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::text_mono(
+                        format!("{sample_rate} Hz"),
+                        10.5,
+                        theme::TEXT_MUTED,
+                    ));
+                });
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let lufs = format_opt_metric(metrics.loudness_lufs, |v| format!("{v:.1} LUFS"));
+                let peak = format_opt_metric(metrics.peak_db, |v| format!("{v:.1} dBFS"));
+                let crest = format_opt_metric(metrics.crest_db, |v| format!("{v:.1} dB"));
+                let corr = format_opt_metric(metrics.correlation, |v| format!("{v:+.2}"));
+                let width = format!("{:.0}%", metrics.stereo_width * 100.0);
+
+                ui.label(theme::text_regular("Loudness:", 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_mono(lufs, 11.0, theme::TEXT_PRIMARY));
+                ui.separator();
+                ui.label(theme::text_regular("Peak:", 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_mono(peak, 11.0, theme::TEXT_PRIMARY));
+                if let Some(tp) = true_peak_db {
+                    ui.separator();
+                    ui.label(theme::text_regular("Est. True Peak:", 11.0, theme::TEXT_MUTED));
+                    let tp_color = if tp > -0.9 {
+                        ACCENT_AMBER
+                    } else {
+                        theme::TEXT_PRIMARY
+                    };
+                    ui.label(theme::text_mono(format!("{tp:.1} dBTP"), 11.0, tp_color));
+                }
+                ui.separator();
+                ui.label(theme::text_regular("Crest:", 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_mono(crest, 11.0, theme::TEXT_PRIMARY));
+                ui.separator();
+                ui.label(theme::text_regular("Corr:", 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_mono(corr, 11.0, theme::TEXT_PRIMARY));
+                ui.separator();
+                ui.label(theme::text_regular("Width:", 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_mono(width, 11.0, theme::TEXT_PRIMARY));
+            });
+        });
+}
+
+fn show_mix_locks_matrix(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    ui.collapsing("Mix Locks (Protect Gain, EQ, Comp, Pan)", |ui| {
+        let mut any_changed = false;
+        egui::Grid::new("mix_assistant_locks_grid")
+            .num_columns(5)
+            .spacing([14.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(theme::text_semibold("Channel", 11.0, theme::TEXT_SECONDARY));
+                ui.label(theme::text_semibold("Gain", 11.0, theme::TEXT_SECONDARY));
+                ui.label(theme::text_semibold("EQ", 11.0, theme::TEXT_SECONDARY));
+                ui.label(theme::text_semibold("Comp", 11.0, theme::TEXT_SECONDARY));
+                ui.label(theme::text_semibold("Pan", 11.0, theme::TEXT_SECONDARY));
+                ui.end_row();
+
+                ui.label(theme::text_semibold("Master", 11.5, theme::TEXT_PRIMARY));
+                let mut m_locks = ui_state.project.master_mix_locks;
+                let mut m_dirty = false;
+                m_dirty |= ui.checkbox(&mut m_locks.gain, "").changed();
+                m_dirty |= ui.checkbox(&mut m_locks.eq, "").changed();
+                m_dirty |= ui.checkbox(&mut m_locks.compression, "").changed();
+                m_dirty |= ui.checkbox(&mut m_locks.pan, "").changed();
+                if m_dirty {
+                    ui_state.checkpoint();
+                    ui_state.project.master_mix_locks = m_locks;
+                    any_changed = true;
+                }
+                ui.end_row();
+
+                for idx in 0..ui_state.project.tracks.len() {
+                    let name = ui_state.project.tracks[idx].name.clone();
+                    let mut t_locks = ui_state.project.tracks[idx].mix_locks;
+                    let mut t_dirty = false;
+                    ui.label(theme::text_regular(name, 11.5, theme::TEXT_PRIMARY));
+                    t_dirty |= ui.checkbox(&mut t_locks.gain, "").changed();
+                    t_dirty |= ui.checkbox(&mut t_locks.eq, "").changed();
+                    t_dirty |= ui.checkbox(&mut t_locks.compression, "").changed();
+                    t_dirty |= ui.checkbox(&mut t_locks.pan, "").changed();
+                    if t_dirty {
+                        ui_state.checkpoint();
+                        ui_state.project.tracks[idx].mix_locks = t_locks;
+                        any_changed = true;
+                    }
+                    ui.end_row();
+                }
+            });
+        if any_changed {
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+    });
+}
+
+fn show_mix_assistant_tab(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    let locked_ui = ui_state.mix_pending_flag || ui_state.mix_previewing;
+    ui.add_enabled_ui(!locked_ui, |ui| {
+        let mut settings = ui_state.project.mix_settings.clone();
+        let mut settings_changed = assistant_bar_range_row(
+            ui,
+            &ui_state.project,
+            &mut settings.start_beat,
+            &mut settings.length_beats,
+        );
+        ui.horizontal_wrapped(|ui| {
+            let scope_name = settings
+                .selected_track
+                .and_then(|id| ui_state.project.find_track(id))
+                .map_or_else(|| "All Tracks".to_string(), |t| t.name.clone());
+            ui.label(theme::text_regular("Scope:", 11.5, theme::TEXT_SECONDARY));
+            egui::ComboBox::from_id_salt("mix_scope_combo")
+                .selected_text(scope_name)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(settings.selected_track.is_none(), "All Tracks")
+                        .clicked()
+                    {
+                        settings.selected_track = None;
+                        settings_changed = true;
+                    }
+                    for track in &ui_state.project.tracks {
+                        if ui
+                            .selectable_label(settings.selected_track == Some(track.id), &track.name)
+                            .clicked()
+                        {
+                            settings.selected_track = Some(track.id);
+                            settings_changed = true;
+                        }
+                    }
+                });
+
+            ui.label(theme::text_regular("Target Peak:", 11.5, theme::TEXT_SECONDARY));
+            if ui
+                .add(
+                    egui::DragValue::new(&mut settings.target_peak_db)
+                        .range(-24.0..=-1.0)
+                        .speed(0.1)
+                        .fixed_decimals(1)
+                        .suffix(" dBFS"),
+                )
+                .changed()
+            {
+                settings_changed = true;
+            }
+        });
+        if settings_changed {
+            ui_state.checkpoint();
+            ui_state.project.mix_settings = settings;
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+        show_mix_locks_matrix(ui, ui_state, actions);
+    });
+
+    ui.add_space(6.0);
+    let (_, range_valid, _) = assistant_time_window(
+        &ui_state.project,
+        ui_state.project.mix_settings.start_beat,
+        ui_state.project.mix_settings.length_beats,
+    );
+    ui.horizontal(|ui| {
+        if ui_state.mix_pending_flag {
+            ui.spinner();
+            if theme::outline_button(ui, "Cancel", 28.0).clicked() {
+                actions.push(UiAction::CancelMix);
+            }
+        } else if ui
+            .add_enabled_ui(range_valid && ui_state.project.mix_settings.validate().is_ok(), |ui| {
+                theme::primary_button(ui, "Analyze Mix", 28.0)
+            })
+            .inner
+            .clicked()
+        {
+            actions.push(UiAction::AnalyzeMix);
+        }
+        if ui_state.mix_applied_flag && theme::outline_button(ui, "Reset Mix", 28.0).clicked() {
+            actions.push(UiAction::ResetMix);
+        }
+        if !ui_state.mix_message_text.is_empty() {
+            ui.label(theme::text_regular(
+                &ui_state.mix_message_text,
+                11.5,
+                theme::TEXT_MUTED,
+            ));
+        }
+    });
+
+    if let Some(report) = ui_state.mix_report_state.clone() {
+        ui.add_space(6.0);
+        show_mix_metrics_card(
+            ui,
+            &report.master,
+            None,
+            report.sample_rate,
+            "Measured Mix Output",
+        );
+
+        if !report.tracks.is_empty() {
+            ui.collapsing(format!("Measured Tracks ({})", report.tracks.len()), |ui| {
+                for tr in &report.tracks {
+                    let peak = format_opt_metric(tr.metrics.peak_db, |v| format!("{v:.1} dBFS"));
+                    let lufs =
+                        format_opt_metric(tr.metrics.loudness_lufs, |v| format!("{v:.1} LUFS"));
+                    let rms =
+                        format_opt_metric(tr.metrics.active_rms_db, |v| format!("{v:.1} dBFS"));
+                    ui.horizontal(|ui| {
+                        ui.label(theme::text_semibold(&tr.name, 11.5, theme::TEXT_PRIMARY));
+                        ui.label(theme::text_mono(
+                            format!(
+                                "Peak {peak} · Active RMS {rms} · {lufs} · Width {:.0}%",
+                                tr.metrics.stereo_width * 100.0
+                            ),
+                            11.0,
+                            theme::TEXT_MUTED,
+                        ));
+                    });
+                }
+            });
+        }
+
+        if !report.masking.is_empty() {
+            ui.collapsing(format!("Spectral Masking ({})", report.masking.len()), |ui| {
+                for pair in &report.masking {
+                    let left = ui_state
+                        .project
+                        .find_track(pair.left)
+                        .map_or("Track", |t| t.name.as_str());
+                    let right = ui_state
+                        .project
+                        .find_track(pair.right)
+                        .map_or("Track", |t| t.name.as_str());
+                    let band = BAND_LABELS.get(pair.band).copied().unwrap_or("Band");
+                    ui.label(theme::text_regular(
+                        format!(
+                            "{left} <-> {right} in {band}: {:.0}% overlap ({} windows)",
+                            pair.overlap * 100.0,
+                            pair.windows
+                        ),
+                        11.5,
+                        ACCENT_AMBER,
+                    ));
+                }
+            });
+        }
+
+        if !report.notes.is_empty() {
+            for note in &report.notes {
+                ui.label(theme::text_regular(note, 11.0, theme::TEXT_MUTED));
+            }
+        }
+
+        ui.add_space(4.0);
+        ui.label(theme::text_semibold(
+            format!("{} suggestions available", report.suggestions.len()),
+            12.0,
+            ACCENT_BLUE,
+        ));
+        egui::ScrollArea::vertical().max_height(170.0).show(ui, |ui| {
+            for (i, sug) in report.suggestions.iter().enumerate() {
+                let target_locks = sug.track.map_or(ui_state.project.master_mix_locks, |tid| {
+                    ui_state
+                        .project
+                        .find_track(tid)
+                        .map_or_else(Default::default, |t| t.mix_locks)
+                });
+                let is_locked = sug.change.locked(target_locks);
+                let mut sel = ui_state.mix_selected_indices.contains(&i) && !is_locked;
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!is_locked, egui::Checkbox::new(&mut sel, &sug.title))
+                        .changed()
+                    {
+                        if sel {
+                            ui_state.mix_selected_indices.insert(i);
+                        } else {
+                            ui_state.mix_selected_indices.remove(&i);
+                        }
+                    }
+                    if is_locked {
+                        ui.label(theme::text_semibold("Locked", 10.5, ACCENT_AMBER));
+                    }
+                });
+                ui.label(theme::text_regular(
+                    format!("   {}", sug.reason),
+                    11.0,
+                    theme::TEXT_MUTED,
+                ));
+            }
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if theme::active_pill_button(ui, "Suggested A", ui_state.mix_preview_processed, 26.0)
+                .clicked()
+            {
+                ui_state.mix_preview_processed = true;
+                if ui_state.mix_previewing {
+                    actions.push(UiAction::PreviewMix { processed: true });
+                }
+            }
+            if theme::active_pill_button(ui, "Original B", !ui_state.mix_preview_processed, 26.0)
+                .clicked()
+            {
+                ui_state.mix_preview_processed = false;
+                if ui_state.mix_previewing {
+                    actions.push(UiAction::PreviewMix { processed: false });
+                }
+            }
+            if ui_state.mix_previewing {
+                if theme::active_pill_button(ui, "Stop Preview", true, 28.0).clicked() {
+                    actions.push(UiAction::StopMixPreview);
+                }
+            } else if theme::outline_button(ui, "Preview Mix", 28.0).clicked() {
+                actions.push(UiAction::PreviewMix {
+                    processed: ui_state.mix_preview_processed,
+                });
+            }
+            if ui
+                .add_enabled_ui(!ui_state.mix_selected_indices.is_empty(), |ui| {
+                    theme::primary_button(ui, "Apply Suggestions", 28.0)
+                })
+                .inner
+                .clicked()
+            {
+                actions.push(UiAction::ApplyMix {
+                    selected: ui_state.mix_selected_indices.iter().copied().collect(),
+                });
+            }
+        });
+    }
+}
+
+fn show_auto_mix_tab(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    let locked_ui = ui_state.auto_mix_pending_flag || ui_state.auto_mix_previewing_flag;
+    ui.add_enabled_ui(!locked_ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(theme::text_regular("Section Scope:", 11.5, theme::TEXT_SECONDARY));
+            let sec_label = ui_state
+                .project
+                .auto_mix_settings
+                .section
+                .and_then(|id| ui_state.project.sections.iter().find(|s| s.id == id))
+                .map_or_else(|| "Mix Assistant Range".to_string(), |s| s.name.clone());
+            let sections: Vec<(Uuid, String)> = ui_state
+                .project
+                .sections
+                .iter()
+                .map(|s| (s.id, s.name.clone()))
+                .collect();
+            let mut picked_section = ui_state.project.auto_mix_settings.section;
+            let mut section_changed = false;
+            egui::ComboBox::from_id_salt("auto_mix_section_combo")
+                .selected_text(sec_label)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(picked_section.is_none(), "Mix Assistant Range")
+                        .clicked()
+                    {
+                        picked_section = None;
+                        section_changed = true;
+                    }
+                    for (id, name) in &sections {
+                        if ui
+                            .selectable_label(picked_section == Some(*id), name)
+                            .clicked()
+                        {
+                            picked_section = Some(*id);
+                            section_changed = true;
+                        }
+                    }
+                });
+            if section_changed {
+                ui_state.checkpoint();
+                ui_state.project.auto_mix_settings.section = picked_section;
+                ui_state.project_changed();
+                actions.push(UiAction::ProjectChanged);
+            }
+
+            ui.label(theme::text_regular("Styles:", 11.5, theme::TEXT_SECONDARY));
+            for s in AutoMixStyle::ALL {
+                ui.label(theme::text_semibold(s.label(), 11.5, ACCENT_BLUE));
+            }
+        });
+    });
+
+    let (eff_start, eff_len) = ui_state
+        .project
+        .auto_mix_settings
+        .section
+        .and_then(|id| ui_state.project.sections.iter().find(|s| s.id == id))
+        .map_or(
+            (
+                ui_state.project.mix_settings.start_beat,
+                ui_state.project.mix_settings.length_beats,
+            ),
+            |s| (s.start_beat, s.length_beats),
+        );
+    let (seconds, range_valid, err) = assistant_time_window(&ui_state.project, eff_start, eff_len);
+    let lock_count = {
+        let m = ui_state.project.master_mix_locks;
+        usize::from(m.gain)
+            + usize::from(m.eq)
+            + usize::from(m.compression)
+            + usize::from(m.pan)
+            + ui_state
+                .project
+                .tracks
+                .iter()
+                .map(|t| {
+                    usize::from(t.mix_locks.gain)
+                        + usize::from(t.mix_locks.eq)
+                        + usize::from(t.mix_locks.compression)
+                        + usize::from(t.mix_locks.pan)
+                })
+                .sum::<usize>()
+    };
+    ui.horizontal(|ui| {
+        ui.label(theme::text_mono(
+            format!("Window: {seconds:.1} s · Protected Locks: {lock_count}"),
+            11.0,
+            if range_valid {
+                theme::TEXT_MUTED
+            } else {
+                theme::PLAYHEAD_RED
+            },
+        ));
+    });
+    if let Some(msg) = err {
+        ui.label(theme::text_regular(msg, 11.0, theme::PLAYHEAD_RED));
+    }
+
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui_state.auto_mix_pending_flag {
+            ui.spinner();
+            if theme::outline_button(ui, "Cancel", 28.0).clicked() {
+                actions.push(UiAction::CancelAutoMix);
+            }
+        } else if ui
+            .add_enabled_ui(range_valid, |ui| theme::primary_button(ui, "Generate Auto-Mix", 28.0))
+            .inner
+            .clicked()
+        {
+            actions.push(UiAction::GenerateAutoMix);
+        }
+        if ui_state.auto_mix_previewing_flag {
+            if theme::outline_button(ui, "Dry (Original)", 28.0).clicked() {
+                actions.push(UiAction::PreviewAutoMix { candidate: None });
+            }
+            if theme::outline_button(ui, "Stop Preview", 28.0).clicked() {
+                actions.push(UiAction::StopAutoMixPreview);
+            }
+        }
+    });
+
+    if !ui_state.auto_mix_message_text.is_empty() {
+        ui.add_space(4.0);
+        ui.label(theme::text_regular(
+            &ui_state.auto_mix_message_text,
+            11.5,
+            theme::TEXT_MUTED,
+        ));
+    }
+
+    if let Some(preview) = ui_state.auto_mix_preview_state.clone() {
+        ui.add_space(6.0);
+        ui.collapsing("Baseline Mix Metrics", |ui| {
+            show_mix_metrics_card(
+                ui,
+                &preview.baseline.master,
+                None,
+                preview.baseline.sample_rate,
+                "Before Auto-Mix",
+            );
+        });
+        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            for (idx, cand) in preview.candidates.iter().enumerate() {
+                egui::Frame::new()
+                    .fill(theme::SURFACE_WHITE)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(theme::text_bold(
+                                format!(
+                                    "{} · Score {:.0}/100 ({} changes)",
+                                    cand.style.label(),
+                                    cand.score.total,
+                                    cand.changes.len()
+                                ),
+                                12.0,
+                                theme::TEXT_PRIMARY,
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if theme::primary_button(ui, "Apply", 24.0).clicked() {
+                                        actions.push(UiAction::ApplyAutoMix { candidate: idx });
+                                    }
+                                    let is_previewing_this = ui_state.auto_mix_previewing_flag
+                                        && ui_state.auto_mix_preview_candidate == Some(idx);
+                                    if is_previewing_this {
+                                        if theme::active_pill_button(
+                                            ui,
+                                            "Stop Preview",
+                                            true,
+                                            24.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            actions.push(UiAction::StopAutoMixPreview);
+                                        }
+                                    } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                        actions.push(UiAction::PreviewAutoMix {
+                                            candidate: Some(idx),
+                                        });
+                                    }
+                                },
+                            );
+                        });
+                        ui.label(theme::text_mono(
+                            format!(
+                                "Headroom {:.0} · Masking {:.0} · Dynamics {:.0} · Phase {:.0} · Intent {:.0}",
+                                cand.score.headroom,
+                                cand.score.masking,
+                                cand.score.dynamics,
+                                cand.score.phase,
+                                cand.score.intent
+                            ),
+                            10.5,
+                            theme::TEXT_SECONDARY,
+                        ));
+                        for reason in &cand.reasons {
+                            ui.label(theme::text_regular(
+                                format!("• {reason}"),
+                                11.0,
+                                theme::TEXT_MUTED,
+                            ));
+                        }
+                        if !cand.sections.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(theme::text_regular(
+                                    "Sections:",
+                                    10.5,
+                                    theme::TEXT_MUTED,
+                                ));
+                                for sec in &cand.sections {
+                                    ui.label(theme::text_mono(
+                                        format!("{} ({:.0})", sec.name, sec.score.total),
+                                        10.5,
+                                        ACCENT_BLUE,
+                                    ));
+                                }
+                            });
+                        }
+                    });
+                ui.add_space(6.0);
+            }
+        });
+    }
+}
+
+fn show_master_locks_section(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    ui.collapsing("Master Chain Locks", |ui| {
+        let mut locks = ui_state.project.master_settings.locks;
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            changed |= ui.checkbox(&mut locks.gain, "Gain").changed();
+            changed |= ui.checkbox(&mut locks.eq, "EQ").changed();
+            changed |= ui.checkbox(&mut locks.compression, "Compression").changed();
+            changed |= ui.checkbox(&mut locks.saturation, "Saturation").changed();
+            changed |= ui.checkbox(&mut locks.stereo, "Stereo Width").changed();
+            changed |= ui.checkbox(&mut locks.limiter, "Limiter").changed();
+        });
+        if changed {
+            ui_state.checkpoint();
+            ui_state.project.master_settings.locks = locks;
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+        let mix_locks = ui_state.project.master_mix_locks;
+        if mix_locks.gain || mix_locks.eq || mix_locks.compression || mix_locks.pan {
+            ui.label(theme::text_regular(
+                "Note: Master Mix Locks in the Mix tab / Inspector also protect matching stages.",
+                10.5,
+                theme::TEXT_MUTED,
+            ));
+        }
+    });
+}
+
+fn show_master_assistant_tab(ui: &mut egui::Ui, ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    let locked_ui = ui_state.master_pending_flag || ui_state.master_previewing;
+    ui.add_enabled_ui(!locked_ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for t in MasterTarget::ALL {
+                let lbl = format!("{} ({:.0} LUFS)", t.label(), t.target_lufs());
+                if theme::active_pill_button(
+                    ui,
+                    &lbl,
+                    ui_state.project.master_settings.target == t,
+                    26.0,
+                )
+                .clicked()
+                {
+                    ui_state.checkpoint();
+                    ui_state.project.master_settings.target = t;
+                    ui_state.project_changed();
+                    actions.push(UiAction::ProjectChanged);
+                }
+            }
+        });
+        let mut settings = ui_state.project.master_settings.clone();
+        let mut changed = assistant_bar_range_row(
+            ui,
+            &ui_state.project,
+            &mut settings.start_beat,
+            &mut settings.length_beats,
+        );
+        ui.horizontal_wrapped(|ui| {
+            changed |= ui
+                .checkbox(&mut settings.saturation, "Harmonic Saturation")
+                .changed();
+            changed |= ui
+                .checkbox(&mut settings.stereo_control, "Stereo Width Control")
+                .changed();
+        });
+        if changed {
+            ui_state.checkpoint();
+            ui_state.project.master_settings = settings;
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+        show_master_locks_section(ui, ui_state, actions);
+    });
+
+    ui.add_space(6.0);
+    let (_, range_valid, _) = assistant_time_window(
+        &ui_state.project,
+        ui_state.project.master_settings.start_beat,
+        ui_state.project.master_settings.length_beats,
+    );
+    ui.horizontal_wrapped(|ui| {
+        if ui_state.master_pending_flag {
+            ui.spinner();
+            if theme::outline_button(ui, "Cancel", 28.0).clicked() {
+                actions.push(UiAction::CancelMaster);
+            }
+        } else {
+            if ui
+                .add_enabled_ui(range_valid, |ui| {
+                    theme::outline_button(ui, "Analyze Master", 28.0)
+                })
+                .inner
+                .clicked()
+            {
+                actions.push(UiAction::AnalyzeMaster);
+            }
+            if ui
+                .add_enabled_ui(range_valid, |ui| theme::primary_button(ui, "Auto-Master", 28.0))
+                .inner
+                .clicked()
+            {
+                actions.push(UiAction::GenerateAutoMaster);
+            }
+        }
+        if ui_state.master_previewing {
+            if theme::outline_button(ui, "Dry (Before)", 28.0).clicked() {
+                actions.push(UiAction::PreviewMaster {
+                    candidate: None,
+                    selected: Vec::new(),
+                });
+            }
+            if theme::outline_button(ui, "Stop Preview", 28.0).clicked() {
+                actions.push(UiAction::StopMasterPreview);
+            }
+        }
+        if ui_state.master_applied_flag && theme::outline_button(ui, "Reset Master", 28.0).clicked()
+        {
+            actions.push(UiAction::ResetMaster);
+        }
+        if !ui_state.master_message_text.is_empty() {
+            ui.label(theme::text_regular(
+                &ui_state.master_message_text,
+                11.5,
+                theme::TEXT_MUTED,
+            ));
+        }
+    });
+
+    if let Some(preview) = ui_state.master_preview_state.clone() {
+        ui.add_space(6.0);
+        show_mix_metrics_card(
+            ui,
+            &preview.baseline.metrics,
+            preview.baseline.estimated_true_peak_db,
+            MASTER_SAMPLE_RATE,
+            "Baseline (Before Master)",
+        );
+        for note in &preview.baseline.notes {
+            ui.label(theme::text_regular(note, 11.0, theme::TEXT_MUTED));
+        }
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            for (idx, cand) in preview.candidates.iter().enumerate() {
+                let selected_this = ui_state.master_selected_candidate == idx;
+                let border_color = if selected_this {
+                    ACCENT_BLUE
+                } else {
+                    theme::BORDER_SUBTLE
+                };
+                egui::Frame::new()
+                    .fill(theme::SURFACE_WHITE)
+                    .stroke(Stroke::new(1.0_f32, border_color))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let hdr = format!(
+                                "{} · Score {:.0}/100 (Target {:.0} LUFS)",
+                                cand.target.label(),
+                                cand.score,
+                                cand.target.target_lufs()
+                            );
+                            if ui
+                                .selectable_label(
+                                    selected_this,
+                                    theme::text_bold(hdr, 12.0, theme::TEXT_PRIMARY),
+                                )
+                                .clicked()
+                            {
+                                ui_state.master_selected_candidate = idx;
+                                ui_state.master_selected_changes =
+                                    (0..cand.changes.len()).collect();
+                            }
+                            if ui_state.master_previewing && selected_this {
+                                if theme::active_pill_button(ui, "Stop Preview", true, 24.0)
+                                    .clicked()
+                                {
+                                    actions.push(UiAction::StopMasterPreview);
+                                }
+                            } else if theme::outline_button(ui, "Preview", 24.0).clicked() {
+                                if !selected_this {
+                                    ui_state.master_selected_candidate = idx;
+                                    ui_state.master_selected_changes =
+                                        (0..cand.changes.len()).collect();
+                                }
+                                actions.push(UiAction::PreviewMaster {
+                                    candidate: Some(idx),
+                                    selected: ui_state
+                                        .master_selected_changes
+                                        .iter()
+                                        .copied()
+                                        .collect(),
+                                });
+                            }
+                            if theme::primary_button(ui, "Apply Selected", 24.0).clicked() {
+                                if !selected_this {
+                                    ui_state.master_selected_candidate = idx;
+                                    ui_state.master_selected_changes =
+                                        (0..cand.changes.len()).collect();
+                                }
+                                actions.push(UiAction::ApplyMaster {
+                                    candidate: idx,
+                                    selected: ui_state
+                                        .master_selected_changes
+                                        .iter()
+                                        .copied()
+                                        .collect(),
+                                });
+                            }
+                            if theme::outline_button(ui, "Auto-Apply All", 24.0).clicked() {
+                                actions.push(UiAction::ApplyAutoMaster { candidate: idx });
+                            }
+                        });
+
+                        if selected_this {
+                            ui.add_space(4.0);
+                            show_mix_metrics_card(
+                                ui,
+                                &cand.report.metrics,
+                                cand.report.estimated_true_peak_db,
+                                cand.report.sample_rate,
+                                "Projected Master Output",
+                            );
+                            for reason in &cand.reasons {
+                                ui.label(theme::text_regular(
+                                    format!("• {reason}"),
+                                    11.0,
+                                    theme::TEXT_MUTED,
+                                ));
+                            }
+                            for note in &cand.report.notes {
+                                ui.label(theme::text_regular(note, 10.5, ACCENT_GREEN));
+                            }
+                            if !cand.changes.is_empty() {
+                                ui.add_space(4.0);
+                                ui.indent(("master_cand_changes", idx), |ui| {
+                                    for (change_idx, ch) in cand.changes.iter().enumerate() {
+                                        let is_locked = ch.change.locked(&ui_state.project);
+                                        let mut checked = !is_locked
+                                            && ui_state
+                                                .master_selected_changes
+                                                .contains(&change_idx);
+                                        ui.horizontal(|ui| {
+                                            if ui
+                                                .add_enabled(
+                                                    !is_locked,
+                                                    egui::Checkbox::new(
+                                                        &mut checked,
+                                                        format!("{} — {}", ch.title, ch.reason),
+                                                    ),
+                                                )
+                                                .changed()
+                                            {
+                                                if checked {
+                                                    ui_state
+                                                        .master_selected_changes
+                                                        .insert(change_idx);
+                                                } else {
+                                                    ui_state
+                                                        .master_selected_changes
+                                                        .remove(&change_idx);
+                                                }
+                                            }
+                                            if is_locked {
+                                                ui.label(theme::text_semibold(
+                                                    "Locked",
+                                                    10.5,
+                                                    ACCENT_AMBER,
+                                                ));
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                        }
+                    });
+                ui.add_space(6.0);
+            }
+        });
     }
 }
 
