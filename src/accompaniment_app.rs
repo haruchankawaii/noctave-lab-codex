@@ -32,14 +32,21 @@ impl App {
             || self.transcription.view.status.busy()
     }
 
-    pub(super) fn generate_accompaniment(&mut self, section: Option<Uuid>) {
+    pub(super) fn generate_accompaniment(
+        &mut self,
+        section: Option<Uuid>,
+        include_counterpoint: bool,
+    ) {
         if self.accompaniment_busy() {
             self.message =
                 "Finish recording or the active operation before generating accompaniment".into();
             return;
         }
         let project = self.ui.project.clone();
-        let settings = accompaniment::AccompanimentSettings { section };
+        let settings = accompaniment::AccompanimentSettings {
+            section,
+            include_counterpoint,
+        };
         self.stop_idea_preview(true);
         // All composition engines already share this gate. A request identity
         // prevents a cancelled harmony/accompaniment job from publishing late.
@@ -370,7 +377,7 @@ mod tests {
         fixture(&mut app);
         let section = app.ui.project.sections[0].id;
         let before = serde_json::to_vec(&app.ui.project).unwrap();
-        app.generate_accompaniment(Some(section));
+        app.generate_accompaniment(Some(section), false);
         assert!(app.ui.accompaniment_pending());
         let deadline = Instant::now() + Duration::from_secs(5);
         while app.harmony_jobs.pending() {

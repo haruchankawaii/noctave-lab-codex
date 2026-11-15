@@ -485,7 +485,10 @@ pub enum UiAction {
     ApplyMix { selected: Vec<usize> },
     ResetMix,
     GenerateBass,
-    GenerateAccompaniment { section: Option<Uuid> },
+    GenerateAccompaniment {
+        section: Option<Uuid>,
+        include_counterpoint: bool,
+    },
     CancelAccompaniment,
     PreviewAccompaniment,
     ApplyAccompaniment,
@@ -786,6 +789,8 @@ pub struct DawUi {
     pub transcription_dialog: TranscriptionDialogState,
     pub export_quality_setting: RenderQuality,
     pub export_format_setting: ExportFormat,
+    pub song_include_counterpoint: bool,
+    pub song_curve_edit_tension: bool,
 
     // AI / Assistant states synced with backend *_app.rs
     pub harmony_pending: bool,
@@ -924,6 +929,8 @@ impl DawUi {
             transcription_dialog: TranscriptionDialogState::default(),
             export_quality_setting: RenderQuality::HighQuality,
             export_format_setting: ExportFormat::Wav,
+            song_include_counterpoint: false,
+            song_curve_edit_tension: false,
             harmony_pending: false,
             harmony_preview_state: None,
             harmony_message: String::new(),

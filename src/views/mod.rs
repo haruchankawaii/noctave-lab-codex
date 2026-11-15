@@ -1055,6 +1055,7 @@ pub fn effect_icon(kind: EffectKind) -> &'static str {
         EffectKind::Gain => icons::FADERS,
         EffectKind::StereoWidth => icons::ARROWS_OUT_LINE_HORIZONTAL,
         EffectKind::GuitarFocus => icons::GUITAR,
+        EffectKind::GuitarAmpCab => icons::SPEAKER_HIFI,
         EffectKind::GuitarDenoise => icons::SPARKLE,
         EffectKind::PitchShift => icons::ARROWS_DOWN_UP,
         EffectKind::Vst3 => icons::PLUG,
@@ -2485,5 +2486,98 @@ mod tests {
                 .any(|a| matches!(a, UiAction::ClearReferenceTrack { for_master: true })),
             "clicking Clear in Master should emit ClearReferenceTrack {{ for_master: true }}"
         );
+    }
+
+    #[test]
+    fn slice9_song_curve_editor_counterpoint_auto_modal_and_amp_cab_render_cleanly() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+        ui.workspace = WorkspaceTab::Arrange;
+        ui.show_library = false;
+        ui.show_inspector = false;
+        ui.show_bottom_dock = true;
+        ui.bottom_height = 420.0;
+
+        let tid = ui.project.add_track(crate::model::TrackKind::Midi);
+        ui.project
+            .find_track_mut(tid)
+            .unwrap()
+            .effects
+            .push(crate::effects::AudioEffect::new(
+                crate::effects::EffectKind::GuitarAmpCab,
+            ));
+        ui.selected_track = Some(tid);
+        ui.selected_mixer_node = Some(crate::routing::MixerNode::Track(tid));
+
+        let mut sec_a = crate::model::SongSection::new("Verse", 0.0, 8.0);
+        sec_a.design.energy = 0.3;
+        let mut sec_b = crate::model::SongSection::new("Chorus", 8.0, 8.0);
+        sec_b.design.energy = 0.85;
+        ui.selected_section = Some(sec_b.id);
+        ui.project.sections.push(sec_a);
+        ui.project.sections.push(sec_b);
+
+        // 1) Harmony tab: Auto Key default true, Auto Modal checkbox toggles cleanly.
+        ui.bottom_tab = BottomTab::Harmony;
+        ui.project.harmony_generation.auto_key = true;
+        ui.project.harmony_generation.auto_modal = false;
+        let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, harm_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let auto_modal_pos = find_rendered_text(&harm_out, "Auto Modal")
+            .0
+            .expect("Auto Modal checkbox should render in Harmony tab");
+        let _ = click_at(&ctx, &mut ui, &audio, auto_modal_pos);
+        assert!(
+            ui.project.harmony_generation.auto_modal,
+            "clicking Auto Modal should enable modal center scanning"
+        );
+
+        // 2) Song tab: Counterpoint checkbox + Structure Curves + Generate Backing action.
+        ui.bottom_tab = BottomTab::Song;
+        let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, song_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        assert!(
+            find_rendered_text(&song_out, "Structure Curves:").0.is_some(),
+            "Structure Curves overview header should render in Song tab"
+        );
+        let tension_pill = find_rendered_text(&song_out, "Tension")
+            .0
+            .expect("Tension curve pill should render in Song tab");
+        let _ = click_at(&ctx, &mut ui, &audio, tension_pill);
+        assert!(ui.song_curve_edit_tension);
+
+        let cp_pos = find_rendered_text(&song_out, "Counterpoint")
+            .0
+            .expect("Counterpoint checkbox should render in Song tab");
+        let _ = click_at(&ctx, &mut ui, &audio, cp_pos);
+        assert!(ui.song_include_counterpoint);
+
+        let (_, song_out2) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let gen_pos = find_rendered_text(&song_out2, "Generate Backing")
+            .0
+            .expect("Generate Backing button should render in Song tab");
+        let gen_actions = click_at(&ctx, &mut ui, &audio, gen_pos);
+        assert!(
+            gen_actions.iter().any(|a| matches!(
+                a,
+                UiAction::GenerateAccompaniment {
+                    include_counterpoint: true,
+                    ..
+                }
+            )),
+            "clicking Generate Backing with Counterpoint enabled should emit GenerateAccompaniment {{ include_counterpoint: true }}"
+        );
+
+        // 3) Effects tab: GuitarAmpCab renders cabinet pills and knobs cleanly.
+        ui.bottom_tab = BottomTab::Efek;
+        let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, fx_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        for expected in ["1x12 Combo", "4x12 Stack", "Gain", "CabDark"] {
+            assert!(
+                find_rendered_text(&fx_out, expected).0.is_some(),
+                "expected '{expected}' in GuitarAmpCab card"
+            );
+        }
     }
 }

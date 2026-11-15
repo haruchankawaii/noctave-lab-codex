@@ -50,6 +50,31 @@ impl PitchQuality {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CabType {
+    #[default]
+    Combo1x12,
+    Stack4x12,
+    Open2x12,
+    Vintage1x15,
+}
+impl CabType {
+    pub const ALL: [Self; 4] = [
+        Self::Combo1x12,
+        Self::Stack4x12,
+        Self::Open2x12,
+        Self::Vintage1x15,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Combo1x12 => "1x12 Combo",
+            Self::Stack4x12 => "4x12 Stack",
+            Self::Open2x12 => "2x12 Open",
+            Self::Vintage1x15 => "1x15 Vintage",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EffectKind {
     Eq,
@@ -66,13 +91,14 @@ pub enum EffectKind {
     Gain,
     StereoWidth,
     GuitarFocus,
+    GuitarAmpCab,
     GuitarDenoise,
     PitchShift,
     /// Created from a selected plug-in, never from the native factory list.
     Vst3,
 }
 impl EffectKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Eq,
         Self::Reverb,
         Self::Delay,
@@ -87,6 +113,7 @@ impl EffectKind {
         Self::Gain,
         Self::StereoWidth,
         Self::GuitarFocus,
+        Self::GuitarAmpCab,
         Self::GuitarDenoise,
         Self::PitchShift,
     ];
@@ -106,6 +133,7 @@ impl EffectKind {
             Self::Gain => "Utility Gain",
             Self::StereoWidth => "Stereo Width",
             Self::GuitarFocus => "Guitar Focus",
+            Self::GuitarAmpCab => "Guitar Amp & Cab",
             Self::GuitarDenoise => "Guitar Denoise",
             Self::PitchShift => "Pitch Shift",
             Self::Vst3 => "VST3 effect",
@@ -123,6 +151,7 @@ impl EffectKind {
             | Self::Fuzz
             | Self::SuperThin
             | Self::GuitarFocus
+            | Self::GuitarAmpCab
             | Self::GuitarDenoise
             | Self::PitchShift => "Guitar & Drive",
         }
@@ -236,6 +265,18 @@ pub enum EffectSettings {
         input_trim_db: f32,
         mix: f32,
     },
+    GuitarAmpCab {
+        #[serde(default)]
+        cabinet: CabType,
+        gain_db: f32,
+        bass_db: f32,
+        mid_db: f32,
+        treble_db: f32,
+        presence_db: f32,
+        cab_darken: f32,
+        output_db: f32,
+        mix: f32,
+    },
     GuitarDenoise {
         noise_floor_db: f32,
         reduction_db: f32,
@@ -277,6 +318,7 @@ impl EffectSettings {
             Self::Gain { .. } => EffectKind::Gain,
             Self::StereoWidth { .. } => EffectKind::StereoWidth,
             Self::GuitarFocus { .. } => EffectKind::GuitarFocus,
+            Self::GuitarAmpCab { .. } => EffectKind::GuitarAmpCab,
             Self::GuitarDenoise { .. } => EffectKind::GuitarDenoise,
             Self::PitchShift { .. } => EffectKind::PitchShift,
         }
@@ -428,6 +470,17 @@ impl EffectSettings {
                 body_db: -4.0,
                 definition: 0.45,
                 input_trim_db: -6.0,
+                mix: 1.0,
+            },
+            EffectKind::GuitarAmpCab => Self::GuitarAmpCab {
+                cabinet: CabType::Combo1x12,
+                gain_db: 11.0,
+                bass_db: 0.5,
+                mid_db: 1.5,
+                treble_db: 1.0,
+                presence_db: 1.5,
+                cab_darken: 0.35,
+                output_db: -2.0,
                 mix: 1.0,
             },
             EffectKind::GuitarDenoise => Self::GuitarDenoise {
@@ -597,6 +650,26 @@ impl EffectSettings {
                     && range(*body_db, -9.0, 3.0)
                     && range(*definition, 0.0, 1.0)
                     && range(*input_trim_db, -18.0, 6.0)
+                    && range(*mix, 0.0, 1.0)
+            }
+            Self::GuitarAmpCab {
+                gain_db,
+                bass_db,
+                mid_db,
+                treble_db,
+                presence_db,
+                cab_darken,
+                output_db,
+                mix,
+                ..
+            } => {
+                range(*gain_db, 0.0, 42.0)
+                    && range(*bass_db, -12.0, 12.0)
+                    && range(*mid_db, -12.0, 12.0)
+                    && range(*treble_db, -12.0, 12.0)
+                    && range(*presence_db, -6.0, 12.0)
+                    && range(*cab_darken, 0.0, 1.0)
+                    && range(*output_db, -24.0, 12.0)
                     && range(*mix, 0.0, 1.0)
             }
             Self::GuitarDenoise {

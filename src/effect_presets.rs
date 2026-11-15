@@ -1,5 +1,5 @@
 //! Original factory voicings, saved as ordinary editable effect settings.
-use super::{EffectKind, EffectPreset, EffectSettings, EqFilter, PitchQuality};
+use super::{CabType, EffectKind, EffectPreset, EffectSettings, EqFilter, PitchQuality};
 
 fn preset(
     name: &'static str,
@@ -37,6 +37,88 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                 "Utility",
                 "Keep the original stereo image.",
                 S::StereoWidth { width: 1.0 },
+            ),
+        ],
+        EffectKind::GuitarAmpCab => vec![
+            preset(
+                "Warm Studio Combo",
+                "Post rock",
+                "Class-AB 1x12 open studio combo with smooth midrange bloom and gentle top roll-off.",
+                S::GuitarAmpCab {
+                    cabinet: CabType::Combo1x12,
+                    gain_db: 11.0,
+                    bass_db: 0.5,
+                    mid_db: 1.5,
+                    treble_db: 1.0,
+                    presence_db: 1.5,
+                    cab_darken: 0.35,
+                    output_db: -2.0,
+                    mix: 1.0,
+                },
+            ),
+            preset(
+                "High-Gain Stack",
+                "Modern metal",
+                "Saturated multi-stage preamp into a tight 4x12 closed-back cabinet.",
+                S::GuitarAmpCab {
+                    cabinet: CabType::Stack4x12,
+                    gain_db: 28.0,
+                    bass_db: 1.5,
+                    mid_db: -2.0,
+                    treble_db: 3.0,
+                    presence_db: 3.5,
+                    cab_darken: 0.28,
+                    output_db: -7.5,
+                    mix: 1.0,
+                },
+            ),
+            preset(
+                "Tight Precision Cab",
+                "Djent",
+                "Controlled low end and percussive upper-mid bark through a damped 4x12 enclosure.",
+                S::GuitarAmpCab {
+                    cabinet: CabType::Stack4x12,
+                    gain_db: 24.0,
+                    bass_db: -2.5,
+                    mid_db: 2.5,
+                    treble_db: 3.5,
+                    presence_db: 4.5,
+                    cab_darken: 0.22,
+                    output_db: -6.5,
+                    mix: 1.0,
+                },
+            ),
+            preset(
+                "Wide Wash Clean",
+                "Shoegaze",
+                "Lush vintage 1x15 headroom voicing designed to take dense reverb and fuzz ahead of the cab.",
+                S::GuitarAmpCab {
+                    cabinet: CabType::Vintage1x15,
+                    gain_db: 7.5,
+                    bass_db: 2.0,
+                    mid_db: -1.0,
+                    treble_db: 1.5,
+                    presence_db: 0.5,
+                    cab_darken: 0.52,
+                    output_db: -1.0,
+                    mix: 1.0,
+                },
+            ),
+            preset(
+                "British Open Crunch",
+                "Rock / Indie",
+                "Punchy 2x12 open-back breakup with articulate chord separation.",
+                S::GuitarAmpCab {
+                    cabinet: CabType::Open2x12,
+                    gain_db: 18.0,
+                    bass_db: 0.0,
+                    mid_db: 2.0,
+                    treble_db: 2.0,
+                    presence_db: 2.5,
+                    cab_darken: 0.30,
+                    output_db: -4.5,
+                    mix: 1.0,
+                },
             ),
         ],
         EffectKind::PitchShift => vec![
@@ -868,6 +950,7 @@ mod tests {
             EffectKind::Overdrive,
             EffectKind::Fuzz,
             EffectKind::SuperThin,
+            EffectKind::GuitarAmpCab,
         ] {
             let presets = factory(kind);
             for genre in ["Modern metal", "Djent", "Shoegaze", "Post rock"] {

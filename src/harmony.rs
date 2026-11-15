@@ -79,6 +79,8 @@ pub struct HarmonySettings {
     pub root: u8,
     pub tonal_mode: TonalMode,
     pub auto_key: bool,
+    #[serde(default)]
+    pub auto_modal: bool,
     pub genre: HarmonyGenre,
     pub mood: HarmonyMood,
     pub complexity: f32,
@@ -98,6 +100,7 @@ impl Default for HarmonySettings {
             root: 0,
             tonal_mode: TonalMode::Major,
             auto_key: true,
+            auto_modal: false,
             genre: HarmonyGenre::PostRock,
             mood: HarmonyMood::Neutral,
             complexity: 0.45,
@@ -745,15 +748,30 @@ fn role_weight(role: IdeaRole) -> f64 {
 fn tonal_score(key: &TonalCenter, layers: &[Layer]) -> f32 {
     let mut total = 0.0;
     let mut fit = 0.0;
+    let mut char_weight = 0.0;
     let third = key.mode.intervals()[2];
+    let modal_characteristic = match key.mode {
+        TonalMode::Dorian => Some(9),
+        TonalMode::Mixolydian => Some(10),
+        TonalMode::Lydian => Some(6),
+        TonalMode::Major | TonalMode::Minor => None,
+    };
     for layer in layers {
         for note in &layer.notes {
             let weight = (note.end - note.start) * note.weight * role_weight(layer.kind);
             let delta = (note.pitch % 12 + 12 - key.root) % 12;
+            let tonic_anchor = delta == 0 && (note.start <= 0.5 || layer.kind == IdeaRole::Bass);
+            if modal_characteristic == Some(delta) {
+                char_weight += weight;
+            }
             let support = if !scale_contains(key, note.pitch % 12) {
                 0.08
+            } else if tonic_anchor {
+                1.08
             } else if delta == 0 {
                 1.0
+            } else if modal_characteristic == Some(delta) {
+                0.95
             } else if delta == third || delta == 7 {
                 0.93
             } else {
@@ -766,7 +784,16 @@ fn tonal_score(key: &TonalCenter, layers: &[Layer]) -> f32 {
     if total <= EPS {
         0.0
     } else {
-        (fit / total).clamp(0.0, 1.0) as f32
+        let mut score = fit / total;
+        if modal_characteristic.is_some() {
+            if char_weight >= total * 0.05 {
+                score += 0.015;
+            } else {
+                // Avoid preferring a modal label over Major/Minor on ambiguous pentatonics.
+                score -= 0.025;
+            }
+        }
+        score.clamp(0.0, 1.0) as f32
     }
 }
 fn roman(root: u8, quality: ChordQuality, key: &TonalCenter) -> String {
@@ -1671,9 +1698,14 @@ pub fn generate_cancellable(
     if settings.mode == HarmonyMode::Discover && layers.is_empty() {
         return Err("Discover harmony needs an analyzed pitched Idea take or explicitly selected MIDI reference in this range".into());
     }
+    let modes: &[TonalMode] = if settings.auto_modal {
+        TonalMode::ALL
+    } else {
+        &[TonalMode::Major, TonalMode::Minor]
+    };
     let mut tonal_centers = Vec::new();
     for root in 0..12 {
-        for mode in [TonalMode::Major, TonalMode::Minor] {
+        for &mode in modes {
             cancelled(cancel)?;
             let mut key = TonalCenter {
                 root,
@@ -2255,6 +2287,117 @@ mod tests {
                 TonalMode::Major | TonalMode::Minor
             )));
         }
+    }
+
+    #[test]
+    fn auto_modal_detects_dorian_mixolydian_and_lydian_centers_while_preserving_default_24() {
+        let project_dorian = {
+            let mut p = Project::new();
+            let melody = p.add_track(TrackKind::Midi);
+            // D Dorian: strong D bass/tonic anchor + F (b3) + C (b7) + B (natural 6th!)
+            p.find_track_mut(melody).unwrap().clips.push(Clip::midi(
+                "D Dorian",
+                0.0,
+                8.0,
+                vec![
+                    Note {
+                        pitch: 50,
+                        start_beat: 0.0,
+                        length_beats: 2.0,
+                        velocity: 0.9,
+                        string_position: None,
+                    },
+                    note(62, 0.0, 1.0),
+                    note(65, 1.0, 1.0),
+                    note(71, 2.0, 2.0), // B4: characteristic natural 6th above D!
+                    note(69, 4.0, 1.0),
+                    note(72, 5.0, 1.0),
+                    note(62, 6.0, 2.0),
+                ],
+            ));
+            let clip_id = p.find_track(melody).unwrap().clips[0].id;
+            (p, clip_id)
+        };
+        let (p, clip_id) = project_dorian;
+        let preview = generate(
+            &p,
+            &HarmonySettings {
+                mode: HarmonyMode::Discover,
+                source_ids: vec![clip_id],
+                auto_key: true,
+                auto_modal: true,
+                length_beats: 8.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(preview.tonal_centers.len(), 60);
+        assert_eq!(preview.tonal_centers[0].root, 2);
+        assert_eq!(preview.tonal_centers[0].mode, TonalMode::Dorian);
+
+        // Mixolydian: G tonic + B + F natural (b7)
+        let mut p_mixo = Project::new();
+        let mixo_track = p_mixo.add_track(TrackKind::Midi);
+        p_mixo.find_track_mut(mixo_track).unwrap().clips.push(Clip::midi(
+            "G Mixo",
+            0.0,
+            8.0,
+            vec![
+                note(43, 0.0, 2.0), // G2 tonic anchor
+                note(67, 0.0, 1.0),
+                note(71, 1.0, 1.0),
+                note(77, 2.0, 2.0), // F5: Mixolydian b7 above G!
+                note(74, 4.0, 2.0),
+                note(67, 6.0, 2.0),
+            ],
+        ));
+        let mixo_id = p_mixo.find_track(mixo_track).unwrap().clips[0].id;
+        let mixo_preview = generate(
+            &p_mixo,
+            &HarmonySettings {
+                mode: HarmonyMode::Discover,
+                source_ids: vec![mixo_id],
+                auto_key: true,
+                auto_modal: true,
+                length_beats: 8.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(mixo_preview.tonal_centers[0].root, 7);
+        assert_eq!(mixo_preview.tonal_centers[0].mode, TonalMode::Mixolydian);
+
+        // Lydian: F tonic + A + B natural (#4)
+        let mut p_lyd = Project::new();
+        let lyd_track = p_lyd.add_track(TrackKind::Midi);
+        p_lyd.find_track_mut(lyd_track).unwrap().clips.push(Clip::midi(
+            "F Lydian",
+            0.0,
+            8.0,
+            vec![
+                note(41, 0.0, 2.0), // F2 tonic anchor
+                note(65, 0.0, 1.0),
+                note(69, 1.0, 1.0),
+                note(71, 2.0, 2.0), // B4: Lydian #4 above F!
+                note(72, 4.0, 2.0),
+                note(65, 6.0, 2.0),
+            ],
+        ));
+        let lyd_id = p_lyd.find_track(lyd_track).unwrap().clips[0].id;
+        let lyd_preview = generate(
+            &p_lyd,
+            &HarmonySettings {
+                mode: HarmonyMode::Discover,
+                source_ids: vec![lyd_id],
+                auto_key: true,
+                auto_modal: true,
+                length_beats: 8.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(lyd_preview.tonal_centers[0].root, 5);
+        assert_eq!(lyd_preview.tonal_centers[0].mode, TonalMode::Lydian);
     }
     #[test]
     fn math_rock_generation_follows_real_edges_and_reproducible_style_voicings() {

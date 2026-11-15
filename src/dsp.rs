@@ -1,9 +1,9 @@
 //! Native stereo effects, with all storage prepared outside `process`.
 //!
 //! EQ coefficients follow the RBJ Audio EQ Cookbook published by W3C:
-//! https://www.w3.org/TR/audio-eq-cookbook/. The limiter bounds sample peaks;
-//! it is not a lookahead, true-peak or loudness processor.
-use crate::effects::{AudioEffect, EffectSettings, EqBand, EqFilter, MAX_EFFECTS};
+//! https://www.w3.org/TR/audio-eq-cookbook/. The limiter supports both
+//! sample-peak bounding and 4x oversampled intersample true-peak limiting.
+use crate::effects::{AudioEffect, CabType, EffectSettings, EqBand, EqFilter, MAX_EFFECTS};
 use std::f64::consts::TAU;
 use uuid::Uuid;
 
@@ -146,6 +146,7 @@ enum Processor {
     PitchShift(Box<crate::pitch_shift::PitchShift>),
     GuitarDenoise(Box<crate::guitar_denoise::GuitarDenoise>),
     GuitarFocus(Box<crate::guitar_focus::GuitarFocus>),
+    GuitarAmpCab(Box<GuitarAmpCab>),
     Eq(Box<Equalizer>),
     Reverb(Box<Reverb>),
     Delay(Delay),
@@ -175,6 +176,9 @@ impl Processor {
             }
             EffectSettings::GuitarFocus { .. } => {
                 Self::GuitarFocus(Box::new(crate::guitar_focus::GuitarFocus::new(rate)))
+            }
+            EffectSettings::GuitarAmpCab { .. } => {
+                Self::GuitarAmpCab(Box::new(GuitarAmpCab::new(rate)))
             }
             EffectSettings::Eq { .. } => Self::Eq(Box::new(Equalizer::new())),
             EffectSettings::Reverb { .. } => Self::Reverb(Box::new(Reverb::new(rate))),
@@ -212,6 +216,9 @@ impl Processor {
                 processor.update(settings, rate)
             }
             (Self::GuitarFocus(processor), EffectSettings::GuitarFocus { .. }) => {
+                processor.update(settings, rate)
+            }
+            (Self::GuitarAmpCab(processor), EffectSettings::GuitarAmpCab { .. }) => {
                 processor.update(settings, rate)
             }
             (Self::Eq(eq), EffectSettings::Eq { bands }) => eq.update(bands, rate),
@@ -300,6 +307,7 @@ impl Processor {
             Self::PitchShift(processor) => processor.process(frames),
             Self::GuitarDenoise(processor) => processor.process(frames),
             Self::GuitarFocus(processor) => processor.process(frames),
+            Self::GuitarAmpCab(processor) => processor.process(frames),
             Self::Eq(processor) => processor.process(frames),
             Self::Reverb(processor) => processor.process(frames),
             Self::Delay(processor) => processor.process(frames),
@@ -331,6 +339,7 @@ impl Processor {
             Self::PitchShift(processor) => processor.reset(),
             Self::GuitarDenoise(processor) => processor.reset(),
             Self::GuitarFocus(processor) => processor.reset(),
+            Self::GuitarAmpCab(processor) => processor.reset(),
             Self::Eq(processor) => processor.reset(),
             Self::Reverb(processor) => processor.reset(),
             Self::Delay(processor) => {
@@ -359,6 +368,7 @@ impl Processor {
             Self::PitchShift(processor) => processor.tail_seconds(rate),
             Self::GuitarDenoise(processor) => processor.tail_seconds(rate),
             Self::GuitarFocus(processor) => processor.tail_seconds(rate),
+            Self::GuitarAmpCab(processor) => processor.tail_seconds(rate),
             Self::Eq(eq) => eq
                 .bands
                 .iter()
@@ -405,6 +415,7 @@ impl Processor {
             {
                 GUITAR_LATENCY_FRAMES
             }
+            Self::GuitarAmpCab(processor) if processor.mix.audible() => GUITAR_LATENCY_FRAMES,
             _ => 0,
         }
     }
@@ -1459,6 +1470,225 @@ impl GuitarProcessor {
             .map(|filter| filter.coefficients.tail_seconds(rate))
             .fold(0.0_f64, f64::max);
         filter_tail + (GUITAR_FIR_TAPS - 1) as f64 * 2.0 / (4.0 * rate.max(1) as f64)
+    }
+}
+
+const AMP_CAB_IR_TAPS: usize = 32;
+
+struct GuitarAmpCab {
+    oversampling: [GuitarOversampler; 2],
+    input_hpf: GuitarFilter,
+    dc_cut: GuitarFilter,
+    tone_bass: GuitarFilter,
+    tone_mid: GuitarFilter,
+    tone_treble: GuitarFilter,
+    tone_presence: GuitarFilter,
+    cab_res: GuitarFilter,
+    cab_lpf: [GuitarFilter; 2],
+    cab_ir: [f32; AMP_CAB_IR_TAPS],
+    cab_delay: [[f32; AMP_CAB_IR_TAPS]; 2],
+    cab_write: usize,
+    dry_history: [[f32; 2]; GUITAR_LATENCY_FRAMES],
+    dry_write: usize,
+    pre_gain: SmoothedValue,
+    output: SmoothedValue,
+    mix: SmoothedValue,
+}
+
+impl GuitarAmpCab {
+    fn new(rate: u32) -> Self {
+        Self {
+            oversampling: std::array::from_fn(|_| GuitarOversampler::new()),
+            input_hpf: GuitarFilter::new(),
+            dc_cut: GuitarFilter::new(),
+            tone_bass: GuitarFilter::new(),
+            tone_mid: GuitarFilter::new(),
+            tone_treble: GuitarFilter::new(),
+            tone_presence: GuitarFilter::new(),
+            cab_res: GuitarFilter::new(),
+            cab_lpf: [GuitarFilter::new(), GuitarFilter::new()],
+            cab_ir: [0.0; AMP_CAB_IR_TAPS],
+            cab_delay: [[0.0; AMP_CAB_IR_TAPS]; 2],
+            cab_write: 0,
+            dry_history: [[0.0; 2]; GUITAR_LATENCY_FRAMES],
+            dry_write: 0,
+            pre_gain: SmoothedValue::new(rate),
+            output: SmoothedValue::new(rate),
+            mix: SmoothedValue::new(rate),
+        }
+    }
+
+    fn update(&mut self, settings: &EffectSettings, rate: u32) {
+        let EffectSettings::GuitarAmpCab {
+            cabinet,
+            gain_db,
+            bass_db,
+            mid_db,
+            treble_db,
+            presence_db,
+            cab_darken,
+            output_db,
+            mix,
+        } = settings
+        else {
+            return;
+        };
+        let gain = clamp(*gain_db, 0.0, 42.0, 11.0);
+        let bass = clamp(*bass_db, -12.0, 12.0, 0.5);
+        let mid = clamp(*mid_db, -12.0, 12.0, 1.5);
+        let treble = clamp(*treble_db, -12.0, 12.0, 1.0);
+        let presence = clamp(*presence_db, -6.0, 12.0, 1.5);
+        let dark = clamp(*cab_darken, 0.0, 1.0, 0.35);
+        let out = clamp(*output_db, -24.0, 12.0, -2.0);
+        let mx = clamp(*mix, 0.0, 1.0, 1.0);
+
+        self.pre_gain.set(db_gain(gain));
+        self.output.set(db_gain(out));
+        self.mix.set(mx);
+
+        let (hpf_hz, res_hz, res_db, refl_idx, refl_gain, refl2_idx, refl2_gain, decay) =
+            match cabinet {
+                CabType::Combo1x12 => (95.0, 145.0, 2.2, 5, 0.16, 11, -0.09, 0.80_f32),
+                CabType::Stack4x12 => (75.0, 112.0, 3.2, 7, 0.22, 15, 0.11, 0.84_f32),
+                CabType::Open2x12 => (88.0, 170.0, 1.8, 4, -0.18, 9, 0.12, 0.78_f32),
+                CabType::Vintage1x15 => (60.0, 92.0, 3.0, 8, 0.20, 17, -0.10, 0.86_f32),
+            };
+        self.input_hpf.set(EqFilter::HighPass, hpf_hz, 0.0, 0.707, rate);
+        self.dc_cut.set(EqFilter::HighPass, 20.0, 0.0, 0.707, rate);
+        self.tone_bass.set(EqFilter::LowShelf, 125.0, bass, 0.707, rate);
+        self.tone_mid.set(EqFilter::Bell, 700.0, mid, 0.85, rate);
+        self.tone_treble.set(EqFilter::HighShelf, 2600.0, treble, 0.707, rate);
+        self.tone_presence
+            .set(EqFilter::HighShelf, 4600.0, presence, 0.80, rate);
+        self.cab_res.set(EqFilter::Bell, res_hz, res_db, 1.35, rate);
+        let lpf_hz = (5400.0 - dark * 2800.0).clamp(1800.0, 6200.0);
+        self.cab_lpf[0].set(EqFilter::LowPass, lpf_hz, 0.0, 0.5411961, rate);
+        self.cab_lpf[1].set(EqFilter::LowPass, lpf_hz, 0.0, 1.306563, rate);
+
+        let mut ir = [0.0_f32; AMP_CAB_IR_TAPS];
+        ir[0] = 1.0;
+        ir[1] = 0.24 - dark * 0.12;
+        ir[refl_idx] += refl_gain;
+        ir[refl2_idx] += refl2_gain;
+        let mut amp_tail = 0.14 * (1.0 - dark * 0.45);
+        for (tap_i, slot) in ir.iter_mut().enumerate().skip(2) {
+            let phase = if tap_i % 3 == 0 { -0.5 } else { 0.65 };
+            *slot += amp_tail * phase;
+            amp_tail *= decay;
+        }
+        let l1 = ir.iter().map(|v| v.abs()).sum::<f32>().max(1e-4);
+        let scale = 1.0 / l1;
+        for (dst, src) in self.cab_ir.iter_mut().zip(ir) {
+            *dst = src * scale;
+        }
+    }
+
+    #[inline]
+    fn shape_triode(sample: f32, pre_gain: f32) -> f32 {
+        let driven = (sample * pre_gain).clamp(-10000.0, 10000.0);
+        // Asymmetric soft class-AB triode clipping + subtle 2nd-harmonic warmth.
+        let stage1 = (driven + 0.12 * driven.abs() * driven.clamp(-2.0, 2.0) * 0.15).tanh();
+        let stage2 = if stage1 >= 0.0 {
+            (stage1 * 1.25).tanh()
+        } else {
+            (stage1 * 1.05).tanh()
+        };
+        stage2 * 0.78
+    }
+
+    fn process(&mut self, frames: &mut [[f32; 2]]) {
+        if !self.mix.audible() {
+            return;
+        }
+        for frame in frames {
+            let dry = frame.map(clean);
+            let aligned_dry = self.dry_history[self.dry_write];
+            self.dry_history[self.dry_write] = dry;
+            self.dry_write = (self.dry_write + 1) % GUITAR_LATENCY_FRAMES;
+
+            let pre = self.pre_gain.next();
+            let out = self.output.next();
+            let mix = self.mix.next();
+            let write_idx = self.cab_write;
+            self.cab_write = (self.cab_write + 1) % AMP_CAB_IR_TAPS;
+
+            for channel in 0..2 {
+                let mut wet = self.input_hpf.process(dry[channel].clamp(-16.0, 16.0), channel);
+                wet = self.oversampling[channel]
+                    .process(wet, |sample| Self::shape_triode(sample, pre));
+                wet = self.dc_cut.process(wet, channel);
+                wet = self.tone_bass.process(wet, channel);
+                wet = self.tone_mid.process(wet, channel);
+                wet = self.tone_treble.process(wet, channel);
+                wet = self.tone_presence.process(wet, channel);
+                wet = self.cab_res.process(wet, channel);
+
+                // Fixed-size cabinet early-reflection FIR convolution
+                self.cab_delay[channel][write_idx] = wet;
+                let mut conv = 0.0_f32;
+                for (k, &coef) in self.cab_ir.iter().enumerate() {
+                    let read_idx = (write_idx + AMP_CAB_IR_TAPS - k) % AMP_CAB_IR_TAPS;
+                    conv += self.cab_delay[channel][read_idx] * coef;
+                }
+                wet = self.cab_lpf[0].process(conv, channel);
+                wet = self.cab_lpf[1].process(wet, channel) * out;
+
+                if mix > 0.0 {
+                    let alignment = if self.mix.target == 0.0 {
+                        (mix / 0.005).min(1.0)
+                    } else {
+                        1.0
+                    };
+                    let dry_mix =
+                        dry[channel] * (1.0 - alignment) + aligned_dry[channel] * alignment;
+                    frame[channel] = clean(dry_mix * (1.0 - mix) + wet * mix);
+                }
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.input_hpf.reset();
+        self.dc_cut.reset();
+        self.tone_bass.reset();
+        self.tone_mid.reset();
+        self.tone_treble.reset();
+        self.tone_presence.reset();
+        self.cab_res.reset();
+        self.cab_lpf[0].reset();
+        self.cab_lpf[1].reset();
+        self.cab_delay = [[0.0; AMP_CAB_IR_TAPS]; 2];
+        self.cab_write = 0;
+        for os in &mut self.oversampling {
+            os.reset();
+        }
+        self.dry_history.fill([0.0; 2]);
+        self.dry_write = 0;
+        self.pre_gain.reset();
+        self.output.reset();
+        self.mix.reset();
+    }
+
+    fn tail_seconds(&self, rate: u32) -> f64 {
+        if !self.mix.audible() {
+            return 0.0;
+        }
+        let filter_tail = [
+            &self.input_hpf,
+            &self.dc_cut,
+            &self.tone_bass,
+            &self.tone_mid,
+            &self.tone_treble,
+            &self.tone_presence,
+            &self.cab_res,
+            &self.cab_lpf[0],
+            &self.cab_lpf[1],
+        ]
+        .iter()
+        .map(|f| f.coefficients.tail_seconds(rate))
+        .fold(0.0_f64, f64::max);
+        let ir_tail = AMP_CAB_IR_TAPS as f64 / rate.max(1) as f64;
+        filter_tail + ir_tail + (GUITAR_FIR_TAPS - 1) as f64 * 2.0 / (4.0 * rate.max(1) as f64)
     }
 }
 
@@ -2730,5 +2960,62 @@ mod tests {
         effects[0].enabled = false;
         chain.update(&effects);
         assert!((chain.tail_seconds() - 0.02).abs() < 1e-6);
+    }
+
+    #[test]
+    fn guitar_amp_cab_shapes_tone_stack_distinguishes_cabinets_and_is_zero_mix_exact() {
+        let mut dry_effect = effect(EffectSettings::GuitarAmpCab {
+            cabinet: CabType::Combo1x12,
+            gain_db: 18.0,
+            bass_db: 0.0,
+            mid_db: 0.0,
+            treble_db: 0.0,
+            presence_db: 0.0,
+            cab_darken: 0.35,
+            output_db: -2.0,
+            mix: 0.0,
+        });
+        let mut chain_dry = chain(&[dry_effect.clone()], 48_000);
+        let input: Vec<[f32; 2]> = (0..1024)
+            .map(|i| {
+                let s = (TAU as f32 * 220.0 * i as f32 / 48_000.0).sin() * 0.25
+                    + (TAU as f32 * 1800.0 * i as f32 / 48_000.0).sin() * 0.1;
+                [s, s]
+            })
+            .collect();
+        let mut out_dry = input.clone();
+        chain_dry.process(&mut out_dry);
+        assert_eq!(out_dry, input);
+        assert_eq!(chain_dry.latency_frames(), 0);
+
+        // Cabinet 1x12 vs 4x12 produce finite, distinct filtered responses with latency reported.
+        if let EffectSettings::GuitarAmpCab { mix, .. } = &mut dry_effect.settings {
+            *mix = 1.0;
+        }
+        let mut stack_effect = dry_effect.clone();
+        if let EffectSettings::GuitarAmpCab { cabinet, .. } = &mut stack_effect.settings {
+            *cabinet = CabType::Stack4x12;
+        }
+        let mut chain_combo = chain(&[dry_effect], 48_000);
+        let mut chain_stack = chain(&[stack_effect], 48_000);
+        assert_eq!(chain_combo.latency_frames(), GUITAR_LATENCY_FRAMES);
+        let mut out_combo = input.clone();
+        let mut out_stack = input.clone();
+        chain_combo.process(&mut out_combo);
+        chain_stack.process(&mut out_stack);
+        assert!(out_combo.iter().flatten().all(|s| s.is_finite()));
+        assert!(out_stack.iter().flatten().all(|s| s.is_finite()));
+        let diff: f32 = out_combo
+            .iter()
+            .zip(&out_stack)
+            .map(|(a, b)| (a[0] - b[0]).abs())
+            .sum();
+        assert!(diff > 1.0, "1x12 and 4x12 cabinets must differ measurably");
+
+        // Zero allocations in steady-state processing
+        chain_combo.reset();
+        let guard = AllocationGuard::start();
+        chain_combo.process(&mut out_combo);
+        assert_eq!(guard.finish(), 0);
     }
 }

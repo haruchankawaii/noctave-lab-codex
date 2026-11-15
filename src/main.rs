@@ -3731,7 +3731,10 @@ impl App {
             UiAction::ApplyMix { selected } => self.request_mix_apply(selected),
             UiAction::ResetMix => self.reset_mix(),
             UiAction::GenerateBass => self.generate_bass(),
-            UiAction::GenerateAccompaniment { section } => self.generate_accompaniment(section),
+            UiAction::GenerateAccompaniment {
+                section,
+                include_counterpoint,
+            } => self.generate_accompaniment(section, include_counterpoint),
             UiAction::CancelAccompaniment => self.cancel_accompaniment(),
             UiAction::PreviewAccompaniment => self.preview_accompaniment(),
             UiAction::ApplyAccompaniment => self.apply_accompaniment(),

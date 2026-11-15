@@ -23,8 +23,10 @@ const MAX_ROLE_NOTES: usize = 65_536;
 const MAX_DRUM_GRID: usize = 8192;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AccompanimentSettings {
     pub section: Option<Uuid>,
+    pub include_counterpoint: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -38,6 +40,7 @@ pub struct AccompanimentPreview {
     pub section_count: usize,
     /// Harmony, Bass, Starter drums, in that order.
     pub note_counts: [usize; 3],
+    pub counterpoint_note_count: usize,
     pub start_beat: f64,
     pub length_beats: f64,
 }
@@ -49,7 +52,7 @@ pub fn input_signature(project: &Project, settings: &AccompanimentSettings) -> S
     // identities additionally prevent applying the same parts twice.
     let track_ids: Vec<_> = project.tracks.iter().map(|track| track.id).collect();
     let bytes = serde_json::to_vec(&(
-        "section-accompaniment-v2",
+        "section-accompaniment-v3",
         project.id,
         project.bpm,
         project.time_signature,
@@ -190,7 +193,7 @@ impl Random {
     }
 }
 
-fn native_tracks() -> Vec<Track> {
+fn native_tracks(include_counterpoint: bool) -> Vec<Track> {
     let mut harmony = Track::new(TrackKind::Midi);
     harmony.name = "Song accompaniment · Harmony".into();
     harmony.role = Some("Harmony".into());
@@ -209,7 +212,18 @@ fn native_tracks() -> Vec<Track> {
     drums.generated_part = Some(GeneratedPartKind::Rhythm);
     drums.native_instrument = Some(NativeInstrument::Drums(Box::default()));
     drums.gain = 0.65;
-    vec![harmony, bass, drums]
+    let mut tracks = vec![harmony, bass, drums];
+    if include_counterpoint {
+        let mut counterpoint = Track::new(TrackKind::Midi);
+        counterpoint.name = "Song accompaniment · Counterpoint".into();
+        counterpoint.role = Some("Melody".into());
+        counterpoint.generated_part = Some(GeneratedPartKind::Interpretation);
+        counterpoint.native_instrument =
+            Some(NativeInstrument::Synth(SynthPreset::WarmKeys.settings()));
+        counterpoint.gain = 0.60;
+        tracks.push(counterpoint);
+    }
+    tracks
 }
 
 /// These references are removed only from transient working/audition clones.
@@ -227,9 +241,9 @@ fn clear_source_links(project: &mut Project) {
     project.rhythm_settings.target = None;
 }
 
-/// An explicitly source-free starter pattern. Strong bass attacks may supply
-/// additional kicks, while activity, energy and complexity control the grid.
-/// Existing performed drum evidence is neither analyzed nor rewritten here.
+/// An explicitly source-free starter pattern with section-responsive fills.
+/// Strong bass attacks may supply additional kicks, while activity, energy,
+/// ending cadence, and complexity control the grid and turn-around fills.
 fn starter_drums(
     project: &Project,
     section: &SongSection,
@@ -242,7 +256,7 @@ fn starter_drums(
         return Ok(Vec::new());
     }
     let unit = 4.0 / f64::from(project.time_signature[1]);
-    let subdivisions = if design.complexity > 0.65 && design.energy > 0.55 {
+    let subdivisions: u8 = if design.complexity > 0.65 && design.energy > 0.55 {
         4
     } else {
         2
@@ -255,10 +269,11 @@ fn starter_drums(
     let mut random = Random(seed);
     let bar = project.beats_per_bar();
     let steps_per_bar = usize::from(project.time_signature[0]) * subdivisions as usize;
+    let total_bars = ((section.length_beats + EPS) / bar).floor() as usize;
     let mut notes = Vec::new();
     let activity = design.drum_activity * (0.4 + design.energy * 0.6);
-    let mut add = |pitch: u8, time: f64, strong: bool, random: &mut Random| {
-        let velocity = ((if strong { 0.7 } else { 0.46 }) * (0.65 + design.energy * 0.5)
+    let add = |notes: &mut Vec<Note>, pitch: u8, time: f64, strong: bool, boost: f32, random: &mut Random| {
+        let velocity = ((if strong { 0.7 } else { 0.46 } + boost) * (0.65 + design.energy * 0.5)
             + (random.unit() - 0.5) * 0.10)
             .clamp(0.12, 0.95);
         notes.push(Note {
@@ -268,6 +283,20 @@ fn starter_drums(
             velocity,
             string_position: None,
         });
+    };
+    let fill_steps = if total_bars >= 2 && design.drum_activity >= 0.35 {
+        if design.complexity > 0.65 || design.tension > 0.65 {
+            usize::from(subdivisions)
+        } else {
+            usize::from(subdivisions).min(2)
+        }
+    } else {
+        0
+    };
+    let fill_pattern: [u8; 4] = match design.ending {
+        SectionEnding::Strong => [47, 45, 43, 41],
+        SectionEnding::Open => [45, 43, 38, 38],
+        SectionEnding::Soft => [45, 43, 41, 38],
     };
     for index in 0..steps {
         if index % 128 == 0 {
@@ -285,17 +314,28 @@ fn starter_drums(
         let downbeat = bar_step == 0;
         let backbeat = ((phase - unit).abs() < EPS)
             || (project.time_signature[0] >= 4 && (phase - unit * 3.0).abs() < EPS);
+        let fill_start = steps_per_bar.saturating_sub(fill_steps);
+        let in_turnaround_fill =
+            fill_steps > 0 && bar_index + 1 == total_bars && bar_step >= fill_start;
         let bass_attack = bass
             .iter()
             .any(|note| note.velocity >= 0.7 && (note.start_beat - time).abs() < 0.06);
         if downbeat || (bass_attack && random.unit() < activity) {
-            add(36, time, downbeat, &mut random);
+            add(&mut notes, 36, time, downbeat, 0.0, &mut random);
+        }
+        if bar_index == 0 && downbeat && (design.energy >= 0.65 || design.tension >= 0.70) {
+            add(&mut notes, 49, time, true, 0.08, &mut random);
         }
         if backbeat && random.unit() < (0.35 + activity * 0.65) {
-            add(38, time, true, &mut random);
+            add(&mut notes, 38, time, true, 0.0, &mut random);
         }
-        if random.unit() < (0.15 + activity * 0.80) {
-            add(42, time, index % 2 == 0, &mut random);
+        if in_turnaround_fill {
+            let slot = bar_step - fill_start;
+            let tom_pitch = fill_pattern[slot % fill_pattern.len()];
+            let crescendo = (slot as f32 / fill_steps.max(1) as f32) * 0.16;
+            add(&mut notes, tom_pitch, time, true, crescendo, &mut random);
+        } else if random.unit() < (0.15 + activity * 0.80) {
+            add(&mut notes, 42, time, index % 2 == 0, 0.0, &mut random);
         }
     }
     notes.sort_by(|a, b| {
@@ -303,6 +343,171 @@ fn starter_drums(
             .total_cmp(&b.start_beat)
             .then(a.pitch.cmp(&b.pitch))
     });
+    Ok(notes)
+}
+
+fn counterpoint_line(
+    section: &SongSection,
+    key: &harmony::TonalCenter,
+    chords: &[HarmonyEvent],
+    bass: &[Note],
+    seed: u64,
+    cancel: &AtomicBool,
+) -> Result<Vec<Note>, String> {
+    if section.length_beats < 0.25 {
+        return Ok(Vec::new());
+    }
+    let scale_pcs: Vec<u8> = key
+        .mode
+        .intervals()
+        .iter()
+        .map(|&interval| (key.root + interval) % 12)
+        .collect();
+    let step = if section.design.complexity >= 0.45 {
+        0.5_f64
+    } else {
+        1.0_f64
+    };
+    let steps = (section.length_beats / step).floor() as usize;
+    if steps == 0 {
+        return Ok(Vec::new());
+    }
+    let mut random = Random(seed);
+    let mut notes: Vec<Note> = Vec::new();
+    let mut prev_pitch: Option<u8> = None;
+    let density = (0.35 + section.design.energy * 0.40 + section.design.complexity * 0.25).clamp(0.2, 0.95);
+    let chord_tones_at = |abs_beat: f64| -> Vec<u8> {
+        let ev = chords
+            .iter()
+            .find(|e| abs_beat >= e.start_beat - EPS && abs_beat < e.start_beat + e.length_beats - EPS)
+            .or_else(|| chords.last());
+        if let Some(ev) = ev {
+            if let Some(chord) = &ev.chord
+                && !chord.notes.is_empty()
+            {
+                return chord.notes.iter().map(|&p| p % 12).collect();
+            }
+            if let Ok(parsed) = harmony::parse_chord(&ev.name)
+                && !parsed.notes.is_empty()
+            {
+                return parsed.notes.iter().map(|&p| p % 12).collect();
+            }
+        }
+        let tri = harmony::tonic_quality(key.mode, false);
+        tri.intervals().iter().map(|&i| (key.root + i) % 12).collect()
+    };
+
+    for idx in 0..steps {
+        if idx % 128 == 0 {
+            cancelled(cancel)?;
+        }
+        let rel_beat = idx as f64 * step;
+        if rel_beat >= section.length_beats - 0.05 {
+            break;
+        }
+        let strong_beat = (rel_beat - rel_beat.round()).abs() < EPS;
+        let is_last = idx + 1 == steps;
+        if !strong_beat && !is_last && random.unit() > density {
+            if let Some(last) = notes.last_mut()
+                && last.start_beat + last.length_beats + step <= section.length_beats + EPS
+            {
+                last.length_beats += step;
+            }
+            continue;
+        }
+
+        let abs_beat = section.start_beat + rel_beat;
+        let chord_pcs = chord_tones_at(abs_beat);
+        let pool: Vec<u8> = if strong_beat || is_last {
+            if !chord_pcs.is_empty() {
+                chord_pcs
+            } else {
+                scale_pcs.clone()
+            }
+        } else {
+            scale_pcs.clone()
+        };
+
+        // Infer bass melodic direction up to rel_beat for contrary motion bias.
+        let mut bass_here: Option<u8> = None;
+        let mut bass_prev: Option<u8> = None;
+        for b in bass {
+            if b.start_beat <= rel_beat + 0.05 {
+                if bass_here.is_none_or(|p| b.pitch != p) {
+                    bass_prev = bass_here;
+                }
+                bass_here = Some(b.pitch);
+            }
+        }
+        let dir_bias: i32 = match (bass_prev, bass_here) {
+            (Some(p), Some(c)) if c > p => -2, // bass rises -> counterpoint steps down
+            (Some(p), Some(c)) if c < p => 2,  // bass falls -> counterpoint rises
+            _ => {
+                if rel_beat < section.length_beats * 0.55 {
+                    1
+                } else {
+                    -1
+                }
+            }
+        };
+
+        let target_center: i32 = if is_last {
+            let final_pc = match section.design.ending {
+                SectionEnding::Strong => key.root % 12,
+                SectionEnding::Soft => *pool.first().unwrap_or(&(key.root % 12)),
+                SectionEnding::Open => (key.root + 7) % 12,
+            };
+            let base = prev_pitch.map_or(72, i32::from);
+            let mut best = 72_i32;
+            let mut best_dist = i32::MAX;
+            for cand in 64..=81_i32 {
+                if (cand % 12) as u8 == final_pc {
+                    let d = (cand - base).abs();
+                    if d < best_dist {
+                        best_dist = d;
+                        best = cand;
+                    }
+                }
+            }
+            best
+        } else {
+            let base = prev_pitch.map_or(72 + (section.design.energy * 4.0) as i32, |p| {
+                i32::from(p) + dir_bias
+            });
+            let mut best = 72_i32;
+            let mut best_score = i32::MAX;
+            for cand in 64..=81_i32 {
+                if pool.contains(&((cand % 12) as u8)) {
+                    let leap = prev_pitch.map_or((cand - base).abs(), |p| (cand - i32::from(p)).abs());
+                    let repeat_pen = if prev_pitch == Some(cand as u8) { 4 } else { 0 };
+                    let target_pen = (cand - base).abs() * 2;
+                    let score = target_pen + leap + repeat_pen;
+                    if score < best_score {
+                        best_score = score;
+                        best = cand;
+                    }
+                }
+            }
+            best
+        };
+
+        let pitch = target_center.clamp(64, 81) as u8;
+        prev_pitch = Some(pitch);
+        let len = (section.length_beats - rel_beat).min(step);
+        if len <= 0.01 {
+            continue;
+        }
+        let vel = (0.48 + section.design.energy * 0.30 + if strong_beat { 0.06 } else { -0.04 }
+            + (random.unit() - 0.5) * 0.06)
+            .clamp(0.25, 0.90);
+        notes.push(Note {
+            pitch,
+            start_beat: rel_beat,
+            length_beats: len,
+            velocity: vel,
+            string_position: None,
+        });
+    }
     Ok(notes)
 }
 
@@ -324,11 +529,12 @@ pub fn generate_cancellable(
     let mut preview = AccompanimentPreview {
         signature: input_signature(project, settings),
         settings: settings.clone(),
-        tracks: native_tracks(),
+        tracks: native_tracks(settings.include_counterpoint),
         harmony: Vec::new(),
         messages: Vec::new(),
         section_count: selected.len(),
         note_counts: [0; 3],
+        counterpoint_note_count: 0,
         start_beat: selected[0].start_beat,
         length_beats: selected.last().unwrap().start_beat + selected.last().unwrap().length_beats
             - selected[0].start_beat,
@@ -424,6 +630,24 @@ pub fn generate_cancellable(
             section.design.tension * 100.0,
             section.design.seed
         ));
+        let section_key = harmony_preview.candidates[0].key.clone();
+        let section_chords = if has_harmony {
+            project
+                .harmony
+                .iter()
+                .filter(|e| {
+                    intersects(
+                        section.start_beat,
+                        section.start_beat + section.length_beats,
+                        e.start_beat,
+                        e.start_beat + e.length_beats,
+                    )
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            harmony_preview.candidates[0].chords.clone()
+        };
         let (harmonized, track_id) = harmony::apply_candidate(&working, &harmony_preview, 0, None)?;
         let source = harmonized
             .find_track(track_id)
@@ -475,7 +699,7 @@ pub fn generate_cancellable(
             ),
             cancel,
         )?;
-        for (index, notes) in [harmony_notes, bass_notes, drum_notes]
+        for (index, notes) in [harmony_notes, bass_notes.clone(), drum_notes]
             .into_iter()
             .enumerate()
         {
@@ -494,6 +718,33 @@ pub fn generate_cancellable(
                 notes,
             ));
         }
+        if settings.include_counterpoint {
+            let cp_notes = counterpoint_line(
+                section,
+                &section_key,
+                &section_chords,
+                &bass_notes,
+                role_seed(
+                    project.harmony_generation.seed,
+                    section.design.seed,
+                    0x4350_544e,
+                ),
+                cancel,
+            )?;
+            preview.counterpoint_note_count = preview
+                .counterpoint_note_count
+                .checked_add(cp_notes.len())
+                .ok_or("Too many counterpoint notes")?;
+            if preview.counterpoint_note_count > MAX_ROLE_NOTES {
+                return Err("Counterpoint exceeds 65536 notes; shorten the selection".into());
+            }
+            preview.tracks[3].clips.push(Clip::midi(
+                &section.name,
+                section.start_beat,
+                section.length_beats,
+                cp_notes,
+            ));
+        }
     }
     preview.messages.push("New harmony follows the saved manual Harmony key/genre and section design; source melodies and recordings are not analyzed. Bass keeps the saved register and maximum-leap controls".into());
     preview.messages.push(if project.harmony_generation.genre == harmony::HarmonyGenre::JapaneseMathRock {
@@ -501,7 +752,11 @@ pub fn generate_cancellable(
     } else {
         "Section tension above 65% selects the Harmony engine's darker scoring heuristic; it does not infer emotion or change the selected key mode".into()
     });
-    preview.messages.push("Starter drums are a source-free kick/snare/hat grid with bass-linked kicks; melody and advanced genre performance are not generated".into());
+    preview.messages.push(if settings.include_counterpoint {
+        "Starter drums include bar turn-around fills shaped by section ending/tension; Counterpoint renders voice-led contrary-motion melodic lines above the harmony.".into()
+    } else {
+        "Starter drums are a source-free kick/snare/hat grid with bass-linked kicks and turn-around fills; enable Counterpoint to add a melodic voice-led line.".into()
+    });
     validate_preview(project, &preview)?;
     Ok(preview)
 }
@@ -511,7 +766,12 @@ fn validate_preview(project: &Project, preview: &AccompanimentPreview) -> Result
         return Err("Song sections, harmony, tempo, track identities or generator controls changed. Generate accompaniment again before Apply".into());
     }
     let selected = sections(project, &preview.settings)?;
-    if preview.tracks.len() != 3 || preview.section_count != selected.len() {
+    let expected_tracks = if preview.settings.include_counterpoint {
+        4
+    } else {
+        3
+    };
+    if preview.tracks.len() != expected_tracks || preview.section_count != selected.len() {
         return Err("Incomplete accompaniment preview; generate again".into());
     }
     let expected_start = selected[0].start_beat;
@@ -526,10 +786,11 @@ fn validate_preview(project: &Project, preview: &AccompanimentPreview) -> Result
         return Err("Accompaniment range or harmony count exceeds the selected sections".into());
     }
     let mut counts = [0usize; 3];
+    let mut cp_count = 0usize;
     for (index, track) in preview.tracks.iter().enumerate() {
         let native_matches = matches!(
             (&track.native_instrument, index),
-            (Some(NativeInstrument::Synth(_)), 0 | 1) | (Some(NativeInstrument::Drums(_)), 2)
+            (Some(NativeInstrument::Synth(_)), 0 | 1 | 3) | (Some(NativeInstrument::Drums(_)), 2)
         );
         if track.kind != TrackKind::Midi
             || track.plugin.is_some()
@@ -541,7 +802,7 @@ fn validate_preview(project: &Project, preview: &AccompanimentPreview) -> Result
             || track.external_drum_pad.is_some()
         {
             return Err(
-                "Accompaniment must contain three native MIDI parts with one clip per section"
+                "Accompaniment must contain native MIDI parts with one clip per section"
                     .into(),
             );
         }
@@ -554,8 +815,13 @@ fn validate_preview(project: &Project, preview: &AccompanimentPreview) -> Result
             let ClipContent::Midi { notes } = &clip.content else {
                 return Err("Accompaniment cannot replace source audio".into());
             };
-            counts[index] += notes.len();
-            if counts[index] > MAX_ROLE_NOTES
+            if index < 3 {
+                counts[index] += notes.len();
+            } else {
+                cp_count += notes.len();
+            }
+            let role_total = if index < 3 { counts[index] } else { cp_count };
+            if role_total > MAX_ROLE_NOTES
                 || notes.iter().any(|note| {
                     !note.start_beat.is_finite()
                         || !note.length_beats.is_finite()
@@ -571,7 +837,7 @@ fn validate_preview(project: &Project, preview: &AccompanimentPreview) -> Result
             }
         }
     }
-    if counts != preview.note_counts {
+    if counts != preview.note_counts || cp_count != preview.counterpoint_note_count {
         return Err("Accompaniment note counts changed; generate again".into());
     }
     for section in &selected {
@@ -779,6 +1045,7 @@ mod tests {
         });
         let settings = AccompanimentSettings {
             section: Some(project.sections[0].id),
+            ..Default::default()
         };
         let preview = generate(&project, &settings).unwrap();
         assert!(preview.harmony.is_empty());
@@ -812,7 +1079,8 @@ mod tests {
             generate(
                 &project,
                 &AccompanimentSettings {
-                    section: Some(project.sections[0].id)
+                    section: Some(project.sections[0].id),
+                    ..Default::default()
                 }
             )
             .is_err()
@@ -1292,5 +1560,70 @@ mod tests {
         assert_eq!(serde_json::to_vec(&project).unwrap(), source_project);
         assert_eq!(serde_json::to_vec(&audition).unwrap(), audition_bytes);
         assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+    }
+
+    #[test]
+    fn counterpoint_and_drum_fills_follow_section_arc_deterministically() {
+        let mut project = project();
+        project.sections[1].design.ending = SectionEnding::Strong;
+        let baseline = generate(&project, &AccompanimentSettings::default()).unwrap();
+        assert_eq!(baseline.tracks.len(), 3);
+        assert_eq!(baseline.counterpoint_note_count, 0);
+
+        let chorus_drums = baseline.tracks[2].clips[1].effective_notes();
+        assert!(
+            chorus_drums.iter().any(|n| n.pitch == 49 && n.start_beat.abs() < EPS),
+            "High-energy chorus downbeat should include crash accent"
+        );
+        assert!(
+            chorus_drums
+                .iter()
+                .any(|n| n.start_beat >= 15.0 - EPS && matches!(n.pitch, 41 | 43 | 45 | 47)),
+            "Final bar of multi-bar chorus should include tom turnaround fill notes"
+        );
+        assert!(
+            chorus_drums
+                .iter()
+                .all(|n| (n.start_beat / 0.25 - (n.start_beat / 0.25).round()).abs() < EPS),
+            "Turnaround fill notes must stay on the 16th-note step grid"
+        );
+
+        let cp_settings = AccompanimentSettings {
+            section: None,
+            include_counterpoint: true,
+        };
+        let with_cp = generate(&project, &cp_settings).unwrap();
+        let again = generate(&project, &cp_settings).unwrap();
+        assert_eq!(music(&with_cp), music(&again));
+        assert_eq!(with_cp.tracks.len(), 4);
+        assert_eq!(with_cp.tracks[3].name, "Song accompaniment · Counterpoint");
+        assert!(with_cp.counterpoint_note_count > 0);
+        for (clip, section) in with_cp.tracks[3].clips.iter().zip(&project.sections) {
+            let notes = clip.effective_notes();
+            assert!(!notes.is_empty());
+            for note in notes {
+                assert!((64..=81).contains(&note.pitch));
+                assert!(note.start_beat.is_finite() && note.start_beat >= 0.0);
+                assert!(note.length_beats.is_finite() && note.length_beats > 0.0);
+                assert!(note.start_beat + note.length_beats <= section.length_beats + EPS);
+                assert!(note.velocity.is_finite() && (0.0..=1.0).contains(&note.velocity));
+            }
+        }
+
+        let audition = preview_project(&project, &with_cp).unwrap();
+        assert_eq!(audition.tracks.len(), 4);
+        let applied = apply_preview(&project, &with_cp).unwrap();
+        assert_eq!(applied.tracks.len(), project.tracks.len() + 4);
+
+        let mut tampered = with_cp.clone();
+        tampered.counterpoint_note_count = tampered.counterpoint_note_count.saturating_sub(1);
+        assert!(validate_preview(&project, &tampered).is_err());
+
+        project.sections[1].design.seed += 11;
+        let reseeded = generate(&project, &cp_settings).unwrap();
+        assert_ne!(
+            reseeded.tracks[3].clips[1].effective_notes(),
+            with_cp.tracks[3].clips[1].effective_notes()
+        );
     }
 }

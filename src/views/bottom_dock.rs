@@ -1,6 +1,6 @@
 use crate::bass;
 use crate::drums::{DrumPiece, DrumPreset};
-use crate::effects::{AudioEffect, EffectKind, EffectSettings, EqFilter, PitchQuality};
+use crate::effects::{AudioEffect, CabType, EffectKind, EffectSettings, EqFilter, PitchQuality};
 use crate::external_drum_rack::{self, PadPreset};
 use crate::harmony::{
     self, ChordQuality, HarmonyGenre, HarmonyMode, HarmonyMood, TonalMode, pitch_class_name,
@@ -4304,6 +4304,83 @@ fn show_native_effect_editor(
                 changed |= widgets::knob_f32(ui, ui.id().with(("gf_mx", eff_id)), k_w, "Mix", mix, 0.0, 1.0, 1.0, 12.0, |v| format!("{:.0}%", v * 100.0));
             });
         }
+        EffectSettings::GuitarAmpCab {
+            cabinet,
+            gain_db,
+            bass_db,
+            mid_db,
+            treble_db,
+            presence_db,
+            cab_darken,
+            output_db,
+            mix,
+        } => {
+            let cab = *cabinet;
+            let gd = *gain_db;
+            let b_db = *bass_db;
+            let m_db = *mid_db;
+            let t_db = *treble_db;
+            let p_db = *presence_db;
+            let dark = *cab_darken;
+            draw_fx_viz_box(ui, inner_w, 68.0, |p, plot| {
+                let lmin = 40.0_f32.log10();
+                let lmax = 12000.0_f32.log10();
+                let res_hz = match cab {
+                    CabType::Combo1x12 => 145.0_f32,
+                    CabType::Stack4x12 => 112.0_f32,
+                    CabType::Open2x12 => 170.0_f32,
+                    CabType::Vintage1x15 => 92.0_f32,
+                };
+                let lpf_hz = (5200.0 - dark * 2600.0).clamp(1800.0, 6000.0);
+                draw_fx_curve(p, plot, 48, |tx| {
+                    let f = 10.0_f32.powf(lmin + (lmax - lmin) * tx);
+                    let bass = (b_db / 24.0) * (1.0 / (1.0 + (f / 140.0).powi(2)));
+                    let mid_d = (f.log10() - 700.0_f32.log10()) / 0.25;
+                    let mid = (m_db / 24.0) * (-mid_d * mid_d).exp();
+                    let treb = (t_db / 24.0) * (f / (f + 2200.0));
+                    let pres = (p_db / 24.0) * (f / (f + 4200.0));
+                    let res_d = (f.log10() - res_hz.log10()) / 0.14;
+                    let res = 0.12 * (-res_d * res_d).exp();
+                    let cab_cut = 1.0 / (1.0 + (f / lpf_hz).powi(3));
+                    let sub_cut = (f / 75.0).powi(2) / (1.0 + (f / 75.0).powi(2));
+                    ((0.52 + bass + mid + treb + pres + res) * cab_cut * sub_cut).clamp(0.04, 0.95)
+                });
+                p.text(
+                    Pos2::new(plot.left() + 2.0, plot.top() + 2.0),
+                    Align2::LEFT_TOP,
+                    format!("{} · +{gd:.1}dB · Dark {:.0}%", cab.label(), dark * 100.0),
+                    theme::font_mono(9.5),
+                    theme::TEXT_MUTED,
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                for &c in &CabType::ALL {
+                    if theme::active_pill_button(ui, c.label(), *cabinet == c, 20.0).clicked() {
+                        *cabinet = c;
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            let k_w = ((inner_w - 6.0) / 4.0).max(46.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_gn", eff_id)), k_w, "Gain", gain_db, 0.0, 42.0, 11.0, 11.5, |v| format!("+{v:.1}"));
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_bs", eff_id)), k_w, "Bass", bass_db, -12.0, 12.0, 0.5, 11.5, |v| format!("{v:+.1}"));
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_md", eff_id)), k_w, "Mid", mid_db, -12.0, 12.0, 1.5, 11.5, |v| format!("{v:+.1}"));
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_tr", eff_id)), k_w, "Treble", treble_db, -12.0, 12.0, 1.0, 11.5, |v| format!("{v:+.1}"));
+            });
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_pr", eff_id)), k_w, "Pres", presence_db, -6.0, 12.0, 1.5, 11.5, |v| format!("{v:+.1}"));
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_dk", eff_id)), k_w, "CabDark", cab_darken, 0.0, 1.0, 0.35, 11.5, |v| format!("{:.0}%", v * 100.0));
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_out", eff_id)), k_w, "Out", output_db, -24.0, 12.0, -2.0, 11.5, |v| format!("{v:+.1}"));
+                changed |= widgets::knob_f32(ui, ui.id().with(("gac_mx", eff_id)), k_w, "Mix", mix, 0.0, 1.0, 1.0, 11.5, |v| format!("{:.0}%", v * 100.0));
+            });
+        }
         EffectSettings::GuitarDenoise {
             noise_floor_db,
             reduction_db,
@@ -4620,6 +4697,8 @@ fn show_harmony_tab(
                         });
 
                     ui.checkbox(&mut cfg.auto_key, "Auto Key");
+                    ui.add_enabled(cfg.auto_key, egui::Checkbox::new(&mut cfg.auto_modal, "Auto Modal"))
+                        .on_hover_text("Also detect Dorian, Mixolydian, and Lydian modal centers when Auto Key is active.");
                     ui.add_enabled_ui(!cfg.auto_key, |ui| {
                         let root_idx = cfg.root % 12;
                         egui::ComboBox::from_id_salt("harm_root_cb")
@@ -5273,17 +5352,19 @@ fn show_song_tab(
             actions.push(UiAction::ProjectChanged);
         }
 
+        ui.checkbox(&mut ui_state.song_include_counterpoint, "Counterpoint")
+            .on_hover_text("Include a generated voice-led melodic counterpoint part alongside chords, bass, and drums.");
+
         if ui_state.accompaniment_pending_flag {
             ui.spinner();
             if theme::outline_button(ui, "Cancel", 26.0).clicked() {
                 actions.push(UiAction::CancelAccompaniment);
             }
-        } else {
-            if theme::primary_button(ui, "Generate Backing", 26.0).clicked() {
-                actions.push(UiAction::GenerateAccompaniment {
-                    section: ui_state.selected_section,
-                });
-            }
+        } else if theme::primary_button(ui, "Generate Backing", 26.0).clicked() {
+            actions.push(UiAction::GenerateAccompaniment {
+                section: ui_state.selected_section,
+                include_counterpoint: ui_state.song_include_counterpoint,
+            });
         }
         if ui_state.accompaniment_preview_state.is_some() {
             if theme::outline_button(ui, "Preview Accompaniment", 26.0).clicked() {
@@ -5306,6 +5387,11 @@ fn show_song_tab(
         .or_else(|| ui_state.project.sections.first().map(|s| s.id));
     if sel_id != ui_state.selected_section {
         ui_state.selected_section = sel_id;
+    }
+
+    if !ui_state.project.sections.is_empty() {
+        show_song_structure_curve_editor(ui_state, ui, actions);
+        ui.add_space(6.0);
     }
 
     ui.columns(2, |cols| {
@@ -5443,6 +5529,225 @@ fn show_song_tab(
                 }
             }
     });
+}
+
+fn show_song_structure_curve_editor(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    actions: &mut Vec<UiAction>,
+) {
+    let mut order: Vec<usize> = (0..ui_state.project.sections.len()).collect();
+    order.sort_by(|&a, &b| {
+        ui_state.project.sections[a]
+            .start_beat
+            .total_cmp(&ui_state.project.sections[b].start_beat)
+            .then(
+                ui_state.project.sections[a]
+                    .id
+                    .cmp(&ui_state.project.sections[b].id),
+            )
+    });
+
+    ui.horizontal(|ui| {
+        ui.label(theme::text_semibold("Structure Curves:", 11.0, theme::TEXT_MUTED));
+        if theme::active_pill_button(ui, "Energy", !ui_state.song_curve_edit_tension, 20.0).clicked()
+        {
+            ui_state.song_curve_edit_tension = false;
+        }
+        if theme::active_pill_button(ui, "Tension", ui_state.song_curve_edit_tension, 20.0).clicked()
+        {
+            ui_state.song_curve_edit_tension = true;
+        }
+        ui.label(theme::text_regular(
+            "Drag handles or click section bands to sculpt arc",
+            10.5,
+            theme::TEXT_MUTED,
+        ));
+    });
+    ui.add_space(3.0);
+
+    let w = ui.available_width().max(120.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 84.0), Sense::click_and_drag());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6.0, theme::SURFACE_WHITE);
+    p.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+
+    let plot = Rect::from_min_max(
+        Pos2::new(rect.left() + 4.0, rect.top() + 18.0),
+        Pos2::new(rect.right() - 4.0, rect.bottom() - 6.0),
+    );
+    let total_beats = order
+        .iter()
+        .map(|&idx| {
+            let s = &ui_state.project.sections[idx];
+            s.start_beat + s.length_beats
+        })
+        .fold(16.0_f64, f64::max)
+        .max(1.0);
+    let x_for = |beat: f64| -> f32 {
+        plot.left() + ((beat / total_beats).clamp(0.0, 1.0) as f32) * plot.width()
+    };
+    let y_for = |norm: f32| -> f32 { plot.bottom() - norm.clamp(0.0, 1.0) * plot.height() };
+
+    struct NodeGeom {
+        idx: usize,
+        id: Uuid,
+        x0: f32,
+        x1: f32,
+        mid_x: f32,
+        energy_y: f32,
+        tension_y: f32,
+    }
+    let mut nodes = Vec::with_capacity(order.len());
+
+    // Reference horizontal mid-grid line at 50%
+    let mid_line_y = y_for(0.5);
+    p.line_segment(
+        [Pos2::new(plot.left(), mid_line_y), Pos2::new(plot.right(), mid_line_y)],
+        Stroke::new(0.8_f32, theme::BORDER_SUBTLE),
+    );
+
+    for (pos_i, &idx) in order.iter().enumerate() {
+        let sec = &ui_state.project.sections[idx];
+        let x0 = x_for(sec.start_beat);
+        let x1 = x_for(sec.start_beat + sec.length_beats).max(x0 + 6.0);
+        let selected = ui_state.selected_section == Some(sec.id);
+        let band_rect = Rect::from_min_max(Pos2::new(x0, rect.top() + 1.0), Pos2::new(x1, rect.bottom() - 1.0));
+        if selected {
+            p.rect_filled(
+                band_rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(ACCENT_BLUE.r(), ACCENT_BLUE.g(), ACCENT_BLUE.b(), 18),
+            );
+        } else if pos_i % 2 == 1 {
+            p.rect_filled(band_rect, 0.0, theme::SURFACE_SUBTLE);
+        }
+        if pos_i > 0 {
+            p.line_segment(
+                [Pos2::new(x0, rect.top() + 2.0), Pos2::new(x0, rect.bottom() - 2.0)],
+                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+            );
+        }
+        let energy_y = y_for(sec.design.energy);
+        let tension_y = y_for(sec.design.tension);
+        p.rect_filled(
+            Rect::from_min_max(Pos2::new(x0 + 1.0, energy_y), Pos2::new(x1 - 1.0, plot.bottom())),
+            0.0,
+            Color32::from_rgba_unmultiplied(ACCENT_BLUE.r(), ACCENT_BLUE.g(), ACCENT_BLUE.b(), 26),
+        );
+        if x1 - x0 >= 30.0 {
+            p.text(
+                Pos2::new(x0 + 5.0, rect.top() + 3.0),
+                Align2::LEFT_TOP,
+                &sec.name,
+                theme::font_semibold(10.0),
+                if selected { ACCENT_BLUE } else { theme::TEXT_MUTED },
+            );
+        }
+        nodes.push(NodeGeom {
+            idx,
+            id: sec.id,
+            x0,
+            x1,
+            mid_x: (x0 + x1) * 0.5,
+            energy_y,
+            tension_y,
+        });
+    }
+
+    if nodes.len() >= 2 {
+        let energy_pts: Vec<Pos2> = nodes.iter().map(|n| Pos2::new(n.mid_x, n.energy_y)).collect();
+        let tension_pts: Vec<Pos2> = nodes.iter().map(|n| Pos2::new(n.mid_x, n.tension_y)).collect();
+        p.add(egui::Shape::line(energy_pts, Stroke::new(2.0_f32, ACCENT_BLUE)));
+        p.add(egui::Shape::line(tension_pts, Stroke::new(1.8_f32, ACCENT_PURPLE)));
+    }
+    for n in &nodes {
+        let selected = ui_state.selected_section == Some(n.id);
+        let e_r = if !ui_state.song_curve_edit_tension { 5.2 } else { 4.0 };
+        let t_r = if ui_state.song_curve_edit_tension { 5.2 } else { 4.0 };
+        p.circle_filled(Pos2::new(n.mid_x, n.tension_y), t_r, ACCENT_PURPLE);
+        p.circle_stroke(
+            Pos2::new(n.mid_x, n.tension_y),
+            t_r,
+            Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, Color32::WHITE),
+        );
+        p.circle_filled(Pos2::new(n.mid_x, n.energy_y), e_r, ACCENT_BLUE);
+        p.circle_stroke(
+            Pos2::new(n.mid_x, n.energy_y),
+            e_r,
+            Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, Color32::WHITE),
+        );
+    }
+
+    // Interaction: click/drag handle or band selects section and adjusts curve
+    let target_state_id = ui.id().with("song_curve_drag_target");
+    if let Some(pos) = resp.interact_pointer_pos() {
+        if resp.drag_started() || resp.clicked() {
+            let mut best_handle: Option<(Uuid, bool, f32)> = None;
+            for n in &nodes {
+                let d_e = pos.distance(Pos2::new(n.mid_x, n.energy_y));
+                let d_t = pos.distance(Pos2::new(n.mid_x, n.tension_y));
+                let (is_t, d) = if ui_state.song_curve_edit_tension {
+                    if d_t <= d_e + 3.0 { (true, d_t) } else { (false, d_e) }
+                } else if d_e <= d_t + 3.0 {
+                    (false, d_e)
+                } else {
+                    (true, d_t)
+                };
+                if d <= 16.0 && best_handle.is_none_or(|(_, _, bd)| d < bd) {
+                    best_handle = Some((n.id, is_t, d));
+                }
+            }
+            let picked = if let Some((id, is_t, _)) = best_handle {
+                ui_state.song_curve_edit_tension = is_t;
+                Some((id, is_t))
+            } else {
+                nodes
+                    .iter()
+                    .find(|n| pos.x >= n.x0 && pos.x <= n.x1)
+                    .or_else(|| nodes.iter().min_by(|a, b| (pos.x - a.mid_x).abs().total_cmp(&(pos.x - b.mid_x).abs())))
+                    .map(|n| (n.id, ui_state.song_curve_edit_tension))
+            };
+            if let Some((sec_id, is_tension)) = picked {
+                ui_state.selected_section = Some(sec_id);
+                ui_state.checkpoint();
+                ui.ctx().data_mut(|d| d.insert_temp(target_state_id, (sec_id, is_tension)));
+            }
+        }
+        if (resp.dragged() || resp.clicked())
+            && let Some((sec_id, is_tension)) =
+                ui.ctx().data_mut(|d| d.get_temp::<(Uuid, bool)>(target_state_id))
+            && let Some(sec) = ui_state.project.sections.iter_mut().find(|s| s.id == sec_id)
+        {
+            let norm = ((plot.bottom() - pos.y) / plot.height().max(1.0)).clamp(0.0, 1.0);
+            if is_tension {
+                sec.design.tension = norm;
+            } else {
+                sec.design.energy = norm;
+            }
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+    } else if !resp.dragged() {
+        ui.ctx().data_mut(|d| d.remove::<(Uuid, bool)>(target_state_id));
+    }
+
+    if let Some(hover) = resp.hover_pos()
+        && let Some(n) = nodes.iter().find(|n| hover.x >= n.x0 && hover.x <= n.x1)
+    {
+        let sec = &ui_state.project.sections[n.idx];
+        resp.on_hover_text(format!(
+            "{} · Energy {:.0}% · Tension {:.0}%",
+            sec.name,
+            sec.design.energy * 100.0,
+            sec.design.tension * 100.0
+        ));
+    }
 }
 
 // =========================================================================
