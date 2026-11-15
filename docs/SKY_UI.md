@@ -57,13 +57,13 @@ The root shell (`views::show`) renders five coordinated zones cleanly without ov
 1. **Top Header & Transport (`src/views/top_bar.rs`):** Fixed `56.0px` height (`34.0px` centered content band with balanced top/bottom margin).
    - **Left:** Custom brand glyph (`widgets::draw_brand_logo`), session menu (`New Project`, `Open Project`, `Save`, `Save As`, `Import Audio/MIDI`, `Export MIDI`, `Rescan VST3 Plugins`), and `Arrange | Ideas | Mixing` workspace segmented control.
    - **Center:** Uniform `32.0px` circular vector Play/Pause, Stop, and Record buttons; aligned `30.0px` `SURFACE_WHITE`/`BORDER_SUBTLE` readout pills for Playhead (`bar.beat.sixteenth`), inline-editable BPM, editable Time Signature popup (e.g. `4/4`, `3/4`, `6/8` synced to Arrangement and Piano Roll grids), and Key/Scale selector; matching `30.0px` Loop/Metronome/Follow toggles, live `COUNT-IN` / `LL REC` recording badges, and an explicit `Panic` (All Notes Off) button.
-   - **Right:** CPU/RAM telemetry badge, Chromatic Tuner trigger, Undo/Redo, independent panel toggles (`Library`, `Bottom Dock`, `Inspector`), Help (`?`), Audio Settings, and `Export` button.
+   - **Right:** CPU/RAM telemetry badge, Chromatic Tuner trigger, Undo/Redo, independent panel toggles (`Library`, `Bottom Dock`, `Inspector`), Help (`?`), Audio Settings, and `Export` button (supporting WAV, 24-bit lossless `Export Master Mix (FLAC 24-bit)...`, stems, and `Bundle Audio Format` selector).
 2. **Left Library Browser (`src/views/library.rs`):** Default `224.0px` width, user-resizable via the right border handle across `150.0..=420.0px`.
    - Compact `search...` box with low-opacity subtle surface styling.
    - Filter pills: `All`, `Instruments`, `Effects`, `Media`.
    - Categorized list with unique per-effect Phosphor icons and live cursor drag-and-drop (`216x42px` floating card ghost `draw_library_drag_ghost` showing target label, subtitle, and colored badge) dropping onto existing tracks, Idea preview slots, or empty track lane area to create a new track.
 3. **Right Inspector (`src/views/inspector.rs`):** Default `252.0px` width, user-resizable via the left border handle across `180.0..=450.0px`.
-   - **Channel:** Selected track/bus volume, pan, Mute/Solo/Arm/Monitor, and capture input selector.
+   - **Channel:** Selected track/bus volume, pan, Mute/Solo/Arm/Monitor, capture input selector, and per-track/Master **Mix/Master Locks** (`Gain`, `EQ`, `Comp`, `Pan`).
    - **Effects:** Selected node insert list with bypass and quick selection.
    - **Routing:** Bus send toggles and **Sidechain Routes** list with one-click removal.
 4. **Central Workspace Card (`BG_CANVAS` with `12.0px` outer margin):** Houses optional dismissible `Audio Engine` error banner / `status_toast`, stacked above the active workspace card (`Arrange`, `Ideas`, or `Mixing`).
@@ -83,29 +83,34 @@ The root shell (`views::show`) renders five coordinated zones cleanly without ov
   - `HARMONY` (`26.0px` height): Chord block timeline synced with `Chord Map` and double-click creation.
   - `TEMPO` (`34.0px` height when `show_tempo_lane` is enabled): Piecewise `Linear` / `Step` tempo curve evaluated against `Project::tempo_timeline()`, `+ Pt` header insertion at playhead, double-click point creation, draggable `(beat, BPM)` handles with automatic beat de-collision, and right-click curve switching / base-BPM reset / deletion.
 - **Track Area Isolation & Scroll:** Track rows render flush (zero gap separation) inside an independent vertically scrolled viewport (`46.0px` default height, individually resizable `44.0..=220.0px` per track), keeping the ruler/sections/harmony/tempo header pinned at all times.
-- **Continuous Playhead & Interactions:** Unbroken vertical `PLAYHEAD_RED` line spans from the ruler top to the bottom of the tracks viewport. Supports `Ctrl + Mouse Wheel` cursor-anchored zoom, double-click empty MIDI lane to create a 1-bar clip, right-click lane context menu (including `Add New Idea Track`), clip body move + left/right edge trim, Idea stack `Fuse Ideas`, and `PAD` badges on external drum rack child sub-lanes.
+- **Collapsible Parameter Automation Sub-Lanes:** Tracks expand inline automation lanes for `Volume`, `Pan`, `Bus Sends`, and `FX Mix` (`Step`/`Linear`, double-click point insertion, handle dragging, `SongSection` binding/duplication sync, and right-click target management).
+- **Live Track Peak Meters & Continuous Playhead:** Unbroken vertical `PLAYHEAD_RED` line spans from the ruler top to the bottom of the tracks viewport. Track headers show live lock-free stereo peaks when active (`Audio`/`Idea` armed or playback active). Supports `Ctrl + Mouse Wheel` cursor-anchored zoom, double-click empty MIDI lane to create a 1-bar clip, right-click lane context menu (including `Add New Idea Track`), clip body move + left/right edge trim, Idea stack `Fuse Ideas`, and `PAD` badges on external drum rack child sub-lanes.
 
 ### Mixing Console (`src/views/mixing.rs`)
 
-- **Layout:** Horizontal scroll of vertical `144.0px` channel strips (`All` / `Tracks` / `Buses` filter), with the `Master` strip remaining accessible alongside `+ Bus` and `Mix Assistant`.
+- **Layout:** Horizontal scroll of vertical `144.0px` channel strips (`All` / `Tracks` / `Buses` filter), with the `Master` strip remaining accessible alongside `+ Bus` and `Mix Assistant`. Automated tracks/buses display an **`AUTO`** badge and automated fader markers.
 - **Meter Truth Policy (`mixer_channel_meter`):**
-  - `Master`: Displays real stereo output peaks (`audio.peak_left`, `audio.peak_right`).
-  - `Audio` & `Idea` tracks with `armed` or `monitor` active: Display live input peak channels (`audio.input_peak_channels` / `audio.input_peak`) matching mono/stereo capture routing.
-  - Unarmed/unmonitored `Audio`/`Idea` tracks, `MIDI` tracks, and `Bus` strips: Intentionally render empty meter rails and `"—"` (no synthetic master-scaled peak faking).
+  - `Master`: Displays live stereo output peaks (`audio.peak_left`, `audio.peak_right`).
+  - `Tracks` & `Buses`: Display lock-free per-node stereo playback telemetry (`audio.channel_peaks`) when active; `Audio` & `Idea` tracks with `armed` or `monitor` active combine live input peaks (`audio.input_peak_channels` / `audio.input_peak`) matching mono/stereo capture routing.
+  - Idle / unavailable fallback: Channels with neither live playback telemetry (`None`) nor armed/monitored input render empty meter rails and `"—"` (never faking telemetry from Master output).
 
 ### Bottom Dock Editors (`src/views/bottom_dock.rs`)
 
-- **Clip (Piano Roll & String Roll):**
+- **Clip (Piano Roll, String Roll & Raw Idea Editor):**
   - Default pitch span `C2..C6` (`piano_low_note = 36` to `piano_high_note = 84`, expandable up to `108`) with `16.0px` default row height (`11.0..=24.0px`) and `Ctrl + Mouse Wheel` cursor-anchored horizontal zoom (`20.0..=220.0 px/beat`).
   - **Tools & Marquee Selection:** `Pointer` mode supports note draw/move, reliable left/right edge duration trim, click-and-hold **marquee selection box** for multi-note selection, arrow keys (and `Shift + Up/Down` octaves) to nudge selected notes, `Ctrl+A` / `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+D`, and `String Roll` mode for mapped bass/guitar tracks.
-  - **Audio & Idea Clips:** Inspect gain/offset/trim for Audio clips, and assign/launch `Idea` preview instruments (`+ VST Preview`) on `Idea` clips.
+  - **Audio & Idea Clips:** Inspect gain/offset/trim for Audio clips, assign/launch `Idea` preview instruments (`+ VST Preview`), and edit **Raw Ideas** in an interactive detected-note table (pitch audition, `DragValue` pitch, Hz & periodicity %, source-relative Start/Length/Velocity via `RawIdea::correct_note`, per-note lock, phrase locks, role selector, whole-take Lock, and validation banner).
 - **Instrument:** Hosts `Noctave Synth` / `Noctave Drums` controls, searchable VST3 parameter groups, native editor window toggle, Freeze/Cache status, Drum Pad sub-lane banner (`Select Parent Drum Rack` + `Panic`), and External Drum Rack kit builder (`+ Add Pad` from `MAIN_PADS` + per-pad `Lane` navigation).
-- **Effects (Compact Stacked Cards):** Horizontal scroll of compact vertical effect cards (`304.0px` width, `216.0px` minimum height) stacked cleanly top-to-bottom:
+- **Effects (17 Native FX + VST3 Compact Stacked Cards):** Horizontal scroll of compact vertical effect cards (`304.0px` width, `216.0px` minimum height) stacked cleanly top-to-bottom across all **17** native effects (including `GuitarAmpCab` with `1x12 Combo` / `4x12 Stack` / `2x12 Open` / `1x15 Vintage` cabinet selectors and `Limiter` with a `4x True-Peak` oversampled toggle):
   1. Card header: bypass checkbox, slot index, track/effect title, presets, remove (`×`).
   2. Status/routing bar: `LL BYPASS` indicator during low-latency recording and **Sidechain** source selector with `Pre`/`Post` tap toggle for compatible compressor/VST3 inserts.
-  3. Dedicated interactive effect visualizer (`draw_interactive_eq_graph`, `draw_reverb_waveform_params`, `draw_compressor_graph_params`, saturation/drive/delay/chorus curves).
-  4. Compact parameter knobs arranged below the plot.
-- **Composition Tabs (`Harmony`, `Bass`, `Song`, `Rhythm`):** Full generator/variation panels, `SectionDesign` sliders (`Tension`, `Complexity`, `Familiarity`, `Bass Act.`, `Drum Act.`, `Seed`) in `Song`, and `Reset Rhythm Edits` in `Rhythm`.
+  3. Dedicated interactive effect visualizer (`draw_interactive_eq_graph`, `draw_reverb_waveform_params`, `draw_compressor_graph_params`, amp/cabinet tone-stack response plot, and saturation/drive/delay/chorus curves).
+  4. Compact parameter knobs arranged cleanly below the plot.
+- **Composition Tabs (`Harmony`, `Bass`, `Song`, `Rhythm`):**
+  - **`Harmony`:** Key/mode, `Auto Key`, `Auto Modal` (`Dorian`, `Mixolydian`, `Lydian`), `creativity`, `bars_per_chord`, `include_parts`, `section`/range, multi-layer `source_ids`, Roman numeral & theory summary, and chord locks/transpose actions.
+  - **`Bass`:** Humming Reference selector + `reference_strength` contour preview/status alongside register (`low_note`/`high_note`), `max_leap`, `color`, `fill`, `seed`, and `section`/range.
+  - **`Song`:** Interactive **`Structure Curves:`** canvas (`Energy` & `Tension` draggable handles + section bands with Undo), `Counterpoint` toggle, `SectionDesign` sliders (`Tension`, `Complexity`, `Familiarity`, `Bass Act.`, `Drum Act.`, `Seed`), and `Generate Backing` / `Preview Accompaniment` / `Apply Accompaniment`.
+  - **`Rhythm`:** `source`, `target`, `strength`, `chaos`, `humanize`, `swing`, `seed`, onset hit-class & burst editor, drum lane/bar lock controls, and `Reset Rhythm Edits`.
 
 ---
 
@@ -113,11 +118,11 @@ The root shell (`views::show`) renders five coordinated zones cleanly without ov
 
 Eight themed floating `egui::Window` dialogs share `theme::main_card_frame()`:
 
-1. **Audio & MIDI Settings:** Driver/device/sample-rate/buffer configuration, `Playback Safety Buffer` (`0..=4`), recording-locked `Record Compensation Offset (ms)` (`-MAX_OFFSET_MS..=MAX_OFFSET_MS` + `Reset`), input channel calibration, and MIDI input device selection.
+1. **Audio & MIDI Settings:** Driver/device/sample-rate/buffer configuration, `Playback Safety Buffer` (`0..=4`), recording-locked `Record Compensation Offset (ms)` (`-MAX_OFFSET_MS..=MAX_OFFSET_MS` + `Reset`), **`Loopback Calibration:`** (`Measure Loopback` / `Cancel Test`), input channel calibration, and MIDI input device selection.
 2. **Chromatic Tuner:** Live pitch/cents dial, reference calibration (`A4`), and detected note display.
 3. **Interactive Chord Map:** Diatonic/borrowed harmony palette, progression builder, and preview controls.
 4. **AI Stem Separation:** Stem job launcher, progress bar, and **Import Results to Project** (`ImportSeparationResults`).
 5. **Audio -> MIDI Transcription:** Monophonic/polyphonic transcription launcher and confidence summary.
-6. **Mix & Master Assistant:** Target analysis, `Auto-Mix` and `Master` candidate previews, `Stop Preview`, `Apply`, `Reset`, and per-change checkboxes (`master_selected_changes`).
-7. **Cache Manager:** Render cache audit, size stats, and safe stale cache reclamation.
+6. **Mix & Master Assistant:** Target analysis, `Auto-Mix` and `Master` candidate previews, `Reference Track` (`Load Reference...`, `Match Strength:`, 8-band spectrum, `LUFS`, `Peak`, `True Peak`, `Crest`, `Width`), per-track & Master `MixLocks`/`MasterLocks`, `Stop Preview`, `Apply`, `Reset`, and per-change checkboxes (`master_selected_changes`).
+7. **Cache Manager:** Render cache audit, size stats, **`Granularity:`** selector (`CacheGranularity::ALL` — track vs clip/section), and safe stale cache reclamation.
 8. **Keyboard Shortcuts & Help:** Two-column quick reference table synchronized with `src/views/mod.rs::handle_shortcuts`.

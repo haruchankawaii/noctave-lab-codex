@@ -1,42 +1,44 @@
 # Status implementasi (`noctave-lab-gemini`)
 
-## Status & Audit `noctave-lab-gemini` (Port Sky UI di atas Backend 0.30.0)
+## Status & Audit `noctave-lab-gemini` (Sky Blue UI + Roadmap Slices 1–9)
 
-Repository ini (`noctave-lab-gemini`) memadukan **engine audio, DSP, VST3, dan modul komposisi dari `noctave_lab` v0.30.0** dengan **implementasi antarmuka Sky UI baru** di `src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, dan `src/phosphor_codepoints.rs`.
+Repository ini (`noctave-lab-gemini`) memadukan **engine audio, DSP, VST3, dan modul komposisi dari `noctave_lab` v0.30.0** dengan **implementasi antarmuka Sky Blue UI** (`src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`, `src/phosphor_codepoints.rs`) serta penyelesaian bertahap seluruh fitur roadmap (`Slices 1–9`) di atas **98 file Rust** dalam `src/`.
 
 ### 1. Posisi Tahap Pengembangan Saat Ini
 
-Mengacu pada spesifikasi antarmuka [Sky UI](SKY_UI.md) dan backend engine 0.30.0:
+Mengacu pada spesifikasi antarmuka [Sky Blue UI](SKY_UI.md) dan roadmap fitur `noctave-lab-gemini`:
 
-- **Backend / Engine (Fase 1–24 `noctave_lab`):** **Sudah lengkap dan terbawa utuh.** Sebanyak **80 file backend** di `src/` menyediakan engine audio/DSP dan komposisi lengkap (WASAPI/ASIO, hosting VST3, `Noctave Synth`, `Noctave Drums`, 16 efek native, Auto-Freeze/Cache, Raw Ideas, Harmony, Chord Map, Song/Accompaniment, Bass, Rhythm/Rapid Kick, Guitar Focus/Denoise, Pitch Shift, Mixer Routing, Mix/Auto-Mix/Master Assistant, Export, Separation, dan Transcription).
-- **Frontend Sky Blue UI (`src/views/*`, `src/theme.rs`, `src/widgets.rs`, `src/phosphor.rs`):** **Seluruh gap fungsional & kualitas yang teridentifikasi pada audit UI telah diselesaikan dan diverifikasi:**
-  - Kompilasi & kualitas kode bersih total (`cargo clippy --all-targets --all-features -- -D warnings` lulus dengan **0 warning**, **0 error**; fitur `ui-screenshot` di `src/humming_guide_ui.rs` & `src/ui.rs` sinkron).
-  - Bahasa UI 100% Inggris konsisten di seluruh `src/views/*` dan `src/humming_guide_ui.rs`.
-  - Seluruh varian `UiAction` backend sudah terhubung ke UI (`0` varian yatim), termasuk `+ Idea` & `Fuse Ideas` (`AnalyzeIdeaStack`), `ImportSeparationResults`, `AddIdeaPreviewInstrument`, `AddExternalDrumPad`, `Panic`, `ResetRhythmEdits`, `StopAutoMixPreview`, `StopMasterPreview`, `ApplyAutoMaster`, dan `ResetMaster`.
-  - Fitur lanjutan kini aktif di Sky Blue UI: lane interaktif **Tempo Automation** (`Step`/`Linear`, draggable points, `+ Pt`), slider **`SectionDesign`** di tab `Song`, banner sub-lane Drum Pad & `+ Add Pad` rack eksternal, badge **`COUNT-IN`** / **`LL REC`** / **`LL BYPASS`**, **Sidechain routing** & `SIDECHAIN ROUTES` di Inspector, **Playback Safety Buffer** & **Record Compensation Offset** di Audio Settings, serta **meter Mixing yang jujur** (Master output live, `Audio`/`Idea` live saat armed/monitor, dan `—` untuk channel tanpa telemetry).
+- **Backend / Engine & Roadmap Fitur (`Slices 1–9` selesai & terverifikasi):**
+  - **17 efek DSP native** (`EffectKind::ALL` termasuk tambahan `GuitarAmpCab` dengan tone stack + konvolusi kabinet `1x12 Combo` / `4x12 Stack` / `2x12 Open` / `1x15 Vintage` serta mode **4x oversampled true-peak** pada `Limiter`), zero heap allocation saat `process`.
+  - **Parameter Automation sample-accurate & structure-aware (`src/automation.rs`):** Kurva `Step`/`Linear` untuk `Volume`, `Pan`, `Bus Sends`, dan `FX Mix` di Track, Bus, dan Master — dievaluasi di playback live maupun ekspor WAV/FLAC/stems serta tersinkron dengan pemindahan/duplikasi `SongSection`.
+  - **Telemetry Level Live Per-Track & Per-Bus:** Slot puncak stereo lock-free berbasis atomik `[AtomicU32; 2]` di `audio.channel_peaks` yang menampilkan meter Mixing dan Arrange track secara live saat aktif (tetap jujur menampilkan `—` bila idle/tidak aktif).
+  - **Auto-Freeze Granular & Kalibrasi Loopback:** Pemecahan cache per track vs per clip/section (`CacheGranularity`), serta generator impuls deterministik + detektor cross-correlation (`Loopback Calibration:` / `Measure Loopback`) di Audio Settings.
+  - **Mix/Master Reference Track & Lossless FLAC 24-bit:** Pemuat file referensi + analisis 8-band spectrum, LUFS, Peak, True Peak, Crest, Stereo Width, dan slider `Match Strength` (`0..=100%`) di Mix/Master Assistant; encoder pure-Rust FLAC 24-bit (`src/flac.rs`) untuk ekspor Master Mix maupun bundle audio (`Export Master Mix (FLAC 24-bit)...` dan `Bundle Audio Format`).
+  - **Komposisi & Struktur Lagu Lanjutan:** Opsi `Auto Modal` (`Dorian`, `Mixolydian`, `Lydian`) di `Harmony`, editor interaktif **`Structure Curves:`** (`Energy` & `Tension`) di tab `Song`, opsi **`Counterpoint`** 4-part voice-led + isian drum turnaround akhir bar (`accompaniment.rs`), serta paparan penuh kontrol Raw Ideas (koreksi nada/onset, lock per-note & per-phrase), `Bass` (referensi humming + kontur), dan `Rhythm` (chaos/humanize/swing/hit-class/locks).
+- **Frontend Sky Blue UI (`src/views/*`):**
+  - Kompilasi & lint bersih total (`cargo clippy --all-targets --all-features -- -D warnings`: **0 warning, 0 error**).
+  - Bahasa UI **100% Inggris** konsisten di seluruh `src/views/*` dan `src/humming_guide_ui.rs`; **0 varian `UiAction` yatim**.
   - Shortcut keyboard lengkap (`Space`, `R`, `Home`, `Esc`, `Ctrl+N/O/S/Shift+S/Z/Y/C/X/V/D/E/A`, `Delete/Backspace`, `-`/`+` oktav, `Ctrl+Scroll`, dan QWERTY `A..K`) sinkron dengan modal Help.
-- **Yang tetap berstatus Open / Deferred (upstream engine & packaging):**
-  - Issue engine bawaan **`AUDIO-001`**, **`AUDIO-002`**, dan **`MIDI-001`** tetap terbuka/ditunda sesuai kebijakan rilis.
-  - Telemetry playback per track/bus unarmed (sengaja menampilkan `—`), koreksi micro-timing per audio take terpisah, serta build installer/bundling `dist/` belum dijalankan sebagai paket rilis.
+- **Open / Deferred Boundaries (Di Luar Scope & Ditunda):**
+  - Issue engine upstream **`AUDIO-001`**, **[`AUDIO-002`](issues/AUDIO-002_BBC_MULTI_INSTANCE.md)**, dan **[`MIDI-001`](issues/MIDI-001_AUDIO_TO_MIDI_ACCURACY.md)** tetap berstatus terbuka/ditunda sesuai kebijakan rilis.
+  - **Out-of-process CLAP / plugin sandbox:** Hosting VST3 tetap in-process pada worker audio/render terisolasi; dukungan format CLAP dan proses sandbox terpisah belum diimplementasikan.
+  - **Verifikasi hardware/aset lokal & packaging:** **30** tes integrasi berlabel `ignored` memerlukan perangkat keras audio Windows aktif (`DAW_TEST_AUDIO_SETTINGS`, loopback fisik), plugin VST3 terpasang (`DAW_TEST_VST3`, `NOCTAVE_TEST_VST3_FX`, `DAW_TEST_BBC_REFERENCE`, MT-PowerDrumKit), atau aset model Python ML (`NOCTAVE_SEPARATOR_PYTHON` / `NOCTAVE_TRANSCRIPTION_PYTHON`); build installer/bundling `dist/` juga belum dijalankan ulang pada versi ini.
+  - **Plan §56 Early Non-Goals tetap tidak disentuh:** Session View, elastic audio time-stretch/warping, vocal pitch tuning bergaya Melodyne, take comping, surround/Atmos, video, score editor, cloud/marketplace, dan paritas non-Windows.
 
 ### 2. Hasil Verifikasi Aktual `noctave-lab-gemini`
 
 | Pemeriksaan | Hasil Aktual | Catatan |
 |---|---|---|
 | `cargo clippy --all-targets --all-features -- -D warnings` | **0 warning, 0 error** | Bersih di `lib`, `bin`, test targets, dan `--all-features` |
-| `cargo test --lib -- --test-threads=4` | **737 passed, 0 failed, 21 ignored** | Mencakup 5 unit test headless baru di `src/views/mod.rs` |
-| `cargo test --bin noctave-lab -- --test-threads=4` | **147 passed, 0 failed, 9 ignored** | Seluruh integrasi app-level lulus |
-| Total tes aktif lulus | **884 passed, 0 failed (30 ignored)** | Tes `ignored` khusus hardware audio / VST3 / aset Python |
+| `cargo test --lib -- --test-threads=4` | **763 passed, 0 failed, 21 ignored** | Mencakup **12** unit test headless UI di `src/views::tests` + unit test Slices 1–9 |
+| `cargo test --bin noctave-lab -- --test-threads=4` | **149 passed, 0 failed, 9 ignored** | Seluruh integrasi app-level termasuk `accompaniment_app` & `loopback` lulus |
+| **Total tes aktif lulus** | **912 passed, 0 failed (30 ignored)** | `30 ignored` khusus hardware audio / loopback fisik / VST3 terpasang / probe `--release` / aset Python ML |
 
-### 3. Catatan Audit yang Telah Diselesaikan
+### 3. Ringkasan Penyelesaian Audit & Roadmap (`Slices 1–9`)
 
-Audit sebelumnya menemukan 5 kategori gap UI; seluruhnya telah ditutup di branch `main`:
-
-1. **`--all-features` / `ui-screenshot` & terjemahan Bahasa Inggris:** Signature `prepare_library_search_screenshot(&mut self, query: &str)` disinkronkan antara `src/ui.rs` dan `src/humming_guide_ui.rs`, seluruh sisa teks non-Inggris diterjemahkan, dan 216+ warning Clippy dibersihkan total.
-2. **Meter Mixing Jujur, Audio Settings & Assistant Controls:** `mixer_channel_meter` (`src/views/mixing.rs`) kini membedakan `Master`, `Audio`/`Idea` armed/monitored, dan channel unarmed/MIDI/Bus (`—`); `modals.rs` menambahkan `Playback Safety Buffer`, `Record Compensation Offset`, checkbox `master_selected_changes`, serta tombol stop/apply/reset Auto-Mix & Master.
-3. **Kabelisasi Penuh 10 `UiAction` & Kontrol Workflow:** Terpasang di `arrange.rs` (`+ Idea`, `Fuse Ideas`, `PAD`), `bottom_dock.rs` (`Inst:` VST preview, sub-lane drum pad, `+ Add Pad`, sidechain selector + `LL BYPASS`, slider `SectionDesign`, `Reset Rhythm Edits`), `top_bar.rs` (`COUNT-IN`, `LL REC`, `Panic`), `inspector.rs` (`SIDECHAIN ROUTES`), dan `modals.rs` (`Import Results to Project`).
-4. **Tempo Automation Lane & Shortcut Lengkap:** Lane interaktif `TEMPO` di bawah `HARMONY` (`arrange.rs`), shortcut file/transport/clipboard/clip (`mod.rs`), serta sinkronisasi modal Help (`modals.rs`).
-5. **Unit Test Headless `egui` (`src/views/mod.rs::tests`):** Menjamin render `Arrange`/`Ideas`/`Mixing`, kebijakan meter mixer, kurva tempo automation, clipboard/shortcut keyboard, dan helper screenshot tetap hijau.
+1. **Pondasi Audit UI (`0.30.0` baseline -> Sky Blue UI):** Penyelarasan `--all-features` / `ui-screenshot`, terjemahan penuh 100% Inggris, `0` `UiAction` yatim, `Playback Safety Buffer`, `Record Compensation Offset`, `COUNT-IN` / `LL REC` / `LL BYPASS`, Sidechain UI, lane `TEMPO` interaktif, dan shortcut lengkap.
+2. **Wave 1 Exposure (`Slices 1–3`):** Tabel koreksi & lock per-note/per-phrase pada `Raw Ideas`, kontrol lengkap `Bass` (referensi humming + kontur + register/leap), `Harmony` (`creativity`, `bars_per_chord`, `include_parts`, `source_ids`, Roman/explanation preview, locks), `Rhythm` (hit-class/burst, `chaos`/`swing`/`seed`, locks), serta `MixLocks` / `MasterLocks` / cakupan section & diagnostik loudness di Mix/Master Assistant.
+3. **Wave 2 Engine & Workflow (`Slices 4–9`):** Telemetry stereo per-track/bus (`audio.channel_peaks`), lane & evaluasi **Parameter Automation**, granularitas Auto-Freeze per-clip/section (`CacheGranularity`) & **Loopback Calibration**, **Reference Track Analysis + Match Strength**, **4x True-Peak Limiter** & encoder lossless **24-bit FLAC**, serta efek **`GuitarAmpCab`**, deteksi **`Auto Modal`**, **`Structure Curves:`** di tab `Song`, dan **`Counterpoint`** + drum turnaround fills.
 
 *(Issue engine yang tetap terbuka: **AUDIO-001** pemisahan mic/gitar DS-ORCA, **[AUDIO-002](issues/AUDIO-002_BBC_MULTI_INSTANCE.md)** BBC multi-instance, dan **[MIDI-001](issues/MIDI-001_AUDIO_TO_MIDI_ACCURACY.md)** akurasi transkripsi audio-to-MIDI.)*
 
