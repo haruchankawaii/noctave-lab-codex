@@ -9,6 +9,11 @@ pub trait VstModule: Send {
     /// Get the plugin factory from the module
     fn get_factory(&self) -> Result<*mut IPluginFactory>;
 
+    /// Some platforms share one factory between multiple component instances.
+    fn factory_context(&self, fallback: *mut vst3::Steinberg::FUnknown) -> *mut vst3::Steinberg::FUnknown {
+        fallback
+    }
+
     /// Get the path to the module (diagnostics / config record)
     #[allow(dead_code)]
     fn path(&self) -> &Path;

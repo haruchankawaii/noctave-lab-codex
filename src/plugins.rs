@@ -307,6 +307,10 @@ pub fn probe_cli(path: &Path) -> Result<(), String> {
 }
 
 pub fn probe_descriptors(path: &Path) -> Result<Vec<PluginDescriptor>, String> {
+    control::probe_on_owner(path.to_path_buf())
+}
+
+fn read_native_descriptors(path: &Path) -> Result<Vec<PluginDescriptor>, String> {
     let detailed = vst3_host::get_detailed_plugin_info(path).map_err(|error| error.to_string())?;
     let descriptors = detailed
         .classes

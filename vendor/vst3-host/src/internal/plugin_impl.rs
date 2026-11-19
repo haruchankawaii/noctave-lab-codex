@@ -1255,7 +1255,7 @@ impl PluginImpl {
                 .map(|p| p.as_ptr() as *mut FUnknown)
                 .unwrap_or(ptr::null_mut());
             if let Some(factory3) = factory.cast::<IPluginFactory3>() {
-                let result = factory3.setHostContext(context);
+                let result = factory3.setHostContext(module.factory_context(context));
                 if result != kResultOk && result != kResultTrue {
                     log::warn!("IPluginFactory3::setHostContext failed: {result:#x}");
                 }

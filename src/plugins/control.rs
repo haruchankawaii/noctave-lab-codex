@@ -146,6 +146,17 @@ fn abandon_owned<T: 'static, R>(
     }));
 }
 
+pub(super) fn probe_on_owner(path: std::path::PathBuf) -> Result<Vec<PluginDescriptor>, String> {
+    // Introspection instantiates a real component. Serialize it with pending
+    // teardown on the same initialized COM apartment as live instances.
+    let (reply, result) = bounded(1);
+    owner_commands()?.send(Box::new(move |_| {
+        let _ = reply.send(super::read_native_descriptors(&path));
+    })).map_err(|_| "VST controller thread has stopped".to_string())?;
+    result.recv_timeout(Duration::from_secs(30))
+        .map_err(|_| "VST descriptor probe timed out".to_string())?
+}
+
 fn owner_commands() -> Result<Sender<OwnerJob<OwnerEntry>>, String> {
     // VST3 defines one UI-thread domain for initialization and controllers:
     // https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/API%2BDocumentation/Index.html

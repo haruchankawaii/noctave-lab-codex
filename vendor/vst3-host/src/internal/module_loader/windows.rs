@@ -184,12 +184,75 @@ impl Drop for WindowsModule {
     }
 }
 
-/// Windows module loader implementation
+// LoadLibrary shares a DLL image. InitDll/ExitDll and the factory host context
+// belong to that image, even when scanning and playback overlap.
+struct LoadedModule {
+    dll: WindowsModule,
+    host: vst3::ComWrapper<crate::internal::com_implementations::HostApplication>,
+    users: usize,
+}
+
+type Modules = std::collections::HashMap<std::path::PathBuf, LoadedModule>;
+static MODULES: std::sync::LazyLock<std::sync::Mutex<Modules>> =
+    std::sync::LazyLock::new(Default::default);
+
+struct ModuleLease {
+    binary: std::path::PathBuf,
+    factory: GetPluginFactoryFunc,
+}
+
+impl VstModule for ModuleLease {
+    fn get_factory(&self) -> Result<*mut IPluginFactory> {
+        // This lease holds the initialized DLL until its own Drop.
+        let factory = unsafe { (self.factory)() };
+        if factory.is_null() {
+            Err(Error::PluginLoadFailed("GetPluginFactory returned null".into()))
+        } else {
+            Ok(factory)
+        }
+    }
+
+    fn factory_context(&self, _: *mut vst3::Steinberg::FUnknown) -> *mut vst3::Steinberg::FUnknown {
+        let modules = MODULES.lock().unwrap_or_else(|e| e.into_inner());
+        modules[&self.binary].host.to_com_ptr::<vst3::Steinberg::Vst::IHostApplication>()
+            .expect("host implements IHostApplication").as_ptr().cast()
+    }
+
+    fn path(&self) -> &Path {
+        &self.binary
+    }
+}
+
+impl Drop for ModuleLease {
+    fn drop(&mut self) {
+        let mut modules = MODULES.lock().unwrap_or_else(|e| e.into_inner());
+        let loaded = modules.get_mut(&self.binary).expect("live module lease");
+        loaded.users -= 1;
+        if loaded.users == 0 {
+            // Serialize final ExitDll and FreeLibrary against the next InitDll.
+            modules.remove(&self.binary);
+        }
+    }
+}
+
 pub struct WindowsModuleLoader;
 
 impl ModuleLoader for WindowsModuleLoader {
     fn load(path: &Path) -> Result<Box<dyn VstModule>> {
-        let module = WindowsModule::load_internal(path)?;
-        Ok(Box::new(module))
+        let binary = crate::discovery::get_vst3_binary_path(path)
+            .unwrap_or_else(|_| path.to_owned())
+            .canonicalize()
+            .map_err(|e| Error::PluginLoadFailed(format!("{}: {e}", path.display())))?;
+        let mut modules = MODULES.lock().unwrap_or_else(|e| e.into_inner());
+        let loaded = match modules.entry(binary.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(LoadedModule {
+                dll: WindowsModule::load_internal(&binary)?,
+                host: crate::internal::com_implementations::create_host_application(),
+                users: 0,
+            }),
+        };
+        loaded.users += 1;
+        Ok(Box::new(ModuleLease { binary, factory: *loaded.dll.get_factory_fn }))
     }
 }

@@ -176,7 +176,7 @@ pub fn get_plugin_compatibility(path: &Path) -> Result<Vec<ClassCompatibility>> 
             crate::Error::PluginLoadFailed("Failed to create factory ComPtr".to_string())
         })?;
         if let Some(factory3) = factory.cast::<IPluginFactory3>() {
-            let result = factory3.setHostContext(context);
+            let result = factory3.setHostContext(module.factory_context(context));
             if result != kResultOk && result != kResultTrue {
                 log::warn!(
                     "IPluginFactory3::setHostContext failed during compatibility discovery: \
@@ -419,7 +419,7 @@ pub fn get_plugin_info(path: &Path) -> Result<PluginInfo> {
             crate::Error::PluginLoadFailed("Failed to create factory ComPtr".to_string())
         })?;
         if let Some(factory3) = factory.cast::<IPluginFactory3>() {
-            let result = factory3.setHostContext(context);
+            let result = factory3.setHostContext(module.factory_context(context));
             if result != kResultOk && result != kResultTrue {
                 log::warn!("IPluginFactory3::setHostContext failed during discovery: {result:#x}");
             }
@@ -600,7 +600,7 @@ pub fn get_detailed_plugin_info(path: &Path) -> Result<DetailedPluginInfo> {
             crate::Error::PluginLoadFailed("Failed to create factory ComPtr".to_string())
         })?;
         if let Some(factory3) = factory.cast::<IPluginFactory3>() {
-            let result = factory3.setHostContext(context);
+            let result = factory3.setHostContext(module.factory_context(context));
             if result != kResultOk && result != kResultTrue {
                 log::warn!(
                     "IPluginFactory3::setHostContext failed during detailed discovery: \
