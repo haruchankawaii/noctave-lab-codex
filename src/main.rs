@@ -908,6 +908,7 @@ impl App {
             .unwrap_or(0.0)
     }
     fn sync(&mut self) {
+        self.ui.invalidate_freeze_badges();
         // History/imports can still contain a 0.18 rack. Normalize before the
         // worker sees it so undo/load cannot recreate one instrument per pad.
         match noctave_lab::external_drum_rack::upgrade_shared_racks(&mut self.ui.project) {

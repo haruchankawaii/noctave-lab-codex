@@ -1593,7 +1593,8 @@ pub fn show(
                         );
 
                         // Draw & interact with each clip (unified left/right edge resize + body move)
-                        let mut any_clip_hovered = false;
+                        let frozen_ids = ui_state.frozen_clips_for_track(track);
+                    let mut any_clip_hovered = false;
                         for clip in &track.clips {
                             let cx0 = beat_to_x(clip.start_beat);
                             let cx1 = beat_to_x(clip.end_beat());
@@ -1620,7 +1621,8 @@ pub fn show(
                                 selected,
                                 track.kind == TrackKind::Idea,
                             );
-                            if ui_state.project.clip_is_frozen(track, clip) {
+                            let frozen = frozen_ids.as_ref().is_some_and(|ids| ids.contains(&clip.id));
+                            if frozen {
                                 pt_tl.rect_stroke(
                                     full_crect,
                                     CornerRadius::same(6),
@@ -1731,6 +1733,7 @@ pub fn show(
                                 &clip_resp,
                                 track,
                                 clip,
+                                frozen,
                                 audio.position_beats,
                                 actions,
                             );
@@ -2543,27 +2546,27 @@ fn clip_context_menu(
     resp: &egui::Response,
     track: &Track,
     clip: &Clip,
+    clip_is_frozen: bool,
     playhead_beat: f64,
     actions: &mut Vec<UiAction>,
 ) {
     let cid = clip.id;
     let tid = track.id;
-    let is_audio = matches!(clip.content, crate::model::ClipContent::Audio { .. });
-    let is_locked = clip.locked;
-    let has_clip_cache = track
-        .region_caches
-        .iter()
-        .any(|rc| rc.kind == crate::model::RegionCacheKind::Clip && rc.region_id == cid);
-    let clip_is_frozen = ui_state.project.clip_is_frozen(track, clip);
-    let can_freeze_clip = !is_audio
-        && track.kind == TrackKind::Midi
-        && track.has_instrument()
-        && !clip.effective_notes().is_empty()
-        && !clip_is_frozen;
-    let clip_frozen_elsewhere = !has_clip_cache && clip_is_frozen;
-    let clip_start_beat = clip.start_beat;
-    let clip_end_beat = clip.end_beat();
     resp.context_menu(|ui| {
+        let is_audio = matches!(clip.content, crate::model::ClipContent::Audio { .. });
+        let is_locked = clip.locked;
+        let has_clip_cache = track
+            .region_caches
+            .iter()
+            .any(|rc| rc.kind == crate::model::RegionCacheKind::Clip && rc.region_id == cid);
+        let can_freeze_clip = !is_audio
+            && track.kind == TrackKind::Midi
+            && track.has_instrument()
+            && !clip.effective_notes().is_empty()
+            && !clip_is_frozen;
+        let clip_frozen_elsewhere = !has_clip_cache && clip_is_frozen;
+        let clip_start_beat = clip.start_beat;
+        let clip_end_beat = clip.end_beat();
         ui.set_min_width(195.0);
         ui.label(theme::text_semibold(&clip.name, 11.5, TEXT_PRIMARY));
         ui.separator();

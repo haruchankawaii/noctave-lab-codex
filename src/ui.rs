@@ -777,6 +777,7 @@ pub struct DawUi {
     pub undo_stack: Vec<HistorySnapshot>,
     pub redo_stack: Vec<HistorySnapshot>,
     pub history_sources: HashSet<PathBuf>,
+    frozen_clips: HashMap<Uuid, std::sync::Arc<HashSet<Uuid>>>,
 
     // Modals & tools
     pub audio_settings_open: bool,
@@ -919,6 +920,7 @@ impl DawUi {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             history_sources: HashSet::new(),
+            frozen_clips: HashMap::new(),
             audio_settings_open: false,
             audio_draft: AudioDraft::default(),
             tuner_open: false,
@@ -998,6 +1000,7 @@ impl DawUi {
     }
 
     pub fn replace_project(&mut self, project: Project, path: Option<PathBuf>) {
+        self.frozen_clips.clear();
         self.project = project;
         self.project_path = path;
         self.dirty = false;
@@ -1030,7 +1033,18 @@ impl DawUi {
         self.reference_message_text.clear();
     }
 
+    pub fn invalidate_freeze_badges(&mut self) {
+        self.frozen_clips.clear();
+    }
+
+    pub fn frozen_clips_for_track(&mut self, track: &crate::model::Track) -> Option<std::sync::Arc<HashSet<Uuid>>> {
+        if track.render_cache.is_none() && track.region_caches.is_empty() { return None; }
+        Some(self.frozen_clips.entry(track.id)
+            .or_insert_with(|| std::sync::Arc::new(self.project.frozen_clip_ids(track))).clone())
+    }
+
     pub fn project_changed(&mut self) {
+        self.invalidate_freeze_badges();
         self.dirty = true;
     }
 
@@ -1080,7 +1094,7 @@ impl DawUi {
         self.selected_clip = prev.selected_clip;
         self.selected_effect = prev.selected_effect;
         self.selected_note_indices.clear();
-        self.dirty = true;
+        self.project_changed();
         true
     }
 
@@ -1095,7 +1109,7 @@ impl DawUi {
         self.selected_clip = next.selected_clip;
         self.selected_effect = next.selected_effect;
         self.selected_note_indices.clear();
-        self.dirty = true;
+        self.project_changed();
         true
     }
 
@@ -1916,4 +1930,57 @@ pub fn db_string(gain: f32) -> String {
         let db = 20.0 * gain.log10();
         format!("{db:+.1} dB")
     }
+}
+
+#[test]
+fn freeze_badges_reuse_validation_and_refresh_after_edit_and_undo() {
+    use crate::model::{Clip, ClipContent, Note, RegionCacheKind, RegionRenderCache, TrackKind};
+    let mut state = DawUi::new();
+    let mut tracks = Vec::new();
+    for _ in 0..12 {
+        let id = state.project.add_track(TrackKind::Midi);
+        tracks.push(id);
+        let track = state.project.find_track_mut(id).unwrap();
+        track.native_instrument = Some(crate::synth::NativeInstrument::Synth(Default::default()));
+        for index in 0..16 {
+            let note = Note { pitch: 60, velocity: 0.8, start_beat: 0.0, length_beats: 0.5, string_position: None };
+            track.clips.push(Clip::midi("Phrase", (index * 4) as f64, 4.0, vec![note]));
+        }
+    }
+    for &id in &tracks {
+        let track = state.project.find_track(id).unwrap();
+        let caches = track.clips.iter().take(4).map(|clip| RegionRenderCache {
+            id: Uuid::new_v4(), kind: RegionCacheKind::Clip, path: "fixture.wav".into(), region_id: clip.id,
+            signature: state.project.region_render_signature(track, RegionCacheKind::Clip, clip.id, clip.start_beat, clip.end_beat()),
+            start_beat: clip.start_beat, end_beat: clip.end_beat(), render_end_beat: clip.end_beat(),
+            storage: crate::cache::CacheStorage::Persistent,
+        }).collect();
+        state.project.find_track_mut(id).unwrap().region_caches = caches;
+    }
+    let visible: Vec<_> = tracks[..4].iter().map(|&id| state.project.find_track(id).unwrap().clone()).collect();
+    let mut elapsed = Vec::new();
+    for _ in 0..4 {
+        let start = std::time::Instant::now();
+        let hits = visible.iter().map(|track| {
+            let ids = state.frozen_clips_for_track(track).unwrap();
+            track.clips.iter().filter(|c| ids.contains(&c.id)).count()
+        }).sum::<usize>();
+        elapsed.push(start.elapsed());
+        assert_eq!(hits, 16);
+    }
+    eprintln!("64 Freeze badges, first frame {:?}, following frames {:?}", elapsed[0], &elapsed[1..]);
+    let original = &visible[0];
+    let first_set = state.frozen_clips_for_track(original).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first_set, &state.frozen_clips_for_track(original).unwrap()));
+    state.checkpoint();
+    if let ClipContent::Midi { notes } = &mut state.project.find_track_mut(original.id).unwrap().clips[0].content {
+        notes[0].pitch += 1;
+    }
+    state.project_changed();
+    let updated = state.project.find_track(original.id).unwrap().clone();
+    let refreshed = state.frozen_clips_for_track(&updated).unwrap();
+    assert!(!refreshed.contains(&updated.clips[0].id));
+    assert!(refreshed.contains(&updated.clips[1].id));
+    assert!(state.undo());
+    assert_eq!(state.frozen_clips_for_track(original).unwrap(), first_set);
 }

@@ -1145,30 +1145,28 @@ impl Project {
             .collect()
     }
 
-    pub fn clip_is_frozen(&self, track: &Track, clip: &Clip) -> bool {
-        if track
-            .render_cache
-            .as_ref()
-            .is_some_and(|c| c.signature == self.render_signature(track))
-        {
-            return true;
+    pub fn frozen_clip_ids(&self, track: &Track) -> std::collections::HashSet<Uuid> {
+        if track.render_cache.as_ref().is_some_and(|c| c.signature == self.render_signature(track)) {
+            return track.clips.iter().map(|clip| clip.id).collect();
         }
         let valid = self.valid_region_caches(track);
-        if valid.iter().any(|rc| rc.kind == RegionCacheKind::Clip && rc.region_id == clip.id) {
-            return true;
+        let mut ids: std::collections::HashSet<_> = valid.iter()
+            .filter(|rc| rc.kind == RegionCacheKind::Clip).map(|rc| rc.region_id).collect();
+        let sections: Vec<_> = valid.iter().filter(|rc| rc.kind == RegionCacheKind::Section).collect();
+        if !sections.is_empty() {
+            for clip in &track.clips {
+                let notes = clip.effective_notes();
+                if !notes.is_empty() && notes.iter().all(|n| {
+                    let beat = clip.start_beat + n.start_beat;
+                    sections.iter().any(|rc| beat >= rc.start_beat - 1e-9 && beat < rc.end_beat - 1e-9)
+                }) { ids.insert(clip.id); }
+            }
         }
-        let notes = clip.effective_notes();
-        if notes.is_empty() {
-            return false;
-        }
-        notes.iter().all(|note| {
-            let abs = clip.start_beat + note.start_beat;
-            valid.iter().any(|rc| {
-                rc.kind == RegionCacheKind::Section
-                    && abs >= rc.start_beat - 1e-9
-                    && abs < rc.end_beat - 1e-9
-            })
-        })
+        ids
+    }
+
+    pub fn clip_is_frozen(&self, track: &Track, clip: &Clip) -> bool {
+        self.frozen_clip_ids(track).contains(&clip.id)
     }
 
     pub fn set_tempo_map(&mut self, mut points: Vec<TempoPoint>) -> Result<(), String> {
