@@ -436,6 +436,7 @@ pub enum UiAction {
         track: Uuid,
         source: AudioInputSource,
     },
+    AuditionNote { track: Uuid, note: u8, velocity: f32 },
     NoteOn {
         track: Uuid,
         note: u8,

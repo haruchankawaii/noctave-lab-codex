@@ -559,14 +559,10 @@ fn handle_shortcuts(
                         actions.push(UiAction::ProjectChanged);
                     }
                     if let Some((tid, pitch, vel)) = audition {
-                        actions.push(UiAction::NoteOn {
+                        actions.push(UiAction::AuditionNote {
                             track: tid,
                             note: pitch,
                             velocity: vel,
-                        });
-                        actions.push(UiAction::NoteOff {
-                            track: tid,
-                            note: pitch,
                         });
                     }
                 }

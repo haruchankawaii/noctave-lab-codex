@@ -935,14 +935,10 @@ fn draw_piano_roll_canvas(
                         let r = ((pos.y - canvas_rect.top()) / row_h).floor() as i32;
                         if r >= 0 && (r as usize) < num_rows {
                             let pitch = high - r as u8;
-                            actions.push(UiAction::NoteOn {
+                            actions.push(UiAction::AuditionNote {
                                 track: track_id,
                                 note: pitch,
                                 velocity: ui_state.default_note_velocity,
-                            });
-                            actions.push(UiAction::NoteOff {
-                                track: track_id,
-                                note: pitch,
                             });
                         }
                     } else {
@@ -963,14 +959,10 @@ fn draw_piano_roll_canvas(
                                         ui_state.selected_note_indices.insert(idx);
                                     }
                                     let p_note = notes[idx].pitch;
-                                    actions.push(UiAction::NoteOn {
+                                    actions.push(UiAction::AuditionNote {
                                         track: track_id,
                                         note: p_note,
                                         velocity: notes[idx].velocity,
-                                    });
-                                    actions.push(UiAction::NoteOff {
-                                        track: track_id,
-                                        note: p_note,
                                     });
                                 } else {
                                     let r = ((pos.y - canvas_rect.top()) / row_h).floor() as i32;
@@ -999,14 +991,10 @@ fn draw_piano_roll_canvas(
                                             &mut ui_state.selected_note_indices,
                                         );
                                         notes_modified = true;
-                                        actions.push(UiAction::NoteOn {
+                                        actions.push(UiAction::AuditionNote {
                                             track: track_id,
                                             note: pitch,
                                             velocity: ui_state.default_note_velocity,
-                                        });
-                                        actions.push(UiAction::NoteOff {
-                                            track: track_id,
-                                            note: pitch,
                                         });
                                     }
                                 }

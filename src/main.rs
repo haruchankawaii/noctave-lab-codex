@@ -2751,7 +2751,8 @@ impl App {
         }
         if matches!(
             &action,
-            UiAction::NoteOn { .. }
+            UiAction::AuditionNote { .. }
+                | UiAction::NoteOn { .. }
                 | UiAction::NoteOff { .. }
                 | UiAction::AuditionExternalDrumPad { .. }
         ) {
@@ -2809,6 +2810,7 @@ impl App {
             | UiAction::StartRecording { .. }
             | UiAction::AnalyzeIdea { .. }
             | UiAction::CancelAnalysis
+            | UiAction::AuditionNote { .. }
             | UiAction::NoteOn { .. }
             | UiAction::NoteOff { .. } => {}
             UiAction::AuditionExternalDrumPad { .. } => {}
@@ -3661,6 +3663,10 @@ impl App {
                 note,
                 velocity,
             } => self.note(track, note, velocity, true),
+            UiAction::AuditionNote { track, note, velocity } => {
+                self.cache_activity();
+                if let Some(engine) = &self.engine { engine.audition_note(track, note, velocity); }
+            }
             UiAction::NoteOff { track, note } => self.note(track, note, 0.0, false),
             UiAction::Panic => {
                 for take in self.takes.values_mut() {

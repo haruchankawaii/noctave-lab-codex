@@ -575,6 +575,7 @@ enum Command {
     Seek(f64),
     Panic,
     Note(Uuid, u8, f32, bool),
+    AuditionNote(Uuid, u8, f32),
     Controller(Uuid, u8, u8),
     Bend(Uuid, u16),
     Metronome(bool),
@@ -1765,6 +1766,9 @@ impl Engine {
     pub fn panic(&self) {
         let _ = self.commands.send(Command::Panic);
     }
+    pub fn audition_note(&self, track: Uuid, note: u8, velocity: f32) {
+        let _ = self.commands.send(Command::AuditionNote(track, note, velocity));
+    }
     pub fn note(&self, track: Uuid, note: u8, velocity: f32, on: bool) {
         let _ = self.commands.send(Command::Note(track, note, velocity, on));
     }
@@ -2004,6 +2008,7 @@ struct RenderTrack {
     audio: Vec<AudioAsset>,
     events: Vec<MidiEvent>,
     pending: Vec<(PluginNoteEvent, i32)>,
+    audition_releases: std::collections::HashMap<i32, (u8, usize)>,
     delay: std::collections::VecDeque<[f32; 2]>,
     needs_chase: bool,
     chase_voices: Option<std::collections::HashSet<i32>>,
@@ -2863,6 +2868,7 @@ impl Renderer {
                     audio: Vec::new(),
                     events: Vec::new(),
                     pending: Vec::new(),
+                    audition_releases: Default::default(),
                     delay: Default::default(),
                     needs_chase: true,
                     chase_voices: None,
@@ -3543,6 +3549,7 @@ impl Renderer {
         for track in &mut self.tracks {
             track.panic_source();
             track.pending.clear();
+            track.audition_releases.clear();
             track.effects.reset();
             track.meter_peak = [0.0; 2];
             if let Some(mixer) = &mut track.drum_audio {
@@ -3617,6 +3624,10 @@ impl Renderer {
         Ok(())
     }
     fn queue_live_note(&mut self, id: Uuid, note: u8, velocity: f32, on: bool) {
+        self.route_live_note(id, note, velocity, on, false);
+    }
+
+    fn route_live_note(&mut self, id: Uuid, note: u8, velocity: f32, on: bool, audition: bool) {
         if note > 127 || !velocity.is_finite() || !(0.0..=1.0).contains(&velocity) {
             return;
         }
@@ -3686,7 +3697,7 @@ impl Renderer {
             } else {
                 128 + i32::from(binding.expect("Owned shared lane binding").input_note)
             };
-            self.queue_identified_live_note_to(target, mapped, velocity, on, LIVE_NOTE_BASE + key);
+            self.queue_identified_live_note_to(target, mapped, velocity, on, LIVE_NOTE_BASE + key, audition);
             return;
         }
         if let Some(rack) = original
@@ -3704,7 +3715,7 @@ impl Renderer {
                 })
                 .collect();
             for (pad, mapped) in routes {
-                self.queue_live_note_to(pad, mapped, velocity, on);
+                self.queue_live_note_to(pad, mapped, velocity, on, audition);
             }
             return;
         }
@@ -3742,15 +3753,16 @@ impl Renderer {
                     .map(|binding| binding.output_note)
             })
             .unwrap_or(note);
-        self.queue_live_note_to(id, mapped, velocity, on);
+        self.queue_live_note_to(id, mapped, velocity, on, audition);
     }
-    fn queue_live_note_to(&mut self, id: Uuid, note: u8, velocity: f32, on: bool) {
+    fn queue_live_note_to(&mut self, id: Uuid, note: u8, velocity: f32, on: bool, audition: bool) {
         self.queue_identified_live_note_to(
             id,
             note,
             velocity,
             on,
             LIVE_NOTE_BASE + i32::from(note),
+            audition,
         );
     }
     fn queue_identified_live_note_to(
@@ -3760,8 +3772,14 @@ impl Renderer {
         velocity: f32,
         on: bool,
         voice_id: i32,
+        audition: bool,
     ) {
         if let Some(track) = self.tracks.iter_mut().find(|track| track.track.id == id) {
+            let voice_id = if audition { voice_id + (1 << 28) } else { voice_id };
+            if audition {
+                let duration = (self.rate as usize * 160 / 1000).max(1);
+                track.audition_releases.insert(voice_id, (note, duration));
+            }
             track.pending.push((
                 PluginNoteEvent {
                     note,
@@ -4019,6 +4037,14 @@ impl Renderer {
             let mut right = [0.0_f32; BLOCK];
             if track.plugin.is_some() || track.synth.is_some() {
                 let mut events = std::mem::take(&mut track.pending);
+                track.audition_releases.retain(|&voice, (pitch, remaining)| {
+                    if *remaining >= frames {
+                        *remaining -= frames;
+                        return true;
+                    }
+                    events.push((PluginNoteEvent { note: *pitch, velocity: 0.0, on: false, offset: *remaining }, voice));
+                    false
+                });
                 if self.playing && !capturing_midi {
                     if self.chase || track.needs_chase {
                         for note in track.events.iter().filter(|note| {
@@ -4548,6 +4574,7 @@ impl Renderer {
                     for track in &mut self.tracks {
                         track.panic_source();
                         track.pending.clear();
+                        track.audition_releases.clear();
                     }
                     self.preview_drain = Some((request, self.max_latency));
                     continue;
@@ -5845,6 +5872,9 @@ fn render_worker(
                     if let Some(preview) = &mut chord_map_preview {
                         preview.panic();
                     }
+                }
+                Command::AuditionNote(id, note, velocity) => {
+                    renderer.route_live_note(id, note, velocity, true, true);
                 }
                 Command::Note(id, note, velocity, on) => {
                     renderer.queue_live_note(id, note, velocity, on);
@@ -8457,6 +8487,21 @@ mod tests {
         shared.wet_monitoring.store(false, Ordering::Relaxed);
         assert_eq!(monitor_latency_ms(&shared, 48_000, true), 0.0);
         assert_eq!(monitor_latency_ms(&shared, 48_000, false), 0.0);
+    }
+
+    #[test]
+    fn single_click_audition_emits_audio_and_releases_on_the_sample_clock() {
+        let (mut project, id) = native_synth_project(0.0, 1.0);
+        project.find_track_mut(id).unwrap().clips.clear();
+        let mut renderer = Renderer::new(project, Path::new("."), 48000).unwrap();
+        renderer.route_live_note(id, 72, 0.8, true, true);
+        let mut opening = [[0.0; 2]; 1024];
+        renderer.render(&[], &mut opening).unwrap();
+        assert!(has_native_audio(&opening));
+        assert_eq!(renderer.tracks[0].audition_releases.len(), 1);
+        renderer.render(&[], &mut vec![[0.0; 2]; 7000]).unwrap();
+        assert!(renderer.tracks[0].audition_releases.is_empty());
+        assert_eq!(renderer.position, 0.0);
     }
 
     #[test]
