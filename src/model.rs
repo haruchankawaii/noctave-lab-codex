@@ -840,6 +840,10 @@ impl Project {
             .map(Clip::end_beat)
             .fold(0.0, f64::max)
     }
+    pub fn meter_beat_length(&self) -> f64 {
+        4.0 / f64::from(self.time_signature[1].max(1))
+    }
+
     pub fn beats_per_bar(&self) -> f64 {
         self.time_signature[0] as f64 * 4.0 / self.time_signature[1] as f64
     }

@@ -3482,7 +3482,7 @@ impl Renderer {
             start_beat: self.position,
             beats,
             frames_per_beat,
-            frames_per_click: frames_per_beat * 4.0 / self.project.time_signature[1] as f64,
+            frames_per_click: frames_per_beat * self.project.meter_beat_length(),
             total_frames: (beats * frames_per_beat).round().max(1.0) as u64,
             rendered_frames: 0,
         });
@@ -4383,10 +4383,12 @@ impl Renderer {
             }
             count.rendered_frames += frames as u64;
         } else if self.metronome && self.playing {
+            let unit = self.project.meter_beat_length();
             for (i, cue_sample) in cue.iter_mut().enumerate().take(frames) {
-                let before = beats[i];
-                let after = beats[i + 1];
-                if i == 0 && self.position == 0.0 || before.floor() != after.floor() {
+                // The current sample owns grid boundaries in [start, end).
+                let start = (beats[i] / unit - 1e-9).ceil();
+                let end = (beats[i + 1] / unit - 1e-9).ceil();
+                if start != end {
                     self.click_left = (self.rate as f32 * 0.025) as u32;
                 }
                 if self.click_left > 0 {
@@ -11835,6 +11837,25 @@ mod tests {
         assert!(renderer.playing);
         assert!((renderer.position - 64.0 / 24_000.0).abs() < 1e-9);
         assert_eq!(renderer.count_in_beats_remaining(), 0.0);
+    }
+
+    #[test]
+    fn playback_and_count_in_click_on_each_eighth_in_compound_meters() {
+        for numerator in [3, 6] {
+            let mut project = Project::new();
+            project.time_signature = [numerator, 8];
+            project.bpm = 120.0;
+            let length = project.beats_per_bar();
+            let mut renderer = Renderer::new(project, Path::new("."), 8000).unwrap();
+            renderer.metronome = true;
+            renderer.start_count_in(Uuid::new_v4(), length).unwrap();
+            let mut out = vec![[0.0; 2]; 2 * usize::from(numerator) * 2000];
+            renderer.render(&[], &mut out).unwrap();
+            for subdivision in out.chunks_exact(2000) {
+                assert!(subdivision[..200].iter().any(|s| s[0].abs() > 0.05));
+                assert!(subdivision[201..].iter().all(|s| s[0] == 0.0));
+            }
+        }
     }
 
     #[test]
