@@ -479,6 +479,94 @@ struct StripOutcome {
     values_changed: bool,
 }
 
+fn channel_lanes_mut(project: &mut crate::model::Project, node: MixerNode) -> Option<&mut Vec<crate::automation::AutomationLane>> {
+    match node {
+        MixerNode::Track(id) => Some(&mut project.find_track_mut(id)?.automation),
+        MixerNode::Bus(id) => Some(&mut project.routing.find_bus_mut(id)?.automation),
+        MixerNode::Master => Some(&mut project.master_automation),
+    }
+}
+
+fn edit_channel_automation(state: &mut DawUi, ui: &mut egui::Ui, node: MixerNode, beat: f64, actions: &mut Vec<UiAction>) {
+    use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+    let Some(current) = channel_lanes_mut(&mut state.project, node) else { return };
+    let mut lanes = current.clone();
+    let mut targets = vec![(AutomationTarget::Volume, "Volume".to_owned()), (AutomationTarget::Pan, "Pan".to_owned())];
+    for send in state.project.routing.sends(node) {
+        if let Some(bus) = state.project.routing.find_bus(send.bus) {
+            targets.push((AutomationTarget::Send { bus: bus.id }, format!("Send to {}", bus.name)));
+        }
+    }
+    for fx in crate::routing::effect_chain(&state.project, node).unwrap_or(&[]) {
+        targets.push((AutomationTarget::FxMix { effect: fx.id }, format!("{} mix", fx.kind().name())));
+    }
+    ui.set_min_width(290.0);
+    ui.heading("Channel automation");
+    let mut changed = false;
+    egui::ScrollArea::vertical().max_height(350.0).show(ui, |ui| {
+        for (target, label) in targets {
+            ui.push_id(target, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    if ui.button("Add point at playhead").clicked() {
+                        let index = lanes.iter().position(|lane| lane.target == target).unwrap_or_else(|| {
+                            lanes.push(AutomationLane::new(target));
+                            lanes.len() - 1
+                        });
+                        let lane = &mut lanes[index];
+                        let value = lane.value_at(beat, target.default_value());
+                        lane.insert_or_update_point(beat, value, AutomationCurve::Linear, None);
+                        changed = true;
+                    }
+                });
+                if let Some(lane) = lanes.iter_mut().find(|lane| lane.target == target) {
+                    changed |= ui.checkbox(&mut lane.bypassed, "Bypass").changed();
+                    let (lo, hi) = target.bounds();
+                    lane.points.retain_mut(|point| {
+                        let mut remove = false;
+                        ui.push_id(point.id, |ui| ui.horizontal(|ui| {
+                            changed |= ui.add(egui::DragValue::new(&mut point.beat).speed(0.125).range(0.0..=f64::MAX).suffix(" beats")).changed();
+                            changed |= ui.add(egui::DragValue::new(&mut point.value).speed(0.01).range(lo..=hi)).changed();
+                            if ui.button(point.curve.label()).clicked() {
+                                point.curve = match point.curve { AutomationCurve::Linear => AutomationCurve::Step, AutomationCurve::Step => AutomationCurve::Linear };
+                                changed = true;
+                            }
+                            remove = ui.small_button("Remove").clicked();
+                        }));
+                        changed |= remove;
+                        !remove
+                    });
+                    lane.sort_points();
+                }
+                ui.separator();
+            });
+        }
+    });
+    if changed {
+        state.checkpoint();
+        *channel_lanes_mut(&mut state.project, node).expect("Selected mixer channel exists") = lanes;
+        state.project_changed();
+        actions.push(UiAction::ProjectChanged);
+    }
+}
+
+#[test]
+fn mixer_point_edits_reach_bus_and_master_automation() {
+    use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+    let mut project = crate::model::Project::new();
+    let bus = crate::routing::add_bus(&mut project, "Bus").unwrap();
+    for node in [MixerNode::Bus(bus), MixerNode::Master] {
+        let lanes = channel_lanes_mut(&mut project, node).unwrap();
+        lanes.push(AutomationLane::new(AutomationTarget::Volume));
+        lanes[0].insert_or_update_point(0.0, 0.25, AutomationCurve::Linear, None);
+        lanes[0].insert_or_update_point(2.0, 0.75, AutomationCurve::Linear, None);
+    }
+    for lanes in [&project.master_automation, &project.routing.find_bus(bus).unwrap().automation] {
+        assert_eq!(lanes[0].value_at(1.0, 1.0), 0.5);
+    }
+    project.validate().unwrap();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_strip_shell(
     ui_state: &mut DawUi,
@@ -556,63 +644,59 @@ fn draw_strip_shell(
                 theme::font_regular(10.0),
                 if selected { ACCENT_BLUE } else { accent },
             );
-            let auto_vol: Option<f32> = {
-                let channel_lanes: &[crate::automation::AutomationLane] = match node {
-                    MixerNode::Track(id) => ui_state
-                        .project
-                        .find_track(id)
-                        .map(|t| t.automation.as_slice())
-                        .unwrap_or(&[]),
-                    MixerNode::Bus(id) => ui_state
-                        .project
-                        .routing
-                        .find_bus(id)
-                        .map(|b| b.automation.as_slice())
-                        .unwrap_or(&[]),
-                    MixerNode::Master => &ui_state.project.master_automation,
-                };
-                let active_lanes: Vec<&crate::automation::AutomationLane> = channel_lanes
-                    .iter()
-                    .filter(|lane| !lane.bypassed && !lane.points.is_empty())
-                    .collect();
-                if !active_lanes.is_empty() {
-                    let badge_r = Rect::from_min_size(
-                        Pos2::new(ico_rect.right() + 5.0, top_r.center().y - 7.0),
-                        Vec2::new(34.0, 14.0),
-                    );
-                    ui.painter().rect_filled(badge_r, CornerRadius::same(4), theme::ACCENT_BLUE_SOFT);
-                    ui.painter().rect_stroke(
-                        badge_r,
-                        CornerRadius::same(4),
-                        Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER),
-                        StrokeKind::Inside,
-                    );
-                    ui.painter().text(
-                        badge_r.center(),
-                        Align2::CENTER_CENTER,
-                        "AUTO",
-                        theme::font_semibold(7.5),
-                        ACCENT_BLUE,
-                    );
-                    let summary: Vec<String> = active_lanes
-                        .iter()
-                        .map(|lane| {
-                            let v = lane.value_at(audio.position_beats, lane.target.default_value());
-                            format!("{}: {}", lane.target.short_label(), lane.target.format_value(v))
-                        })
-                        .collect();
-                    ui.interact(badge_r, ui.id().with(("mix_auto_badge", node)), Sense::hover())
-                        .on_hover_text(format!("Active automation:\n{}", summary.join("\n")));
-                }
-                channel_lanes
-                    .iter()
-                    .find(|l| {
-                        !l.bypassed
-                            && !l.points.is_empty()
-                            && l.target == crate::automation::AutomationTarget::Volume
-                    })
-                    .map(|l| l.value_at(audio.position_beats, *gain))
+            let channel_lanes: &[crate::automation::AutomationLane] = match node {
+                MixerNode::Track(id) => ui_state
+                    .project
+                    .find_track(id)
+                    .map(|t| t.automation.as_slice())
+                    .unwrap_or(&[]),
+                MixerNode::Bus(id) => ui_state
+                    .project
+                    .routing
+                    .find_bus(id)
+                    .map(|b| b.automation.as_slice())
+                    .unwrap_or(&[]),
+                MixerNode::Master => &ui_state.project.master_automation,
             };
+            let active_lanes = channel_lanes.iter().filter(|lane| !lane.bypassed && !lane.points.is_empty());
+            let active = active_lanes.clone().next().is_some();
+            let auto_vol = channel_lanes
+                .iter()
+                .find(|l| {
+                    !l.bypassed
+                        && !l.points.is_empty()
+                        && l.target == crate::automation::AutomationTarget::Volume
+                })
+                .map(|l| l.value_at(audio.position_beats, *gain));
+            let badge_r = Rect::from_min_size(
+                Pos2::new(ico_rect.right() + 5.0, top_r.center().y - 7.0),
+                Vec2::new(34.0, 14.0),
+            );
+            ui.painter().rect_filled(badge_r, CornerRadius::same(4), if active { theme::ACCENT_BLUE_SOFT } else { theme::SURFACE_SUBTLE });
+            ui.painter().rect_stroke(
+                badge_r,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER),
+                StrokeKind::Inside,
+            );
+            ui.painter().text(
+                badge_r.center(),
+                Align2::CENTER_CENTER,
+                "AUTO",
+                theme::font_semibold(7.5),
+                if active { ACCENT_BLUE } else { TEXT_FAINT },
+            );
+            let badge = ui.interact(badge_r, ui.id().with(("mix_auto_badge", node)), Sense::click())
+                .on_hover_ui(|ui| {
+                    ui.label("Edit channel automation");
+                    for lane in active_lanes {
+                        let value = lane.value_at(audio.position_beats, lane.target.default_value());
+                        ui.label(format!("{}: {}", lane.target.short_label(), lane.target.format_value(value)));
+                    }
+                });
+            egui::Popup::menu(&badge).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                edit_channel_automation(ui_state, ui, node, audio.position_beats, actions);
+            });
             ui.painter().text(
                 Pos2::new(top_r.right(), top_r.center().y),
                 Align2::RIGHT_CENTER,
