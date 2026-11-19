@@ -277,6 +277,8 @@ fn smooth_meter_peak(prev: [f32; 2], block_peak: [f32; 2], frames: usize, rate: 
 
 #[derive(Default)]
 struct Shared {
+    #[cfg(test)]
+    loopback_clock_origin: Option<std::time::Instant>,
     channel_meters_active: AtomicBool,
     track_meters: AtomicMeterBank<MAX_METER_TRACKS>,
     bus_meters: AtomicMeterBank<MAX_METER_BUSES>,
@@ -5473,6 +5475,8 @@ fn render_worker(
     let mut last_editor_poll = std::time::Instant::now();
     let mut shutdown_requested = false;
     let mut live_project_revision = 0;
+    #[cfg(test)]
+    let mut written_frames = 0_u64;
     let mut loopback_probe: Option<LoopbackProbeSession> = None;
     let supersedes_loopback = |command: &Command| {
         matches!(
@@ -6518,14 +6522,23 @@ fn render_worker(
         }
         if let Some(session) = &mut loopback_probe {
             let queued_before = producer.buffer().capacity() - producer.slots();
+            let now = std::time::Instant::now();
+            #[cfg(test)]
+            let now = shared.loopback_clock_origin.map_or(now, |origin| {
+                // The simulated device dequeues frame n at origin + n / rate.
+                let consumed = written_frames.saturating_sub(queued_before as u64);
+                origin + Duration::from_secs_f64(consumed as f64 / f64::from(rate))
+            });
             session.fill_output(
                 &mut output,
-                std::time::Instant::now(),
+                now,
                 queued_before,
                 rate,
                 shared.output_latency_ns.load(Ordering::Relaxed),
             );
         }
+        #[cfg(test)]
+        { written_frames += output.len() as u64; }
         for frame in output {
             let _ = producer.push(frame);
         }
@@ -11899,7 +11912,7 @@ mod tests {
             renderer.start_count_in(Uuid::new_v4(), length).unwrap();
             let mut out = vec![[0.0; 2]; 2 * usize::from(numerator) * 2000];
             renderer.render(&[], &mut out).unwrap();
-            for subdivision in out.chunks_exact(2000) {
+            for subdivision in out.as_chunks::<2000>().0 {
                 assert!(subdivision[..200].iter().any(|s| s[0].abs() > 0.05));
                 assert!(subdivision[201..].iter().all(|s| s[0] == 0.0));
             }
@@ -12885,10 +12898,9 @@ mod tests {
 
     #[test]
     fn render_worker_loopback_test_measures_delay_and_emits_event() {
-        use std::collections::VecDeque;
-
         let rate = 16_000_u32;
-        let shared = Arc::new(Shared::default());
+        let origin = std::time::Instant::now();
+        let shared = Arc::new(Shared { loopback_clock_origin: Some(origin), ..Default::default() });
         shared.running.store(true, Ordering::Relaxed);
         shared.output_latency_ns.store(4_000_000, Ordering::Relaxed);
         shared
@@ -12906,34 +12918,15 @@ mod tests {
         let request = Uuid::new_v4();
         commands.send(Command::StartLoopbackTest(request)).unwrap();
 
-        let started = std::time::Instant::now();
-        let deadline = started + Duration::from_secs(5);
-        let mut consumed_total = 0usize;
-        let mut scheduled_loopback: VecDeque<(std::time::Instant, [f32; 2])> = VecDeque::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut consumed = 0_u64;
         let mut measured = None;
-
         while std::time::Instant::now() < deadline && measured.is_none() {
-            let now = std::time::Instant::now();
-            let due_frames = (now.duration_since(started).as_secs_f64() * f64::from(rate)) as usize;
-            while consumed_total < due_frames {
-                let Ok(frame) = consumer.pop() else {
-                    break;
-                };
-                consumed_total += 1;
-                // Simulate 18 ms true round-trip = 4 ms reported DAC + 14 ms residual uncompensated.
-                scheduled_loopback.push_back((now + Duration::from_millis(18), frame));
-            }
-            while let Some(&(ts, _)) = scheduled_loopback.front() {
-                if ts <= now {
-                    let (ts, frame) = scheduled_loopback.pop_front().unwrap();
-                    let _ = input_producer.push(CapturedFrame {
-                        source_key: 0,
-                        samples: frame,
-                        at: ts,
-                    });
-                } else {
-                    break;
-                }
+            while let Ok(frame) = consumer.pop() {
+                let at = origin + Duration::from_secs_f64(consumed as f64 / f64::from(rate))
+                    + Duration::from_millis(18);
+                input_producer.push(CapturedFrame { source_key: 0, samples: frame, at }).unwrap_or_else(|_| panic!("capture capacity"));
+                consumed += 1;
             }
             while let Ok(event) = event_receiver.try_recv() {
                 if let EngineEvent::LoopbackMeasured(id, res) = event {
@@ -12951,12 +12944,12 @@ mod tests {
             .expect("Expected LoopbackMeasured event before timeout")
             .expect("Loopback probe measurement should succeed");
         assert!(
-            (result.total_round_trip_ms - 18.0).abs() < 4.5,
+            (result.total_round_trip_ms - 18.0).abs() < 0.1,
             "expected ~18 ms RT, got {:.2} ms",
             result.total_round_trip_ms
         );
         assert!(
-            (result.recommended_offset_ms - 14.0).abs() < 4.5,
+            (result.recommended_offset_ms - 14.0).abs() < 0.1,
             "expected ~+14 ms offset, got {:.2} ms",
             result.recommended_offset_ms
         );
