@@ -2947,7 +2947,7 @@ fn available_track_automation_targets(
     list
 }
 
-fn shift_project_section_automation(
+pub(super) fn shift_project_section_automation(
     project: &mut crate::model::Project,
     section_id: Uuid,
     delta_beats: f64,
@@ -2965,7 +2965,7 @@ fn shift_project_section_automation(
     );
 }
 
-fn scale_project_section_automation(
+pub(super) fn scale_project_section_automation(
     project: &mut crate::model::Project,
     section_id: Uuid,
     old_start: f64,

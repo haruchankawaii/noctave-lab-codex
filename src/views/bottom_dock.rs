@@ -5341,6 +5341,41 @@ fn draw_bass_contour_preview(ui: &mut egui::Ui, notes: &[Note], length_beats: f6
 // TAB: SONG
 // =========================================================================
 
+fn apply_song_section_edit(project: &mut crate::model::Project, idx: usize, mut edited: crate::model::SongSection) {
+    let previous = &project.sections[idx];
+    let (start, length) = (previous.start_beat, previous.length_beats);
+    if previous.locked {
+        edited.start_beat = start;
+        edited.length_beats = length;
+    }
+    if edited.length_beats != length {
+        super::arrange::scale_project_section_automation(project, edited.id, start, length, edited.start_beat, edited.length_beats);
+    } else if edited.start_beat != start {
+        super::arrange::shift_project_section_automation(project, edited.id, edited.start_beat - start);
+    }
+    project.sections[idx] = edited;
+}
+
+#[test]
+fn song_inspector_moves_and_resizes_linked_automation() {
+    use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+    let mut p = crate::model::Project::new();
+    p.sections.push(crate::model::SongSection::new("Verse", 2.0, 4.0));
+    let sec = &p.sections[0];
+    let mut lane = AutomationLane::new(AutomationTarget::Volume);
+    lane.insert_or_update_point(sec.start_beat + sec.length_beats / 2.0, 0.5, AutomationCurve::Linear, Some(sec.id));
+    p.master_automation.push(lane);
+    let mut edited = p.sections[0].clone();
+    edited.start_beat = 12.0;
+    edited.length_beats = 8.0;
+    apply_song_section_edit(&mut p, 0, edited);
+    assert_eq!(p.master_automation[0].points[0].beat, 16.0);
+    let mut moved = p.sections[0].clone();
+    moved.start_beat = 20.0;
+    apply_song_section_edit(&mut p, 0, moved);
+    assert_eq!(p.master_automation[0].points[0].beat, 24.0);
+}
+
 fn show_song_tab(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
@@ -5442,7 +5477,7 @@ fn show_song_tab(
                             .changed();
                         changed |= ui.checkbox(&mut sec.locked, "Lock").changed();
                     });
-                    ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!ui_state.project.sections[idx].locked, |ui| ui.horizontal(|ui| {
                         ui.label(theme::text_semibold("Start:", 11.5, theme::TEXT_MUTED));
                         changed |= ui
                             .add(egui::DragValue::new(&mut sec.start_beat).speed(1.0).range(0.0..=512.0))
@@ -5451,7 +5486,7 @@ fn show_song_tab(
                         changed |= ui
                             .add(egui::DragValue::new(&mut sec.length_beats).speed(1.0).range(4.0..=256.0))
                             .changed();
-                    });
+                    }));
                     ui.horizontal(|ui| {
                         ui.label(theme::text_semibold("Energy:", 11.5, theme::TEXT_MUTED));
                         changed |= ui
@@ -5540,7 +5575,7 @@ fn show_song_tab(
                 });
                 if changed {
                     ui_state.checkpoint();
-                    ui_state.project.sections[idx] = sec;
+                    apply_song_section_edit(&mut ui_state.project, idx, sec);
                     ui_state.project_changed();
                     actions.push(UiAction::ProjectChanged);
                 }
