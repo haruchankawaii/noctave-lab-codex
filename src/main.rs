@@ -2454,7 +2454,7 @@ impl App {
             }
         }
     }
-    fn spawn_reference_analysis(&mut self, path: PathBuf, for_master: bool) {
+    fn spawn_reference_analysis(&mut self, path: PathBuf, for_master: bool, clip: Option<(String, f64, f64)>) {
         if self.ui.reference_pending_flag {
             self.ui.reference_message_text =
                 "Wait for the current reference analysis to finish".into();
@@ -2471,7 +2471,10 @@ impl App {
                 .unwrap_or_else(|| "audio".into())
         );
         std::thread::spawn(move || {
-            let result = mix_assistant::analyze_reference_file(&path);
+            let result = match clip {
+                Some((name, offset, duration)) => mix_assistant::analyze_reference_clip(&path, name, offset, duration),
+                None => mix_assistant::analyze_reference_file(&path),
+            };
             let _ = tx.send(JobResult::ReferenceAnalyzed {
                 project,
                 for_master,
@@ -2490,7 +2493,7 @@ impl App {
             .add_filter("Audio reference", &["wav", "mp3", "flac", "ogg", "m4a"])
             .pick_file()
         {
-            self.spawn_reference_analysis(path, for_master);
+            self.spawn_reference_analysis(path, for_master, None);
         }
     }
     fn analyze_clip_as_reference(&mut self, clip_id: Uuid, for_master: bool) {
@@ -2503,7 +2506,9 @@ impl App {
             return;
         };
         let resolved = model::Project::resolve_audio_path(path, &self.directory);
-        self.spawn_reference_analysis(resolved, for_master);
+        let offset = clip.source_offset_beats * 60.0 / self.ui.project.bpm;
+        let duration = self.ui.project.seconds_between(clip.start_beat, clip.end_beat());
+        self.spawn_reference_analysis(resolved, for_master, Some((clip.name.clone(), offset, duration)));
     }
     fn clear_reference_track(&mut self, for_master: bool) {
         self.ui.checkpoint();

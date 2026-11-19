@@ -761,6 +761,14 @@ pub fn analyze_reference_wave(
 }
 
 /// Offline loader + analyzer entry point for reference files on disk.
+pub fn analyze_reference_clip(path: &Path, name: String, offset: f64, duration: f64) -> Result<ReferenceProfile, String> {
+    if duration > 1200.0 {
+        return Err("Reference audio exceeds the 20-minute offline analysis limit".into());
+    }
+    let wave = crate::model::load_wave_window(path, Some((offset, duration)))?;
+    analyze_reference_wave(name, Some(path.to_string_lossy().into_owned()), &wave)
+}
+
 pub fn analyze_reference_file(path: impl AsRef<Path>) -> Result<ReferenceProfile, String> {
     let path = path.as_ref();
     let wave = load_reference_wave(path)?;
@@ -2511,6 +2519,25 @@ mod tests {
                 .iter()
                 .any(|note| note.contains("Corrections were suppressed"))
         );
+    }
+
+    #[test]
+    fn clip_reference_reads_only_selected_source_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sections.wav");
+        let spec = hound::WavSpec { channels: 2, sample_rate: 8000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for i in 0..16000 {
+            let sample: i16 = if i < 8000 { 0 } else if i % 4 < 2 { 12000 } else { -12000 };
+            writer.write_sample(sample).unwrap();
+            writer.write_sample(-sample).unwrap();
+        }
+        writer.finalize().unwrap();
+        let selected = analyze_reference_clip(&path, "Chorus".into(), 1.0, 0.5).unwrap();
+        assert_eq!(selected.duration_seconds, 0.5);
+        let wave = crate::model::load_wave_window(&path, Some((1.0, 0.5))).unwrap();
+        assert_eq!(wave.samples.len(), 4000);
+        assert!(wave.samples.iter().all(|s| s[0].abs() > 0.3 && s[0] == -s[1]));
     }
 
     #[test]

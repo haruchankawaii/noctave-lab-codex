@@ -2364,7 +2364,10 @@ impl Clip {
 }
 
 pub fn load_wave(path: impl AsRef<Path>) -> Result<WaveData, String> {
-    let path = path.as_ref();
+    load_wave_window(path.as_ref(), None)
+}
+
+pub fn load_wave_window(path: &Path, window: Option<(f64, f64)>) -> Result<WaveData, String> {
     let mut reader = hound::WavReader::open(path)
         .map_err(|e| format!("Cannot read WAV {}: {e}", path.display()))?;
     let spec = reader.spec();
@@ -2376,6 +2379,16 @@ pub fn load_wave(path: impl AsRef<Path>) -> Result<WaveData, String> {
             "Only mono and stereo WAV files are supported; export a stereo source first".into(),
         );
     }
+    let sample_count = if let Some((start, duration)) = window {
+        finite_nonnegative(start, "Source offset")?;
+        finite_positive(duration, "Clip duration")?;
+        let rate = f64::from(spec.sample_rate);
+        let first = (start * rate).round() as u32;
+        let count = ((duration * rate).round() as u32).min(reader.duration().saturating_sub(first));
+        if count == 0 { return Err("Selected audio clip contains no source samples".into()); }
+        reader.seek(first).map_err(|e| format!("Cannot seek to selected audio: {e}"))?;
+        count as usize * usize::from(spec.channels)
+    } else { reader.len() as usize };
     let values: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => {
             if spec.bits_per_sample != 32 {
@@ -2383,6 +2396,7 @@ pub fn load_wave(path: impl AsRef<Path>) -> Result<WaveData, String> {
             }
             reader
                 .samples::<f32>()
+                .take(sample_count)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| format!("Invalid WAV samples: {e}"))?
         }
@@ -2393,6 +2407,7 @@ pub fn load_wave(path: impl AsRef<Path>) -> Result<WaveData, String> {
             let scale = (1_u64 << (spec.bits_per_sample - 1)) as f32;
             reader
                 .samples::<i32>()
+                .take(sample_count)
                 .map(|v| v.map(|s| s as f32 / scale))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| format!("Invalid WAV samples: {e}"))?
