@@ -1242,6 +1242,26 @@ fn draw_string_roll_canvas(
     }
 }
 
+fn apply_audio_clip_fields(clip: &mut crate::model::Clip, start: f64, length: f64, offset: f64, locked: bool) {
+    if !clip.locked {
+        clip.start_beat = start;
+        clip.length_beats = length;
+        clip.source_offset_beats = offset;
+    }
+    clip.locked = locked;
+}
+
+#[cfg(test)]
+#[test]
+fn unlocking_audio_does_not_apply_edits_from_a_locked_frame() {
+    let mut clip = crate::model::Clip::midi("geometry", 1.0, 2.0, vec![]);
+    clip.locked = true;
+    apply_audio_clip_fields(&mut clip, 7.0, 9.5, 3.0, false);
+    assert_eq!((clip.start_beat, clip.length_beats, clip.source_offset_beats), (1.0, 2.0, 0.0));
+    apply_audio_clip_fields(&mut clip, 7.0, 9.5, 3.0, false);
+    assert_eq!((clip.start_beat, clip.length_beats, clip.source_offset_beats), (7.0, 9.5, 3.0));
+}
+
 fn show_audio_clip_editor(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
@@ -1300,21 +1320,21 @@ fn show_audio_clip_editor(
     ui.horizontal(|ui| {
         ui.label(theme::text_regular("Start (beats):", 11.5, theme::TEXT_SECONDARY));
         if ui
-            .add(egui::DragValue::new(&mut start_beat).speed(0.25).range(0.0..=512.0))
+            .add_enabled(!clip.locked, egui::DragValue::new(&mut start_beat).speed(0.25).range(0.0..=512.0))
             .changed()
         {
             changed = true;
         }
         ui.label(theme::text_regular("Length:", 11.5, theme::TEXT_SECONDARY));
         if ui
-            .add(egui::DragValue::new(&mut length_beats).speed(0.25).range(0.25..=512.0))
+            .add_enabled(!clip.locked, egui::DragValue::new(&mut length_beats).speed(0.25).range(0.25..=512.0))
             .changed()
         {
             changed = true;
         }
         ui.label(theme::text_regular("Offset:", 11.5, theme::TEXT_SECONDARY));
         if ui
-            .add(egui::DragValue::new(&mut offset_beats).speed(0.25).range(0.0..=512.0))
+            .add_enabled(!clip.locked, egui::DragValue::new(&mut offset_beats).speed(0.25).range(0.0..=512.0))
             .changed()
         {
             changed = true;
@@ -1327,10 +1347,7 @@ fn show_audio_clip_editor(
     if changed {
         ui_state.checkpoint();
         let c = &mut ui_state.project.tracks[ti].clips[ci];
-        c.start_beat = start_beat;
-        c.length_beats = length_beats;
-        c.source_offset_beats = offset_beats;
-        c.locked = locked;
+        apply_audio_clip_fields(c, start_beat, length_beats, offset_beats, locked);
         ui_state.project_changed();
         actions.push(UiAction::ProjectChanged);
     }
