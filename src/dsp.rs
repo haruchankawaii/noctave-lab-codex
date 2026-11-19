@@ -1720,7 +1720,8 @@ impl Saturation {
     }
 }
 
-const LIMITER_TRUE_PEAK_LATENCY_FRAMES: usize = 6;
+// The twelve-tap reconstruction of a frame finishes eleven frames later.
+const LIMITER_TRUE_PEAK_LATENCY_FRAMES: usize = 11;
 
 struct Limiter {
     ceiling: f32,
@@ -1730,7 +1731,7 @@ struct Limiter {
     estimator: crate::mix_assistant::TruePeakEstimator,
     delay: [[f32; 2]; LIMITER_TRUE_PEAK_LATENCY_FRAMES],
     delay_pos: usize,
-    tp_hold: [f32; 4],
+    tp_hold: [f32; LIMITER_TRUE_PEAK_LATENCY_FRAMES + 1],
     tp_pos: usize,
 }
 impl Limiter {
@@ -1743,7 +1744,7 @@ impl Limiter {
             estimator: crate::mix_assistant::TruePeakEstimator::default(),
             delay: [[0.0; 2]; LIMITER_TRUE_PEAK_LATENCY_FRAMES],
             delay_pos: 0,
-            tp_hold: [0.0; 4],
+            tp_hold: [0.0; LIMITER_TRUE_PEAK_LATENCY_FRAMES + 1],
             tp_pos: 0,
         }
     }
@@ -1788,7 +1789,7 @@ impl Limiter {
 
         for frame in frames {
             let input = frame.map(clean);
-            let fir_peak = self.estimator.push_step_peak(input);
+            let fir_peak = self.estimator.limiter_step_bound(input);
             self.tp_hold[self.tp_pos] = fir_peak;
             self.tp_pos = (self.tp_pos + 1) % self.tp_hold.len();
 
@@ -2702,7 +2703,7 @@ mod tests {
         let mut tp_out = input.clone();
         tp_chain.process(&mut tp_out);
         let mut estimator = crate::mix_assistant::TruePeakEstimator::default();
-        for &frame in &tp_out[128..] {
+        for &frame in &tp_out {
             estimator.push(frame);
         }
         let tp_db = estimator.finish().unwrap();
@@ -2710,6 +2711,26 @@ mod tests {
             tp_db <= -2.95,
             "4x true-peak limiter should hold steady intersample output under -3 dBTP, got {tp_db}"
         );
+    }
+
+    #[test]
+    fn true_peak_limiter_holds_ceiling_across_burst_edges_and_block_boundaries() {
+        for phase in [0.0, 0.5, 1.0, 2.0, 3.0] {
+            let mut limiter = chain(&[effect(EffectSettings::Limiter {
+                ceiling_db: -3.0, release_ms: 120.0, true_peak: true,
+            })], 48_000);
+            let mut burst: Vec<_> = (0..180).map(|i| {
+                let s = if i < 121 { (std::f32::consts::TAU * i as f32 / 3.0 + phase).sin() * 1.25 } else { 0.0 };
+                [s, -s]
+            }).collect();
+            let mut estimator = crate::mix_assistant::TruePeakEstimator::default();
+            for chunk in burst.chunks_mut(13) {
+                limiter.process(chunk);
+                for &frame in chunk.iter() { estimator.push(frame); }
+            }
+            let db = estimator.finish().unwrap();
+            assert!((-6.0..=-2.9999).contains(&db), "phase {phase}, measured {db} dBTP");
+        }
     }
 
     #[test]

@@ -533,6 +533,16 @@ impl TruePeakEstimator {
     /// the reconstructed linear magnitude peak across both channels and all four phases.
     /// Zero heap allocation; safe for the real-time audio thread.
     pub fn push_step_peak(&mut self, frame: [f32; 2]) -> f32 {
+        self.step(frame, false)
+    }
+
+    /// Upper bound for the reconstructed peak when individual FIR inputs may be attenuated.
+    /// Opposite-polarity contributions cannot be assumed to cancel across a gain change.
+    pub(crate) fn limiter_step_bound(&mut self, frame: [f32; 2]) -> f32 {
+        self.step(frame, true)
+    }
+
+    fn step(&mut self, frame: [f32; 2], bound_attenuation: bool) -> f32 {
         let clean_frame = [
             if frame[0].is_finite() { frame[0] } else { 0.0 },
             if frame[1].is_finite() { frame[1] } else { 0.0 },
@@ -540,15 +550,22 @@ impl TruePeakEstimator {
         self.history[self.position] = clean_frame.map(f64::from);
         let mut step_max = f64::from(clean_frame[0].abs().max(clean_frame[1].abs()));
         let mut outputs = [[0.0_f64; 2]; 4];
+        let mut magnitudes = [[0.0_f64; 2]; 4];
         for (tap, coefficients) in TRUE_PEAK_FIR.iter().enumerate() {
             let sample = self.history[(self.position + 12 - tap) % 12];
             for (phase, coefficient) in coefficients.iter().enumerate() {
-                outputs[phase][0] += sample[0] * coefficient;
-                outputs[phase][1] += sample[1] * coefficient;
+                for (channel, &value) in sample.iter().enumerate() {
+                    let part = value * coefficient;
+                    outputs[phase][channel] += part;
+                    if bound_attenuation { magnitudes[phase][channel] += part.abs(); }
+                }
             }
         }
-        for output in outputs {
-            step_max = step_max.max(output[0].abs().max(output[1].abs()));
+        for (output, magnitude) in outputs.iter().zip(magnitudes) {
+            for (&sum, absolute_sum) in output.iter().zip(magnitude) {
+                let peak = if bound_attenuation { (absolute_sum + sum.abs()) * 0.5 } else { sum.abs() };
+                step_max = step_max.max(peak);
+            }
         }
         self.position = (self.position + 1) % 12;
         step_max as f32
