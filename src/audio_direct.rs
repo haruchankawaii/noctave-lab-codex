@@ -24,6 +24,10 @@ fn needs_worker(effect: &AudioEffect) -> bool {
     }
 }
 
+fn has_active_automation(lanes: &[crate::automation::AutomationLane]) -> bool {
+    lanes.iter().any(|lane| !lane.bypassed && !lane.points.is_empty())
+}
+
 fn monitored(track: &super::Track, solo: bool) -> bool {
     track.kind != TrackKind::Midi
         && track.armed
@@ -47,14 +51,14 @@ pub(super) fn worker_source_mask(project: &Project) -> u8 {
         // Routed monitoring must traverse the same bus/send graph as playback.
         return 3;
     }
-    if project.master_effects.iter().any(needs_worker) {
+    if project.master_effects.iter().any(needs_worker) || has_active_automation(&project.master_automation) {
         return 3;
     }
     let solo = project.tracks.iter().any(|track| track.solo);
     let mut wet = project
         .tracks
         .iter()
-        .filter(|track| monitored(track, solo) && track.effects.iter().any(needs_worker))
+        .filter(|track| monitored(track, solo) && (track.effects.iter().any(needs_worker) || has_active_automation(&track.automation)))
         .fold(0, |mask, track| mask | source_mask(track));
     // A stereo lane connects both physical inputs. Include this transitive
     // overlap so every parallel copy of a channel shares the worker queue and
@@ -204,6 +208,22 @@ mod tests {
             | EffectSettings::SuperThin { mix, .. } => *mix = value,
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn automated_monitors_use_the_worker_only_while_the_lane_is_active() {
+        use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+        let mut project = monitored_pair();
+        let mut lane = AutomationLane::new(AutomationTarget::Volume);
+        lane.insert_or_update_point(0.0, 0.0, AutomationCurve::Step, None);
+        project.tracks[0].automation.push(lane.clone());
+        assert_eq!(worker_source_mask(&project), 2);
+        assert_eq!(matrix(&project, AudioInputSource::Stereo), [[0.0; 2]; 2]);
+        project.tracks[0].automation[0].bypassed = true;
+        assert_eq!(worker_source_mask(&project), 0);
+        project.master_automation.push(lane);
+        assert_eq!(worker_source_mask(&project), 3);
+        assert!(needs_wet_input(&project));
     }
 
     #[test]
