@@ -178,7 +178,7 @@ fn encode_frame(
     let ms_side = encode_subframe(&side, 25);
 
     if ms_mid.bit_len() + ms_side.bit_len() < indep_l.bit_len() + indep_r.bit_len() {
-        Ok(assemble_frame(sample_rate, 8, len, frame_number, &[ms_mid, ms_side]))
+        Ok(assemble_frame(sample_rate, 10, len, frame_number, &[ms_mid, ms_side]))
     } else {
         Ok(assemble_frame(
             sample_rate,
@@ -844,7 +844,7 @@ mod tests {
 
             let mut subs = Vec::new();
             for s_idx in 0..usize::from(ch) {
-                let sub_bps = if ch_assign == 8 && s_idx == 1 { 25 } else { 24 };
+                let sub_bps = if ch_assign == 10 && s_idx == 1 { 25 } else { 24 };
                 assert_eq!(reader.read_bits(1), 0);
                 let typ = reader.read_bits(6) as u8;
                 assert_eq!(reader.read_bits(1), 0);
@@ -910,7 +910,7 @@ mod tests {
 
             if ch == 1 {
                 out[0].extend_from_slice(&subs[0]);
-            } else if ch_assign == 8 {
+            } else if ch_assign == 10 {
                 for (&m, &s) in subs[0][..blk_size].iter().zip(&subs[1][..blk_size]) {
                     let mid = i64::from(m);
                     let side = i64::from(s);
@@ -934,6 +934,15 @@ mod tests {
         }
         assert_eq!(&md5.finalize(), expected_md5);
         (sr, ch, out)
+    }
+
+    #[test]
+    fn correlated_stereo_uses_the_standard_mid_side_channel_assignment() {
+        let left: Vec<i32> = (0..4096).map(|i| 10000 + 7 * i).collect();
+        let right = left.iter().map(|sample| sample - 201).collect();
+        let channels = [left, right];
+        let frame = encode_frame(16000, &channels, 0, 4096, 0).unwrap();
+        assert_eq!(frame[3] >> 4, 0b1010);
     }
 
     #[test]
