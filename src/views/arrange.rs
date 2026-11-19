@@ -1044,16 +1044,8 @@ pub fn show(
                     }
                     let cur_bpm = ui_state.project.tempo_timeline().tempo_at(beat);
                     ui_state.checkpoint();
-                    ui_state.project.tempo_map.push(crate::tempo::TempoPoint::new(
-                        beat,
-                        cur_bpm,
-                        crate::tempo::TempoCurve::Linear,
-                    ));
-                    ui_state.project.tempo_map.sort_by(|a, b| {
-                        a.beat.partial_cmp(&b.beat).unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                    ui_state.project_changed();
-                    actions.push(UiAction::ProjectChanged);
+                    let point = crate::tempo::TempoPoint::new(beat, cur_bpm, crate::tempo::TempoCurve::Linear);
+                    edit_tempo_lane(ui_state, actions, |points| points.push(point));
                 }
 
                 let tempo_lane_resp = ui.interact(
@@ -1150,33 +1142,31 @@ pub fn show(
                             .clicked()
                         {
                             ui_state.checkpoint();
-                            if let Some(p) = ui_state.project.tempo_map.iter_mut().find(|p| p.id == pt.id) {
-                                p.curve = if is_linear {
-                                    crate::tempo::TempoCurve::Step
-                                } else {
-                                    crate::tempo::TempoCurve::Linear
-                                };
-                            }
-                            ui_state.project_changed();
-                            actions.push(UiAction::ProjectChanged);
+                            edit_tempo_lane(ui_state, actions, |points| {
+                                if let Some(p) = points.iter_mut().find(|p| p.id == pt.id) {
+                                    p.curve = if is_linear {
+                                        crate::tempo::TempoCurve::Step
+                                    } else {
+                                        crate::tempo::TempoCurve::Linear
+                                    };
+                                }
+                            });
                             ui.close();
                         }
                         if ui.button(format!("Match Base BPM ({:.0})", ui_state.project.bpm)).clicked() {
                             ui_state.checkpoint();
                             let base = ui_state.project.bpm;
-                            if let Some(p) = ui_state.project.tempo_map.iter_mut().find(|p| p.id == pt.id) {
-                                p.bpm = base;
-                            }
-                            ui_state.project_changed();
-                            actions.push(UiAction::ProjectChanged);
+                            edit_tempo_lane(ui_state, actions, |points| {
+                                if let Some(p) = points.iter_mut().find(|p| p.id == pt.id) {
+                                    p.bpm = base;
+                                }
+                            });
                             ui.close();
                         }
                         ui.separator();
                         if ui.button("Delete Tempo Point").clicked() {
                             ui_state.checkpoint();
-                            ui_state.project.tempo_map.retain(|p| p.id != pt.id);
-                            ui_state.project_changed();
-                            actions.push(UiAction::ProjectChanged);
+                            edit_tempo_lane(ui_state, actions, |points| points.retain(|p| p.id != pt.id));
                             ui.close();
                         }
                     });
@@ -1192,16 +1182,8 @@ pub fn show(
                     }
                     let bpm = y_to_bpm(pos.y).clamp(crate::tempo::MIN_BPM, crate::tempo::MAX_BPM);
                     ui_state.checkpoint();
-                    ui_state.project.tempo_map.push(crate::tempo::TempoPoint::new(
-                        beat,
-                        bpm,
-                        crate::tempo::TempoCurve::Linear,
-                    ));
-                    ui_state.project.tempo_map.sort_by(|a, b| {
-                        a.beat.partial_cmp(&b.beat).unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                    ui_state.project_changed();
-                    actions.push(UiAction::ProjectChanged);
+                    let point = crate::tempo::TempoPoint::new(beat, bpm, crate::tempo::TempoCurve::Linear);
+                    edit_tempo_lane(ui_state, actions, |points| points.push(point));
                 }
 
                 tempo_lane_resp.context_menu(|ui| {
@@ -1213,16 +1195,8 @@ pub fn show(
                         }
                         let cur_bpm = ui_state.project.tempo_timeline().tempo_at(beat);
                         ui_state.checkpoint();
-                        ui_state.project.tempo_map.push(crate::tempo::TempoPoint::new(
-                            beat,
-                            cur_bpm,
-                            crate::tempo::TempoCurve::Linear,
-                        ));
-                        ui_state.project.tempo_map.sort_by(|a, b| {
-                            a.beat.partial_cmp(&b.beat).unwrap_or(std::cmp::Ordering::Equal)
-                        });
-                        ui_state.project_changed();
-                        actions.push(UiAction::ProjectChanged);
+                        let point = crate::tempo::TempoPoint::new(beat, cur_bpm, crate::tempo::TempoCurve::Linear);
+                        edit_tempo_lane(ui_state, actions, |points| points.push(point));
                         ui.close();
                     }
                     if ui
@@ -1233,9 +1207,7 @@ pub fn show(
                         .clicked()
                     {
                         ui_state.checkpoint();
-                        ui_state.project.tempo_map.clear();
-                        ui_state.project_changed();
-                        actions.push(UiAction::ProjectChanged);
+                        edit_tempo_lane(ui_state, actions, Vec::clear);
                         ui.close();
                     }
                 });
@@ -2195,19 +2167,14 @@ pub fn show(
                                     while other_beats.iter().any(|b| (*b - target_beat).abs() < 0.05) {
                                         target_beat += 0.0625;
                                     }
-                                    if let Some(pt) =
-                                        ui_state.project.tempo_map.iter_mut().find(|p| p.id == point_id)
-                                    {
-                                        pt.beat = target_beat;
-                                        pt.bpm = new_bpm;
-                                    }
-                                    ui_state.project.tempo_map.sort_by(|a, b| {
-                                        a.beat
-                                            .partial_cmp(&b.beat)
-                                            .unwrap_or(std::cmp::Ordering::Equal)
+                                    edit_tempo_lane(ui_state, actions, |points| {
+                                        if let Some(pt) =
+                                            points.iter_mut().find(|p| p.id == point_id)
+                                        {
+                                            pt.beat = target_beat;
+                                            pt.bpm = new_bpm;
+                                        }
                                     });
-                                    ui_state.project_changed();
-                                    actions.push(UiAction::ProjectChanged);
                                 }
                             }
                             TimelineDragKind::AutomationPointDrag {
@@ -2871,6 +2838,44 @@ struct AutoSubLaneCtx {
     snap_on: bool,
     snap_beats: f64,
     pointer_pos: Option<Pos2>,
+}
+
+fn edit_tempo_lane(
+    ui_state: &mut DawUi,
+    actions: &mut Vec<UiAction>,
+    edit: impl FnOnce(&mut Vec<crate::tempo::TempoPoint>),
+) {
+    let mut points = ui_state.project.tempo_map.clone();
+    edit(&mut points);
+    match ui_state.project.set_tempo_map(points) {
+        Ok(()) => {
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+        }
+        Err(error) => ui_state.status_toast = error,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn tempo_lane_edits_preserve_trimmed_audio_seconds() {
+    use crate::model::{Clip, ClipContent, TrackKind};
+    use crate::tempo::{TempoPoint, TempoCurve};
+    let mut ui = DawUi::new();
+    let track = ui.project.add_track(TrackKind::Audio);
+    let mut clip = Clip::midi("trim", 0.0, 2.0, vec![]);
+    clip.source_offset_beats = 1.0;
+    clip.content = ClipContent::Audio { path: "take.wav".into(), peaks: vec![], source_duration_seconds: 3.0 };
+    let id = clip.id;
+    ui.project.find_track_mut(track).unwrap().clips.push(clip);
+    let mut actions = Vec::new();
+    ui.checkpoint();
+    edit_tempo_lane(&mut ui, &mut actions, |p| p.push(TempoPoint::new(0.0, 60.0, TempoCurve::Step)));
+    assert_eq!(ui.project.find_clip(id).unwrap().length_beats, 1.0);
+    edit_tempo_lane(&mut ui, &mut actions, Vec::clear);
+    assert_eq!(ui.project.find_clip(id).unwrap().length_beats, 2.0);
+    assert_eq!(ui.project.find_clip(id).unwrap().source_offset_beats, 1.0);
+    assert!(ui.undo());
 }
 
 fn automation_section_at(sections: &[SongSection], beat: f64) -> Option<Uuid> {
