@@ -666,17 +666,26 @@ pub fn draw_compressor_graph_params(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+pub fn clip_waveform_peaks(clip: &crate::model::Clip, bpm: f64, duration: f64) -> &[f32] {
+    let ClipContent::Audio { peaks, source_duration_seconds, .. } = &clip.content else { return &[] };
+    if *source_duration_seconds <= 0.0 { return peaks; }
+    let start = clip.source_offset_beats * 60.0 / bpm;
+    let scale = peaks.len() as f64 / source_duration_seconds;
+    let first = ((start * scale).floor() as usize).min(peaks.len());
+    let end = (((start + duration) * scale).ceil() as usize).clamp(first, peaks.len());
+    &peaks[first..end]
+}
+
 pub fn draw_clip_card(
     painter: &Painter,
     rect: Rect,
-    title: &str,
-    content: &ClipContent,
-    length_beats: f64,
+    clip: &crate::model::Clip,
+    bpm: f64,
+    duration: f64,
     active: bool,
-    locked: bool,
     is_idea: bool,
 ) {
+    let (title, content, locked) = (&clip.name, &clip.content, clip.locked);
     let base_tint = if is_idea {
         Color32::from_rgb(237, 233, 254)
     } else if matches!(content, ClipContent::Audio { .. }) {
@@ -732,11 +741,11 @@ pub fn draw_clip_card(
     }
 
     match content {
-        ClipContent::Midi { notes } => {
-            draw_midi_notes_preview(painter, body, notes, length_beats.max(0.25), accent);
+        ClipContent::Midi { .. } => {
+            draw_midi_notes_preview(painter, body, &clip.effective_notes(), clip.length_beats, accent);
         }
-        ClipContent::Audio { peaks, .. } => {
-            draw_waveform_peaks_preview(painter, body, peaks, accent);
+        ClipContent::Audio { .. } => {
+            draw_waveform_peaks_preview(painter, body, clip_waveform_peaks(clip, bpm, duration), accent);
         }
     }
 }
@@ -757,7 +766,7 @@ pub fn draw_midi_notes_preview(
         .map(|n| n.pitch)
         .max()
         .unwrap_or(72)
-        .max(min_p + 12);
+        .max(min_p.saturating_add(12));
     let span = (max_p - min_p).max(12) as f32;
     let p_clip = painter.with_clip_rect(body);
     for note in notes {

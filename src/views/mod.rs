@@ -400,7 +400,7 @@ fn handle_shortcuts(
             && let Some(clip) = ui_state.project.find_clip(clip_id)
             && let crate::model::ClipContent::Midi { notes } = &clip.content
         {
-            ui_state.selected_note_indices = (0..notes.len()).collect();
+            ui_state.selected_note_indices = notes.iter().enumerate().filter(|(_, n)| n.start_beat < clip.source_offset_beats + clip.length_beats && n.start_beat + n.length_beats > clip.source_offset_beats).map(|(i, _)| i).collect();
         } else if ui_state.selected_clip.is_none()
             && let Some(cid) = ui_state
                 .selected_track
@@ -518,7 +518,7 @@ fn handle_shortcuts(
                                     .map(|n| n.start_beat)
                                     .fold(f64::INFINITY, f64::min);
                                 let db = if min_b.is_finite() {
-                                    db_raw.max(-min_b)
+                                    db_raw.max((clip.source_offset_beats - min_b).min(0.0))
                                 } else {
                                     db_raw
                                 };
@@ -729,7 +729,7 @@ fn paste_clipboard(ui_state: &mut DawUi, position_beats: f64, actions: &mut Vec<
             .iter()
             .map(|n| n.start_beat)
             .fold(f64::INFINITY, f64::min);
-        let paste_rel = (position_beats - clip.start_beat).max(0.0);
+        let paste_rel = clip.source_offset_beats + (position_beats - clip.start_beat).max(0.0);
         let to_paste = ui_state.note_clipboard.clone();
         ui_state.checkpoint();
         if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
@@ -739,7 +739,7 @@ fn paste_clipboard(ui_state: &mut DawUi, position_beats: f64, actions: &mut Vec<
             let mut max_end = clip_mut.length_beats;
             for mut n in to_paste {
                 n.start_beat = (paste_rel + (n.start_beat - min_start)).max(0.0);
-                max_end = max_end.max(n.start_beat + n.length_beats);
+                max_end = max_end.max(n.start_beat + n.length_beats - clip_mut.source_offset_beats);
                 notes.push(n);
             }
             clip_mut.length_beats = max_end;
@@ -813,7 +813,7 @@ fn duplicate_selected(ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
             let old_len = notes.len();
             for mut n in selected {
                 n.start_beat += span;
-                clip_mut.length_beats = clip_mut.length_beats.max(n.start_beat + n.length_beats);
+                clip_mut.length_beats = clip_mut.length_beats.max(n.start_beat + n.length_beats - clip_mut.source_offset_beats);
                 notes.push(n);
             }
             ui_state.selected_note_indices = (old_len..notes.len()).collect();
@@ -1676,6 +1676,28 @@ mod tests {
         } else {
             panic!("expected MIDI clip");
         }
+    }
+
+    #[test]
+    fn trimmed_clip_paste_and_waveform_use_the_visible_source_window() {
+        use crate::model::{Clip, ClipContent, Note, TrackKind};
+        let mut state = DawUi::new();
+        let track = state.project.add_track(TrackKind::Midi);
+        let mut clip = Clip::midi("Right half", 4.0, 2.0, vec![]);
+        clip.source_offset_beats = 2.0;
+        let id = clip.id;
+        state.project.find_track_mut(track).unwrap().clips.push(clip);
+        state.select_clip(id);
+        state.bottom_tab = BottomTab::Clip;
+        state.note_clipboard.push(Note { pitch: 72, start_beat: 0.0, length_beats: 0.25, velocity: 0.8, string_position: None });
+        paste_clipboard(&mut state, 4.5, &mut vec![]);
+        let clip = state.project.find_clip_mut(id).unwrap();
+        assert_eq!(clip.effective_notes()[0].start_beat, 0.5);
+        assert_eq!(clip.length_beats, 2.0);
+        clip.content = ClipContent::Audio { path: "split.wav".into(), source_duration_seconds: 2.0, peaks: vec![0.0, 0.0, 0.8, 0.9] };
+        assert_eq!(crate::widgets::clip_waveform_peaks(clip, 120.0, 1.0), [0.8, 0.9]);
+        clip.source_offset_beats = 0.0;
+        assert_eq!(crate::widgets::clip_waveform_peaks(clip, 120.0, 1.0), [0.0, 0.0]);
     }
 
     #[test]

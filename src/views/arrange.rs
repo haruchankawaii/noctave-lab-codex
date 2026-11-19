@@ -1249,7 +1249,8 @@ pub fn show(
                     }
 
                     let mut cur_y = tracks_top - vscroll_y;
-                    for (row_idx, (_, track)) in visible_tracks.iter().enumerate() {
+                    let clip_timeline = ui_state.project.tempo_timeline();
+            for (row_idx, (_, track)) in visible_tracks.iter().enumerate() {
                         let clip_h = track_heights
                             .get(&track.id)
                             .copied()
@@ -1613,11 +1614,10 @@ pub fn show(
                             widgets::draw_clip_card(
                                 &pt_tl,
                                 full_crect,
-                                &clip.name,
-                                &clip.content,
-                                clip.length_beats,
+                                clip,
+                                ui_state.project.bpm,
+                                clip_timeline.seconds_between(clip.start_beat, clip.end_beat()),
                                 selected,
-                                clip.locked,
                                 track.kind == TrackKind::Idea,
                             );
                             if ui_state.project.clip_is_frozen(track, clip) {

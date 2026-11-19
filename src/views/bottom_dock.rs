@@ -359,15 +359,17 @@ fn show_midi_clip_editor(
             ui_state.checkpoint();
             let q = ui_state.quantize_grid.max(0.0625);
             let sel = ui_state.selected_note_indices.clone();
+            let clip = &ui_state.project.tracks[ti].clips[ci];
+            let (offset, length) = (clip.source_offset_beats, clip.length_beats);
             if let ClipContent::Midi { notes } =
                 &mut ui_state.project.tracks[ti].clips[ci].content
             {
                 for (idx, n) in notes.iter_mut().enumerate() {
-                    if sel.is_empty() || sel.contains(&idx) {
-                        n.start_beat = ((n.start_beat / q).round() * q).max(0.0);
+                    if (sel.is_empty() || sel.contains(&idx)) && n.start_beat >= offset && n.start_beat < offset + length {
+                        n.start_beat = offset + (((n.start_beat - offset) / q).round() * q).clamp(0.0, (length - 1e-6).max(0.0));
                     }
                 }
-                notes.sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat));
+                sort_notes_preserving_selection(notes, &mut ui_state.selected_note_indices);
             }
             ui_state.project_changed();
             actions.push(UiAction::ProjectChanged);
@@ -451,7 +453,7 @@ fn draw_piano_roll_canvas(
 ) {
     let key_col_w = 48.0;
     let clip_id = ui_state.project.tracks[ti].clips[ci].id;
-    let clip_len = ui_state.project.tracks[ti].clips[ci].length_beats.max(1.0);
+    let clip_len = ui_state.project.tracks[ti].clips[ci].length_beats;
     let clip_start = ui_state.project.tracks[ti].clips[ci].start_beat;
     let bpb = ui_state.project.beats_per_bar().max(0.25);
     let beat_unit = 4.0 / f64::from(ui_state.project.time_signature[1].max(1));
@@ -465,14 +467,12 @@ fn draw_piano_roll_canvas(
     let high = ui_state.piano_high_note.max(low + 12).min(108);
     let num_rows = usize::from(high - low + 1);
 
+    let source_offset = ui_state.project.tracks[ti].clips[ci].source_offset_beats;
     let mut notes = match &ui_state.project.tracks[ti].clips[ci].content {
-        ClipContent::Midi { notes } => notes.clone(),
+        ClipContent::Midi { notes } => notes.iter().cloned().map(|mut n| { n.start_beat -= source_offset; n }).collect::<Vec<_>>(),
         _ => return,
     };
-    let span_beats = notes
-        .iter()
-        .map(|n| n.start_beat + n.length_beats)
-        .fold(clip_len.max(4.0), f64::max);
+    let span_beats = clip_len.max(4.0);
     let total_w = (span_beats as f32 * ppb + key_col_w + 48.0).max(ui.available_width());
     let total_h = num_rows as f32 * row_h;
     let mut notes_modified = false;
@@ -586,12 +586,15 @@ fn draw_piano_roll_canvas(
             let pointer_pos = ui.input(|i| i.pointer.latest_pos());
             let mut hit_note_rects: Vec<(usize, Rect)> = Vec::with_capacity(notes.len());
             for (idx, note) in notes.iter().enumerate() {
+                let local_start = note.start_beat.max(0.0);
+                let local_end = (note.start_beat + note.length_beats).min(clip_len);
+                if local_end <= local_start { continue; }
                 if note.pitch < low || note.pitch > high {
                     continue;
                 }
                 let row = usize::from(high - note.pitch);
-                let nx = canvas_rect.left() + key_col_w + note.start_beat as f32 * ppb;
-                let nw = (note.length_beats as f32 * ppb).max(6.0);
+                let nx = canvas_rect.left() + key_col_w + local_start as f32 * ppb;
+                let nw = ((local_end - local_start) as f32 * ppb).max(1.0);
                 let ny = canvas_rect.top() + row as f32 * row_h + 1.0;
                 let rect = Rect::from_min_size(Pos2::new(nx, ny), Vec2::new(nw, (row_h - 2.0).max(4.0)));
                 let selected = ui_state.selected_note_indices.contains(&idx);
@@ -827,7 +830,9 @@ fn draw_piano_roll_canvas(
                                         .fold(f64::INFINITY, f64::min);
                                     let mut delta_beats = new_anchor_start - *anchor_start;
                                     if min_peer_start.is_finite() {
-                                        delta_beats = delta_beats.max(-min_peer_start);
+                                        let last = peers.iter().map(|(_, _, start)| *start).fold(min_peer_start, f64::max);
+                                        let earliest = min_peer_start.min(0.0);
+                                        delta_beats = delta_beats.clamp(earliest - min_peer_start, (clip_len - 1e-6 - last).max(0.0));
                                     }
 
                                     let r = ((pos.y - canvas_rect.top()) / row_h).floor() as i32;
@@ -852,7 +857,7 @@ fn draw_piano_roll_canvas(
                                     for &(peer_idx, orig_pitch, orig_start) in peers {
                                         if let Some(note) = notes.get_mut(peer_idx) {
                                             note.pitch = (i32::from(orig_pitch) + delta_pitch) as u8;
-                                            note.start_beat = (orig_start + delta_beats).max(0.0);
+                                            note.start_beat = (orig_start + delta_beats).max(-source_offset);
                                         }
                                     }
                                     notes_modified = true;
@@ -865,7 +870,7 @@ fn draw_piano_roll_canvas(
                                     } else {
                                         raw_end
                                     };
-                                    notes[d.note_idx].length_beats = (end_b - *anchor_start).max(0.0625);
+                                    notes[d.note_idx].length_beats = (end_b.min(clip_len) - *anchor_start).max(1e-6);
                                     notes_modified = true;
                                 }
                                 PianoNoteDragMode::ResizeLeft { anchor_end } => {
@@ -976,11 +981,12 @@ fn draw_piano_roll_canvas(
                                             raw_beat
                                         };
                                         ui_state.checkpoint();
+                                        if start_beat >= clip_len { return; }
                                         let new_idx = notes.len();
                                         notes.push(Note {
                                             pitch,
                                             start_beat,
-                                            length_beats: step,
+                                            length_beats: step.min(clip_len - start_beat),
                                             velocity: ui_state.default_note_velocity,
                                             string_position: None,
                                         });
@@ -1053,6 +1059,7 @@ fn draw_piano_roll_canvas(
         if let ClipContent::Midi { notes: dst } =
             &mut ui_state.project.tracks[ti].clips[ci].content
         {
+            for n in &mut notes { n.start_beat += source_offset; }
             *dst = notes;
         }
         ui_state.project_changed();
@@ -1072,7 +1079,7 @@ fn draw_string_roll_canvas(
         return;
     };
     let num_strings = layout.tuning.len();
-    let clip_len = ui_state.project.tracks[ti].clips[ci].length_beats.max(4.0);
+    let clip_len = ui_state.project.tracks[ti].clips[ci].length_beats;
     let roll_viewport = ui.available_rect_before_wrap();
     if let Some((_ptr, factor)) = super::consume_ctrl_wheel(ui, roll_viewport) {
         ui_state.piano_pixels_per_beat = (ui_state.piano_pixels_per_beat * factor).clamp(20.0, 220.0);
@@ -1083,8 +1090,9 @@ fn draw_string_roll_canvas(
     let total_w = (clip_len as f32 * ppb + label_w + 48.0).max(ui.available_width());
     let total_h = (num_strings as f32 * row_h).max(110.0);
 
+    let source_offset = ui_state.project.tracks[ti].clips[ci].source_offset_beats;
     let mut notes = match &ui_state.project.tracks[ti].clips[ci].content {
-        ClipContent::Midi { notes } => notes.clone(),
+        ClipContent::Midi { notes } => notes.iter().cloned().map(|mut n| { n.start_beat -= source_offset; n }).collect::<Vec<_>>(),
         _ => return,
     };
     let mut modified = false;
@@ -1160,6 +1168,9 @@ fn draw_string_roll_canvas(
 
             // Draw notes placed onto strings
             for (idx, note) in notes.iter().enumerate() {
+                let local_start = note.start_beat.max(0.0);
+                let local_end = (note.start_beat + note.length_beats).min(clip_len);
+                if local_end <= local_start { continue; }
                 let (phys_idx, fret) = if let Some(sp) = note.string_position {
                     (usize::from(sp.string).min(num_strings.saturating_sub(1)), sp.fret)
                 } else {
@@ -1178,8 +1189,8 @@ fn draw_string_roll_canvas(
                     best
                 };
                 let display_row = num_strings - 1 - phys_idx;
-                let nx = canvas_rect.left() + label_w + note.start_beat as f32 * ppb;
-                let nw = (note.length_beats as f32 * ppb).max(18.0);
+                let nx = canvas_rect.left() + label_w + local_start as f32 * ppb;
+                let nw = ((local_end - local_start) as f32 * ppb).max(1.0);
                 let ny = canvas_rect.top() + display_row as f32 * row_h + 4.0;
                 let rect = Rect::from_min_size(Pos2::new(nx, ny), Vec2::new(nw, row_h - 8.0));
                 let sel = ui_state.selected_note_indices.contains(&idx);
@@ -1202,11 +1213,12 @@ fn draw_string_roll_canvas(
                             let open = layout.tuning[phys_idx];
                             let step = ui_state.quantize_grid.max(0.25);
                             let beat = (((pos.x - canvas_rect.left() - label_w) / ppb).max(0.0) as f64 / step).floor() * step;
+                            if beat >= clip_len { return; }
                             ui_state.checkpoint();
                             notes.push(Note {
                                 pitch: open,
                                 start_beat: beat,
-                                length_beats: step,
+                                length_beats: step.min(clip_len - beat),
                                 velocity: ui_state.default_note_velocity,
                                 string_position: Some(crate::strings::StringPosition {
                                     string: phys_idx as u8,
@@ -1223,6 +1235,7 @@ fn draw_string_roll_canvas(
         if let ClipContent::Midi { notes: dst } =
             &mut ui_state.project.tracks[ti].clips[ci].content
         {
+            for n in &mut notes { n.start_beat += source_offset; }
             *dst = notes;
         }
         ui_state.project_changed();
@@ -1258,14 +1271,8 @@ fn show_audio_clip_editor(
     ci: usize,
 ) {
     let clip = ui_state.project.tracks[ti].clips[ci].clone();
-    let (peaks, duration) = match &clip.content {
-        ClipContent::Audio {
-            peaks,
-            source_duration_seconds,
-            ..
-        } => (peaks.clone(), *source_duration_seconds),
-        _ => return,
-    };
+    let duration = ui_state.project.seconds_between(clip.start_beat, clip.end_beat());
+    let peaks = widgets::clip_waveform_peaks(&clip, ui_state.project.bpm, duration);
 
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(&clip.name, 13.0, theme::TEXT_PRIMARY));
@@ -1357,7 +1364,7 @@ fn show_audio_clip_editor(
     widgets::draw_waveform_peaks_preview(
         ui.painter(),
         wave_rect.shrink(8.0),
-        &peaks,
+        peaks,
         ACCENT_CYAN,
     );
 }
@@ -1732,7 +1739,9 @@ fn show_idea_clip_editor(
         ));
     }
 
-    if let ClipContent::Audio { peaks, .. } = &clip.content {
+    if matches!(clip.content, ClipContent::Audio { .. }) {
+        let duration = ui_state.project.seconds_between(clip.start_beat, clip.end_beat());
+        let peaks = widgets::clip_waveform_peaks(&clip, ui_state.project.bpm, duration);
         ui.add_space(4.0);
         let avail_w = ui.available_width().max(200.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 38.0), Sense::hover());
@@ -6126,7 +6135,9 @@ fn show_rhythm_analysis_editor(
         .or_else(|| analysis.raw_hits.first().map(|h| h.index));
 
     // Waveform + clickable detected onset markers
-    if let ClipContent::Audio { peaks, .. } = &clip.content {
+    if matches!(clip.content, ClipContent::Audio { .. }) {
+        let duration = ui_state.project.seconds_between(clip.start_beat, clip.end_beat());
+        let peaks = widgets::clip_waveform_peaks(&clip, ui_state.project.bpm, duration);
         let w = ui.available_width().max(200.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
         ui.painter().rect_filled(rect, 6.0, theme::SURFACE_SUBTLE);
