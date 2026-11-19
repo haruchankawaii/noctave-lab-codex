@@ -184,7 +184,7 @@ def analyze_stereo_instances(samples, sample_rate, *, progress=None, check_cance
     coherent_energy = float(histogram.sum())
     coherent_fraction = coherent_energy / max(total_energy, _EPS)
     report = {"algorithm_version": SPATIAL_VERSION, "candidate_count": 0,
-              "coherent_energy_fraction": coherent_fraction,
+              "coherent_energy_fraction": float(coherent_fraction),
               "reason": "Insufficient evidence for two stable concurrent pan groups",
               "histogram": [{"pan": float(p), "fraction": float(e / max(coherent_energy, _EPS))}
                             for p, e in zip(_CENTERS, histogram)],

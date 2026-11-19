@@ -1,6 +1,11 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
+    foreach ($required in 'README.md', 'notebooks/README.md', 'notebooks/Noctave_Audio_Separation_Colab.ipynb') {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+            throw "Required distribution file is missing: $required"
+        }
+    }
     . (Join-Path $PSScriptRoot 'asio-build-env.ps1')
     cargo test --all-targets --all-features
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
@@ -13,7 +18,14 @@ try {
     Copy-Item -LiteralPath 'README.md' -Destination 'dist\README.md' -Force
     Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open DAW.cmd' -Force
     New-Item -ItemType Directory -Force -Path 'dist\docs' | Out-Null
-    Copy-Item -Path 'docs\*' -Destination 'dist\docs' -Recurse -Force
+    $questionnaire = 'KUESIONER_PREFERENSI_DAW.md'
+    $oldPackagedCopy = Join-Path 'dist/docs' $questionnaire
+    if (Test-Path -LiteralPath $oldPackagedCopy -PathType Leaf) {
+        Remove-Item -LiteralPath $oldPackagedCopy
+    }
+    Get-ChildItem -LiteralPath 'docs' | Where-Object Name -ne $questionnaire | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination 'dist\docs' -Recurse -Force
+    }
     New-Item -ItemType Directory -Force -Path 'dist\licenses' | Out-Null
     Copy-Item -LiteralPath 'vendor\vst3-host\LICENSE' -Destination 'dist\licenses\vst3-host.txt' -Force
     Copy-Item -LiteralPath 'vendor\cpal\LICENSE' -Destination 'dist\licenses\cpal.txt' -Force
