@@ -871,6 +871,16 @@ impl Project {
         self.tempo_timeline().next_tempo_boundary(beat)
     }
     pub fn render_signature(&self, track: &Track) -> String {
+        let signature = self.instrument_cache_signature(track);
+        // Older caches of automated channels may already contain mixer gain.
+        if track.automation.is_empty() && self.master_automation.is_empty() {
+            signature
+        } else {
+            format!("pre-mixer-{signature}")
+        }
+    }
+
+    fn instrument_cache_signature(&self, track: &Track) -> String {
         if let Some(rack) = &track.external_drum_rack
             && rack.shared_instance
             && rack.enabled
@@ -1025,6 +1035,7 @@ impl Project {
         isolated.routing = Default::default();
         isolated.master_gain = 1.0;
         isolated.master_effects.clear();
+        isolated.master_automation.clear();
         isolated
             .tracks
             .retain(|t| t.id == track_id || lanes.contains(&t.id));

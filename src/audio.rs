@@ -6937,6 +6937,7 @@ fn prepare_frozen_cache_source(project: &Project) -> Result<Project, String> {
     source.routing = Default::default();
     source.master_gain = 1.0;
     source.master_effects.clear();
+    source.master_automation.clear();
     let source_id = shared_source.map_or(source.tracks[0].id, |track| track.id);
     let track = source
         .find_track_mut(source_id)
@@ -6946,6 +6947,7 @@ fn prepare_frozen_cache_source(project: &Project) -> Result<Project, String> {
     track.muted = false;
     track.solo = false;
     track.effects.clear();
+    track.automation.clear();
     track.render_cache = None;
     track.region_caches.clear();
     Ok(source)
@@ -7990,6 +7992,15 @@ mod tests {
         project
             .master_effects
             .push(effect(EffectSettings::Gain { gain_db: -6.0 }));
+        use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+        for lanes in [&mut project.tracks[0].automation, &mut project.master_automation] {
+            let mut gain = AutomationLane::new(AutomationTarget::Volume);
+            gain.insert_or_update_point(0.0, 0.5, AutomationCurve::Step, None);
+            lanes.push(gain);
+        }
+        let mut mix = AutomationLane::new(AutomationTarget::FxMix { effect: project.tracks[0].effects[0].id });
+        mix.insert_or_update_point(0.0, 0.4, AutomationCurve::Step, None);
+        project.tracks[0].automation.push(mix);
         let mut live = Renderer::new(project.clone(), directory.path(), 48_000).unwrap();
         live.play();
         let cache_path = directory.path().join("acoustic-drums-cache.wav");
