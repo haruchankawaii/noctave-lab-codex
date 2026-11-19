@@ -1377,6 +1377,14 @@ fn overlapping_band(left: &Accumulator, right: &Accumulator) -> Option<(usize, u
 /// Cheap project-only fingerprint for immediate UI staleness. Derived cache and
 /// waveform display data do not change the intended mix; disk metadata belongs
 /// to input_signature and must also be rechecked before preview/apply.
+fn audible_automation(lanes: &[crate::automation::AutomationLane]) -> Vec<impl Serialize + '_> {
+    lanes.iter().filter(|lane| !lane.bypassed && !lane.points.is_empty()).map(|lane| {
+        let points: Vec<_> = lane.points.iter()
+            .map(|point| (point.beat, point.value, point.curve)).collect();
+        (lane.target, points)
+    }).collect()
+}
+
 pub fn project_signature(project: &Project, settings: &MixSettings, rate: u32) -> String {
     #[derive(Serialize)]
     enum Content<'a> {
@@ -1427,7 +1435,7 @@ pub fn project_signature(project: &Project, settings: &MixSettings, rate: u32) -
                     &track.external_drum_pad,
                     track.midi_input_note,
                 ),
-                &track.effects,
+                (&track.effects, audible_automation(&track.automation)),
                 track.mix_locks,
                 clips,
                 track
@@ -1445,7 +1453,7 @@ pub fn project_signature(project: &Project, settings: &MixSettings, rate: u32) -
         project.time_signature,
         &project.tempo_map,
         project.master_gain,
-        &project.master_effects,
+        (&project.master_effects, audible_automation(&project.master_automation)),
         project.master_mix_locks,
         &project.routing,
         settings,
@@ -2315,6 +2323,26 @@ mod tests {
             Some(crate::synth::NativeInstrument::Synth(Default::default()));
         assert_ne!(plain, project_signature(&project, &settings, 48_000));
     }
+    #[test]
+    fn analysis_signatures_track_only_audible_automation_changes() {
+        use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+        let mut project = Project::new();
+        let id = project.add_track(crate::model::TrackKind::Audio);
+        let signature = |p: &Project| project_signature(p, &MixSettings::default(), 48_000);
+        let original = signature(&project);
+        let mut lane = AutomationLane::new(AutomationTarget::Volume);
+        lane.insert_or_update_point(0.0, 0.0, AutomationCurve::Step, None);
+        project.find_track_mut(id).unwrap().automation.push(lane.clone());
+        let muted = signature(&project);
+        assert_ne!(muted, original);
+        project.tracks[0].automation[0].visible ^= true;
+        assert_eq!(muted, signature(&project));
+        project.tracks[0].automation[0].bypassed = true;
+        assert_eq!(original, signature(&project));
+        project.master_automation.push(lane);
+        assert_ne!(original, signature(&project));
+    }
+
     fn audio_clip(path: &str) -> crate::model::Clip {
         crate::model::Clip {
             id: Uuid::new_v4(),
