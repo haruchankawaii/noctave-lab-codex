@@ -1143,6 +1143,21 @@ impl App {
             self.close_after_save = false;
         }
     }
+    fn recovery_document(&self) -> PathBuf {
+        self.ui.project_path.clone()
+            .unwrap_or_else(|| self.directory.join("session.noctave.json"))
+    }
+
+    fn keep_recovery_before_replace(&mut self) -> bool {
+        match self.ui.project.save_recovery(self.recovery_document()) {
+            Ok(()) => true,
+            Err(error) => {
+                self.message = format!("Recovery write failed: {error}");
+                false
+            }
+        }
+    }
+
     fn safe_to_replace(&mut self, next: UiAction) -> bool {
         if !self.finish_recording_now() {
             return false;
@@ -1160,13 +1175,7 @@ impl App {
                 self.request_save(false);
                 false
             }
-            rfd::MessageDialogResult::No => {
-                let _ = self
-                    .ui
-                    .project
-                    .save_recovery(self.directory.join("session.noctave.json"));
-                true
-            }
+            rfd::MessageDialogResult::No => self.keep_recovery_before_replace(),
             _ => false,
         }
     }
@@ -4795,11 +4804,7 @@ impl eframe::App for App {
             && !self.close_check_pending
             && !self.closing
         {
-            let path = self
-                .ui
-                .project_path
-                .clone()
-                .unwrap_or_else(|| self.directory.join("session.noctave.json"));
+            let path = self.recovery_document();
             if let Some(engine) = &self.engine {
                 self.snapshot = Some(SnapshotAction::Recovery(path));
                 engine.request_states();
@@ -6571,6 +6576,21 @@ mod tests {
         })]);
         assert_eq!(app.live_notes.pitches(), vec![(track, 60)]);
     }
+    #[test]
+    fn replacement_requires_writable_recovery_for_the_active_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = offline_app(dir.path());
+        let named = dir.path().join("my-take.json");
+        app.ui.project_path = Some(named.clone());
+        assert!(app.keep_recovery_before_replace());
+        assert_eq!(Project::load_recovery(&named).unwrap().id, app.ui.project.id);
+        let invalid = dir.path().join("regular-file");
+        std::fs::write(&invalid, b"x").unwrap();
+        app.ui.project_path = Some(invalid.join("blocked.json"));
+        assert!(!app.keep_recovery_before_replace());
+        assert!(app.message.contains("Recovery write failed"));
+    }
+
     #[test]
     fn relative_project_load_anchors_recovery_and_does_not_modify_saved_session() {
         let root = std::env::current_dir().unwrap();
