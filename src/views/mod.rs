@@ -272,6 +272,8 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
     actions
 }
 
+const DAW_CLIPBOARD: &str = "Noctave Lab selection";
+
 fn handle_shortcuts(
     ui_state: &mut DawUi,
     ctx: &egui::Context,
@@ -326,9 +328,12 @@ fn handle_shortcuts(
                 && no_mods
                 && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
             select_all: !text_focused && plain_cmd && i.key_pressed(egui::Key::A),
-            copy: !text_focused && plain_cmd && i.key_pressed(egui::Key::C),
-            cut: !text_focused && plain_cmd && i.key_pressed(egui::Key::X),
-            paste: !text_focused && plain_cmd && i.key_pressed(egui::Key::V),
+            copy: !text_focused && ((plain_cmd && i.key_pressed(egui::Key::C))
+                || i.events.iter().any(|e| matches!(e, egui::Event::Copy))),
+            cut: !text_focused && ((plain_cmd && i.key_pressed(egui::Key::X))
+                || i.events.iter().any(|e| matches!(e, egui::Event::Cut))),
+            paste: !text_focused && ((plain_cmd && i.key_pressed(egui::Key::V))
+                || i.events.iter().any(|e| matches!(e, egui::Event::Paste(text) if text == DAW_CLIPBOARD))),
             duplicate: !text_focused && plain_cmd && i.key_pressed(egui::Key::D),
             split: !text_focused && plain_cmd && i.key_pressed(egui::Key::E),
         }
@@ -406,12 +411,16 @@ fn handle_shortcuts(
         }
     }
 
-    if (keys.copy || keys.cut) && copy_selected_notes_or_clip(ui_state) && keys.cut {
-        delete_selected_notes_or_clip(ui_state, actions);
+    if (keys.copy || keys.cut) && copy_selected_notes_or_clip(ui_state) {
+        // egui-winit emits Paste only when the system clipboard contains text.
+        ctx.copy_text(DAW_CLIPBOARD.to_owned());
+        if keys.cut {
+            delete_selected_notes_or_clip(ui_state, actions);
+        }
     }
 
     if keys.paste {
-        paste_clipboard(ui_state, audio, actions);
+        paste_clipboard(ui_state, audio.position_beats, actions);
     }
 
     if keys.duplicate {
@@ -696,6 +705,7 @@ fn copy_selected_notes_or_clip(ui_state: &mut DawUi) -> bool {
             .filter_map(|&idx| notes.get(idx).cloned())
             .collect();
         if !copied.is_empty() {
+            ui_state.clip_clipboard = None;
             ui_state.note_clipboard = copied;
             return true;
         }
@@ -710,7 +720,7 @@ fn copy_selected_notes_or_clip(ui_state: &mut DawUi) -> bool {
     false
 }
 
-fn paste_clipboard(ui_state: &mut DawUi, audio: &AudioView, actions: &mut Vec<UiAction>) {
+fn paste_clipboard(ui_state: &mut DawUi, position_beats: f64, actions: &mut Vec<UiAction>) {
     if ui_state.bottom_tab == BottomTab::Clip
         && !ui_state.note_clipboard.is_empty()
         && let Some(clip_id) = ui_state.selected_clip
@@ -723,7 +733,7 @@ fn paste_clipboard(ui_state: &mut DawUi, audio: &AudioView, actions: &mut Vec<Ui
             .iter()
             .map(|n| n.start_beat)
             .fold(f64::INFINITY, f64::min);
-        let paste_rel = (audio.position_beats - clip.start_beat).max(0.0);
+        let paste_rel = (position_beats - clip.start_beat).max(0.0);
         let to_paste = ui_state.note_clipboard.clone();
         ui_state.checkpoint();
         if let Some(clip_mut) = ui_state.project.find_clip_mut(clip_id)
@@ -748,28 +758,22 @@ fn paste_clipboard(ui_state: &mut DawUi, audio: &AudioView, actions: &mut Vec<Ui
         let wants_midi = matches!(clip.content, crate::model::ClipContent::Midi { .. });
         let matches_kind = |t: &&crate::model::Track| {
             if wants_midi {
-                t.kind == TrackKind::Midi || t.kind == TrackKind::Idea
+                t.kind == TrackKind::Midi
             } else {
                 t.kind == TrackKind::Audio || t.kind == TrackKind::Idea
             }
         };
-        let target_tid = ui_state
-            .selected_track
-            .and_then(|id| ui_state.project.find_track(id))
-            .filter(matches_kind)
-            .map(|t| t.id)
-            .or_else(|| {
-                ui_state
-                    .project
-                    .tracks
-                    .iter()
-                    .find(|t| matches_kind(t))
-                    .map(|t| t.id)
-            });
+        let target_tid = match ui_state.selected_track {
+            Some(id) => ui_state.project.find_track(id).filter(matches_kind),
+            None => ui_state.project.tracks.iter().find(matches_kind),
+        }.map(|track| track.id);
+        if target_tid.is_none() {
+            ui_state.status_toast = "Select a compatible track to paste this clip".into();
+        }
         if let Some(tid) = target_tid {
             let new_id = Uuid::new_v4();
             clip.id = new_id;
-            clip.start_beat = audio.position_beats.max(0.0);
+            clip.start_beat = position_beats.max(0.0);
             ui_state.checkpoint();
             if let Some(track) = ui_state.project.find_track_mut(tid) {
                 track.clips.push(clip);
@@ -1546,6 +1550,33 @@ mod tests {
         assert!((mid_bpm - 140.0).abs() < 1e-6, "got {mid_bpm}");
 
         let _ = run_frame(&ctx, &mut ui, &AudioView::default(), None);
+    }
+
+    #[test]
+    fn native_clipboard_events_paste_midi_only_on_compatible_tracks() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let midi = ui.project.add_track(TrackKind::Midi);
+        let idea = ui.project.add_track(TrackKind::Idea);
+        let clip = Clip::midi("phrase", 0.0, 2.0, vec![]);
+        let id = clip.id;
+        ui.project.find_track_mut(midi).unwrap().clips.push(clip);
+        ui.select_clip(id);
+        let send = |ui: &mut DawUi, event| {
+            let input = egui::RawInput { events: vec![event], ..Default::default() };
+            let _ = ctx.run(input, |ctx| handle_shortcuts(ui, ctx, &AudioView::default(), &mut vec![]));
+        };
+        send(&mut ui, egui::Event::Copy);
+        assert!(ui.clip_clipboard.is_some());
+        ui.selected_track = Some(idea);
+        send(&mut ui, egui::Event::Paste(DAW_CLIPBOARD.into()));
+        assert!(ui.project.find_track(idea).unwrap().clips.is_empty());
+        assert_eq!(ui.project.find_track(midi).unwrap().clips.len(), 1);
+        ui.select_track(midi);
+        send(&mut ui, egui::Event::Paste(DAW_CLIPBOARD.into()));
+        assert_eq!(ui.project.find_track(midi).unwrap().clips.len(), 2);
+        send(&mut ui, egui::Event::Cut);
+        assert_eq!(ui.project.find_track(midi).unwrap().clips.len(), 1);
     }
 
     #[test]

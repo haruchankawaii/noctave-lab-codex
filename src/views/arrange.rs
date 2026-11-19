@@ -2470,6 +2470,11 @@ fn lane_context_menu(
             TEXT_MUTED,
         ));
         ui.separator();
+        if ui.add_enabled(ui_state.clip_clipboard.is_some(), egui::Button::new("Paste Clip Here")).clicked() {
+            ui_state.select_track(tid);
+            super::paste_clipboard(ui_state, bar_start, actions);
+            ui.close();
+        }
         if ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
             create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
             ui.close();
