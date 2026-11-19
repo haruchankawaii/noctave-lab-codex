@@ -1139,46 +1139,30 @@ fn apply_time_signature(ui_state: &mut DawUi, sig: [u8; 2], actions: &mut Vec<Ui
         return;
     }
     ui_state.checkpoint();
-    let old_bpb = ui_state.project.beats_per_bar().max(0.25);
     ui_state.project.time_signature = sig;
-    let new_bpb = ui_state.project.beats_per_bar().max(0.25);
-    let ratio = new_bpb / old_bpb;
     let beat_unit = 4.0 / f64::from(sig[1].max(1));
     ui_state.snap_beats = beat_unit.clamp(0.125, 1.0);
     ui_state.quantize_grid = ui_state.quantize_grid.min(beat_unit).max(0.125);
 
-    if (ratio - 1.0).abs() > 1e-6 {
-        for sec in &mut ui_state.project.sections {
-            sec.start_beat = (sec.start_beat * ratio * 4.0).round() / 4.0;
-            sec.length_beats = ((sec.length_beats * ratio * 4.0).round() / 4.0).max(beat_unit);
-        }
-        for ev in &mut ui_state.project.harmony {
-            ev.start_beat = (ev.start_beat * ratio * 4.0).round() / 4.0;
-            ev.length_beats = ((ev.length_beats * ratio * 4.0).round() / 4.0).max(beat_unit);
-        }
-        for tr in &mut ui_state.project.tracks {
-            tr.render_cache = None;
-            for clip in &mut tr.clips {
-                clip.start_beat = (clip.start_beat * ratio * 4.0).round() / 4.0;
-                clip.length_beats =
-                    ((clip.length_beats * ratio * 4.0).round() / 4.0).max(beat_unit);
-                if let crate::model::ClipContent::Midi { notes } = &mut clip.content {
-                    for note in notes.iter_mut() {
-                        note.start_beat = (note.start_beat * ratio).max(0.0);
-                        note.length_beats = (note.length_beats * ratio).max(0.0625);
-                    }
-                }
-            }
-        }
-        if let Some([ls, le]) = ui_state.project.loop_region {
-            let new_ls = (ls * ratio * 4.0).round() / 4.0;
-            let new_le = ((le * ratio * 4.0).round() / 4.0).max(new_ls + new_bpb);
-            ui_state.project.loop_region = Some([new_ls, new_le]);
-        }
-    }
-
     ui_state.project_changed();
     actions.push(UiAction::ProjectChanged);
+}
+
+#[cfg(test)]
+#[test]
+fn meter_preset_preserves_locked_clips_and_song_positions() {
+    let mut ui = DawUi::new();
+    let track = ui.project.add_track(crate::model::TrackKind::Midi);
+    let mut clip = crate::model::Clip::midi("take", 1.125, 4.0, vec![]);
+    clip.locked = true;
+    let id = clip.id;
+    ui.project.find_track_mut(track).unwrap().clips.push(clip);
+    ui.project.loop_region = Some([1.125, 5.125]);
+    apply_time_signature(&mut ui, [3, 4], &mut vec![]);
+    let clip = ui.project.find_clip(id).unwrap();
+    assert_eq!((clip.start_beat, clip.length_beats), (1.125, 4.0));
+    assert_eq!(ui.project.loop_region, Some([1.125, 5.125]));
+    assert_eq!(ui.project.beats_per_bar(), 3.0);
 }
 
 fn small_icon_pill(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -> egui::Response {
