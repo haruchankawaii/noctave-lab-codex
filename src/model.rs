@@ -979,8 +979,17 @@ impl Project {
                 .total_cmp(&b.start_beat)
                 .then(a.pitch.cmp(&b.pitch))
         });
+        let span = notes.iter().map(|n| n.start_beat + n.length_beats).fold(span, f64::max);
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"Noctave section MIDI slice");
+        hash.update(track.id.as_bytes());
+        hash.update(region_id.as_bytes());
+        let mut bytes: [u8; 16] = hash.finalize()[..16].try_into().unwrap();
+        bytes[6] = (bytes[6] & 0x0f) | 0x80;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
         let mut clip = Clip::midi("Section Slice", start_beat, span, notes);
-        clip.id = region_id;
+        clip.id = Uuid::from_bytes(bytes);
         Some(clip)
     }
 
@@ -4027,6 +4036,30 @@ mod tests {
             8000
         );
         fs::remove_dir_all(destination_dir).unwrap();
+    }
+
+    #[test]
+    fn section_slices_preserve_sustain_and_have_independent_stable_ids() {
+        let mut project = Project::new();
+        let section = SongSection::new("Verse", 0.0, 1.0);
+        let id = section.id;
+        project.sections.push(section);
+        let mut ids = std::collections::HashSet::from([id]);
+        for _ in 0..2 {
+            let track_id = project.add_track(TrackKind::Midi);
+            let track = project.find_track_mut(track_id).unwrap();
+            track.native_instrument = Some(crate::synth::NativeInstrument::Synth(Default::default()));
+            let mut sustained = note();
+            sustained.start_beat = 0.0;
+            sustained.length_beats = 3.0;
+            track.clips.push(Clip::midi("Phrase", 0.0, 4.0, vec![sustained]));
+            let slice = project.slice_project_for_region(track_id, RegionCacheKind::Section, id, 0.0, 1.0).unwrap();
+            slice.validate().unwrap();
+            let clip = &slice.tracks[0].clips[0];
+            assert!(ids.insert(clip.id));
+            assert_eq!(clip.effective_notes()[0].length_beats, 3.0);
+            assert_eq!(Project::section_midi_clip(project.find_track(track_id).unwrap(), id, 0.0, 1.0).unwrap().id, clip.id);
+        }
     }
 
     #[test]

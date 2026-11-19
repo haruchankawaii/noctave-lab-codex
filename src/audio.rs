@@ -6870,7 +6870,8 @@ pub fn render_region_cache_with_cancel(
         true,
         Some(cancelled),
         false,
-        Some((start_beat, end_beat)),
+        // The slice owns notes by onset. Render their complete sustain across the section boundary.
+        Some((start_beat, end_beat.max(source.playback_clip_end_beats()))),
     )
 }
 
