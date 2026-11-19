@@ -457,7 +457,7 @@ struct App {
     pending_recording: Option<recording_count_in::PendingRecording>,
     audio_recording_batch: Option<AudioRecordingBatch>,
     saved_loop: Option<[f64; 2]>,
-    loopback_running: bool,
+    loopback_request: Option<(Uuid, AudioSettings)>,
     loopback_result: Option<Result<noctave_lab::recording_timing::LoopbackMeasurement, String>>,
     snapshot: Option<SnapshotAction>,
     after_save: Option<UiAction>,
@@ -687,7 +687,7 @@ impl App {
             pending_recording: None,
             audio_recording_batch: None,
             saved_loop: None,
-            loopback_running: false,
+            loopback_request: None,
             loopback_result: None,
             snapshot: None,
             after_save: None,
@@ -1559,6 +1559,7 @@ impl App {
             // turn every frame into a five-second synchronous flush.
             self.events();
             let had_engine = self.engine.is_some();
+            self.loopback_request = None;
             self.engine.take();
             self.asio_panel_device.take();
             self.audio_restart = None;
@@ -2414,9 +2415,19 @@ impl App {
     }
     fn apply_loopback_measurement(
         &mut self,
+        request: Uuid,
         result: Result<noctave_lab::recording_timing::LoopbackMeasurement, String>,
     ) {
-        self.loopback_running = false;
+        let Some((active, route)) = &self.loopback_request else { return };
+        if *active != request { return; }
+        let current = &self.settings;
+        let same_stream = route.backend == current.backend && route.input_device == current.input_device
+            && route.output_device == current.output_device && route.input_pair == current.input_pair
+            && route.output_pair == current.output_pair && route.sample_rate == current.sample_rate
+            && route.buffer_size == current.buffer_size && route.raw_input == current.raw_input
+            && route.low_latency == current.low_latency && route.playback_buffer_periods == current.playback_buffer_periods;
+        self.loopback_request = None;
+        if !same_stream { return; }
         match result {
             Ok(measurement) => {
                 if let Err(error) =
@@ -3459,7 +3470,8 @@ impl App {
                     .or_else(|| self.asio_panel_device.clone())
                     .map(Ok)
                     .unwrap_or_else(|| audio::asio_control_device(&self.settings.output_device));
-                self.engine.take();
+                self.loopback_request = None;
+            self.engine.take();
                 match device {
                     Ok(device) => match noctave_lab::asio_audio::open_control_panel(&device) {
                         Ok(()) => {
@@ -3499,7 +3511,8 @@ impl App {
                     return;
                 }
                 self.reset_live_notes();
-                self.engine.take();
+                self.loopback_request = None;
+            self.engine.take();
                 self.asio_panel_device.take();
                 self.audio_restart_attempts = 0;
                 self.audio_restart_last = None;
@@ -3932,7 +3945,7 @@ impl App {
                 }
             }
             UiAction::RunLoopbackTest => {
-                if self.loopback_running {
+                if self.loopback_request.is_some() {
                     return;
                 }
                 if self.pending_recording.is_some()
@@ -3953,16 +3966,17 @@ impl App {
                     return;
                 }
                 if let Some(engine) = &self.engine {
-                    match engine.start_loopback_test() {
+                    let request = Uuid::new_v4();
+                    match engine.start_loopback_test(request) {
                         Ok(()) => {
-                            self.loopback_running = true;
+                            self.loopback_request = Some((request, engine.settings.clone()));
                             self.loopback_result = None;
                             self.message =
                                 "Playing loopback probe pulse… Connect output to input with a loopback cable."
                                     .into();
                         }
                         Err(error) => {
-                            self.loopback_running = false;
+                            self.loopback_request = None;
                             self.loopback_result = Some(Err(error.clone()));
                             self.message = error;
                         }
@@ -3974,12 +3988,11 @@ impl App {
                 }
             }
             UiAction::CancelLoopbackTest => {
-                if self.loopback_running {
+                if let Some((request, _)) = self.loopback_request.take() {
                     if let Some(engine) = &self.engine {
-                        engine.cancel_loopback_test();
+                        engine.cancel_loopback_test(request);
                     }
-                    self.loopback_running = false;
-                    self.message = "Cancelling loopback latency test…".into();
+                    self.message = "Loopback latency test cancelled.".into();
                 }
             }
             UiAction::ScanPluginFolder => {
@@ -4012,7 +4025,7 @@ impl App {
         for event in events {
             match event {
                 EngineEvent::Message(message) => self.message = message,
-                EngineEvent::LoopbackMeasured(result) => self.apply_loopback_measurement(result),
+                EngineEvent::LoopbackMeasured(request, result) => self.apply_loopback_measurement(request, result),
                 EngineEvent::PreviewFinished { request } => {
                     self.finish_idea_preview(request);
                 }
@@ -4771,7 +4784,7 @@ impl eframe::App for App {
                 source: preview.source,
                 mode: preview.mode,
             }),
-            loopback_running: self.loopback_running,
+            loopback_running: self.loopback_request.is_some(),
             loopback_result: self.loopback_result.clone(),
         };
         #[cfg(feature = "ui-screenshot")]
@@ -5331,9 +5344,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut app = offline_app(directory.path());
         app.runtime_root = directory.path().to_owned();
-        app.loopback_running = true;
+        let request = Uuid::new_v4();
+        app.loopback_request = Some((request, app.settings.clone()));
 
-        app.apply_loopback_measurement(Ok(
+        app.apply_loopback_measurement(request, Ok(
             noctave_lab::recording_timing::LoopbackMeasurement {
                 total_round_trip_ms: 21.4,
                 recommended_offset_ms: 14.2,
@@ -5343,7 +5357,7 @@ mod tests {
                 sample_rate: 48_000,
             },
         ));
-        assert!(!app.loopback_running);
+        assert!(app.loopback_request.is_none());
         assert_eq!(app.settings.recording_offset_ms, 14.2);
         let saved: AudioSettings = serde_json::from_slice(
             &std::fs::read(app.config_path("audio-settings.json")).unwrap(),
@@ -5353,11 +5367,35 @@ mod tests {
         assert!(matches!(app.loopback_result, Some(Ok(_))));
 
         // Failed loopback test must leave the calibrated offset intact.
-        app.loopback_running = true;
-        app.apply_loopback_measurement(Err("No loopback signal detected".into()));
-        assert!(!app.loopback_running);
+        let request = Uuid::new_v4();
+        app.loopback_request = Some((request, app.settings.clone()));
+        app.apply_loopback_measurement(request, Err("No loopback signal detected".into()));
+        assert!(app.loopback_request.is_none());
         assert_eq!(app.settings.recording_offset_ms, 14.2);
         assert!(matches!(app.loopback_result, Some(Err(_))));
+    }
+
+    #[test]
+    fn cancelled_or_replaced_loopback_result_cannot_overwrite_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = offline_app(dir.path());
+        app.runtime_root = dir.path().to_owned();
+        let old = Uuid::new_v4();
+        app.loopback_request = Some((old, app.settings.clone()));
+        app.perform(UiAction::CancelLoopbackTest);
+        let current = Uuid::new_v4();
+        app.loopback_request = Some((current, app.settings.clone()));
+        let result = noctave_lab::recording_timing::LoopbackMeasurement {
+            total_round_trip_ms: 18.0, recommended_offset_ms: 14.0, peak_correlation: 0.99,
+            snr_db: 30.0, channel_label: "Input L", sample_rate: 48000,
+        };
+        let old_offset = app.settings.recording_offset_ms;
+        app.apply_loopback_measurement(old, Ok(result.clone()));
+        assert_eq!(app.loopback_request.as_ref().unwrap().0, current);
+        app.settings.output_device = Some("Different device".into());
+        app.apply_loopback_measurement(current, Ok(result));
+        assert_eq!(app.settings.recording_offset_ms, old_offset);
+        assert!(!app.config_path("audio-settings.json").exists());
     }
 
     #[test]
@@ -5483,7 +5521,7 @@ mod tests {
             pending_recording: None,
             audio_recording_batch: None,
             saved_loop: None,
-            loopback_running: false,
+            loopback_request: None,
             loopback_result: None,
             snapshot: None,
             after_save: None,

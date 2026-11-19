@@ -533,7 +533,7 @@ pub enum EngineEvent {
         reference: crate::model::PluginRef,
         state: Vec<u8>,
     },
-    LoopbackMeasured(Result<crate::recording_timing::LoopbackMeasurement, String>),
+    LoopbackMeasured(Uuid, Result<crate::recording_timing::LoopbackMeasurement, String>),
 }
 enum Command {
     Effect(effect_control::EffectCommand),
@@ -588,8 +588,8 @@ enum Command {
     Record(Uuid, PathBuf, f64),
     StopRecord(std::time::Instant),
     MidiRecordingTracks(HashSet<Uuid>),
-    StartLoopbackTest,
-    CancelLoopbackTest,
+    StartLoopbackTest(Uuid),
+    CancelLoopbackTest(Uuid),
     Barrier(Sender<()>),
     #[cfg(feature = "ui-screenshot")]
     StallForValidation(Duration),
@@ -1864,16 +1864,16 @@ impl Engine {
         })
     }
     /// An asynchronous barrier keeps close handling responsive while recording finalizes.
-    pub fn start_loopback_test(&self) -> Result<(), String> {
+    pub fn start_loopback_test(&self, request: Uuid) -> Result<(), String> {
         if self._input.is_none() || self.shared.input_channels.load(Ordering::Relaxed) == 0 {
             return Err("No active audio input device; connect or enable a loopback input first.".into());
         }
         self.commands
-            .send(Command::StartLoopbackTest)
+            .send(Command::StartLoopbackTest(request))
             .map_err(|error| error.to_string())
     }
-    pub fn cancel_loopback_test(&self) {
-        let _ = self.commands.send(Command::CancelLoopbackTest);
+    pub fn cancel_loopback_test(&self, request: Uuid) {
+        let _ = self.commands.send(Command::CancelLoopbackTest(request));
     }
     pub fn barrier(&self) -> Receiver<()> {
         let (tx, rx) = bounded(1);
@@ -4952,6 +4952,7 @@ fn fail_worker_count_in(
     }
 }
 struct LoopbackProbeSession {
+    request: Uuid,
     probe: Vec<f32>,
     pre_silence_remaining: usize,
     emit_offset: usize,
@@ -4964,10 +4965,11 @@ struct LoopbackProbeSession {
 }
 
 impl LoopbackProbeSession {
-    fn new(rate: u32) -> Self {
+    fn new(request: Uuid, rate: u32) -> Self {
         let rate = rate.max(8_000);
         let probe = crate::recording_timing::generate_loopback_probe_pulse(rate);
         Self {
+            request,
             probe,
             pre_silence_remaining: BLOCK,
             emit_offset: 0,
@@ -5051,13 +5053,13 @@ impl LoopbackProbeSession {
         let (Some(play_at), Some(audible_at)) =
             (self.reference_play_at, self.expected_audible_at)
         else {
-            let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+            let _ = events.send(EngineEvent::LoopbackMeasured(self.request, Err(
                 "Loopback test timed out before the calibration pulse could be played.".into(),
             )));
             return;
         };
         if self.captured.is_empty() {
-            let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+            let _ = events.send(EngineEvent::LoopbackMeasured(self.request, Err(
                 "Timed out waiting for audio input frames during loopback test. Verify your input device is active."
                     .into(),
             )));
@@ -5072,7 +5074,7 @@ impl LoopbackProbeSession {
                 &self.probe,
                 rate,
             );
-            let _ = events.send(EngineEvent::LoopbackMeasured(result));
+            let _ = events.send(EngineEvent::LoopbackMeasured(self.request, result));
         });
     }
 }
@@ -5535,11 +5537,10 @@ fn render_worker(
                 ),
                 other => other,
             };
-            if loopback_probe.is_some()
-                && supersedes_loopback(&command)
-                && loopback_probe.take().is_some()
+            if supersedes_loopback(&command)
+                && let Some(session) = loopback_probe.take()
             {
-                let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                let _ = events.send(EngineEvent::LoopbackMeasured(session.request, Err(
                     "Loopback latency test aborted.".into(),
                 )));
             }
@@ -6013,8 +6014,9 @@ fn render_worker(
                         rate,
                     );
                 }
-                Command::StartLoopbackTest => {
+                Command::StartLoopbackTest(request) => {
                     if loopback_probe.is_some() {
+                        let _ = events.send(EngineEvent::LoopbackMeasured(request, Err("Another loopback test is active.".into())));
                         continue;
                     }
                     if recording.is_some()
@@ -6022,7 +6024,7 @@ fn render_worker(
                         || renderer.count_in.is_some()
                         || native_preview.is_some()
                     {
-                        let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                        let _ = events.send(EngineEvent::LoopbackMeasured(request, Err(
                             "Stop transport and recording before running the loopback test.".into(),
                         )));
                         continue;
@@ -6031,11 +6033,12 @@ fn render_worker(
                         preview.panic();
                     }
                     while input.pop().is_ok() {}
-                    loopback_probe = Some(LoopbackProbeSession::new(rate));
+                    loopback_probe = Some(LoopbackProbeSession::new(request, rate));
                 }
-                Command::CancelLoopbackTest => {
-                    if loopback_probe.take().is_some() {
-                        let _ = events.send(EngineEvent::LoopbackMeasured(Err(
+                Command::CancelLoopbackTest(request) => {
+                    if loopback_probe.as_ref().is_some_and(|probe| probe.request == request) {
+                        loopback_probe = None;
+                        let _ = events.send(EngineEvent::LoopbackMeasured(request, Err(
                             "Loopback latency test cancelled.".into(),
                         )));
                     }
@@ -12900,7 +12903,8 @@ mod tests {
             render_worker(receiver, events, worker_shared, &mut producer, input, rate);
         });
 
-        commands.send(Command::StartLoopbackTest).unwrap();
+        let request = Uuid::new_v4();
+        commands.send(Command::StartLoopbackTest(request)).unwrap();
 
         let started = std::time::Instant::now();
         let deadline = started + Duration::from_secs(5);
@@ -12932,7 +12936,8 @@ mod tests {
                 }
             }
             while let Ok(event) = event_receiver.try_recv() {
-                if let EngineEvent::LoopbackMeasured(res) = event {
+                if let EngineEvent::LoopbackMeasured(id, res) = event {
+                    assert_eq!(id, request);
                     measured = Some(res);
                 }
             }
