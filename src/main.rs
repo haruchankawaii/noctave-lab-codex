@@ -2787,6 +2787,7 @@ impl App {
             let resume = matches!(
                 &action,
                 UiAction::ProjectChanged
+                    | UiAction::AddGuitarDiTrack { .. }
                     | UiAction::RecallSignatureTone { .. }
                     | UiAction::ApplyMetalcoreTone { .. }
                     | UiAction::GenerateRhythm
@@ -2838,6 +2839,7 @@ impl App {
             | UiAction::NoteOff { .. } => {}
             UiAction::AuditionExternalDrumPad { .. } => {}
             UiAction::ProjectChanged
+            | UiAction::AddGuitarDiTrack { .. }
             | UiAction::RecallSignatureTone { .. }
             | UiAction::ApplyMetalcoreTone { .. }
             | UiAction::ReinterpretIdea { .. }
@@ -3374,6 +3376,7 @@ impl App {
             UiAction::ApplyMetalcoreTone { track } => {
                 self.apply_guitar_tone(track, noctave_lab::guitar_tones::metalcore_di());
             }
+            UiAction::AddGuitarDiTrack { input } => self.add_guitar_di_track(input),
             UiAction::OpenEffectEditor { target, effect } => {
                 self.open_effect_editor(noctave_lab::routing::EffectTarget {
                     node: target,

@@ -55,6 +55,42 @@ fn reference_mut(project: &mut Project, target: EffectTarget) -> Option<&mut mod
 }
 
 impl App {
+    pub(super) fn add_guitar_di_track(&mut self, input: AudioInputSource) {
+        if self.effect_edit_locked() {
+            self.message = "Finish recording or rendering before adding a guitar track".into();
+            return;
+        }
+        let effects = match noctave_lab::guitar_tones::load_signature(&self.signature_tone_path) {
+            Ok(effects) => effects,
+            Err(error) => {
+                self.message = error;
+                return;
+            }
+        };
+        let mut project = self.ui.project.clone();
+        let id = project.add_track(TrackKind::Audio);
+        let track = project.find_track_mut(id).unwrap();
+        track.name = "Guitar DI".into();
+        track.role = Some("guitar".into());
+        track.audio_input = Some(input);
+        track.armed = true;
+        track.monitor = true;
+        let first = effects[0].id; // Both factory and saved tones have a validated, nonempty rack.
+        track.effects = effects;
+        if let Err(error) = project.validate() {
+            self.message = error;
+            return;
+        }
+        self.ui.checkpoint();
+        self.ui.project = project;
+        self.ui.project_changed();
+        self.ui.select_track(id);
+        self.ui.prepare_audio_recording(id);
+        self.ui.select_effect(MixerNode::Track(id), first);
+        self.sync_needed = true;
+        self.message = "Guitar DI armed with My Tone. Press R to start the take.".into();
+    }
+
     pub(super) fn save_guitar_tone(&mut self, id: Uuid) {
         let Some(track) = self
             .ui
@@ -572,6 +608,57 @@ mod tests {
         assert!(app.sync_needed);
         app.perform(UiAction::RecallSignatureTone { track: guitar });
         assert!(app.ui.undo());
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+        assert!(!app.ui.can_undo());
+    }
+
+    #[test]
+    fn guitar_di_track_arms_the_chosen_input_with_my_tone_and_waits_for_record() {
+        use noctave_lab::effects::EffectKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::tests::offline_app(dir.path());
+        let vocal = app.ui.project.add_track(TrackKind::Audio);
+        app.ui.project.find_track_mut(vocal).unwrap().armed = true;
+        app.playback_start = 8.0;
+        let preset = [AudioEffect::new(EffectKind::Overdrive)];
+        noctave_lab::guitar_tones::save_signature(&app.signature_tone_path, &preset).unwrap();
+        let before = serde_json::to_value(&app.ui.project).unwrap();
+        let add = UiAction::AddGuitarDiTrack {
+            input: AudioInputSource::Mono2,
+        };
+        app.perform(add.clone());
+        app.ui.project.validate().unwrap();
+        let guitar = app.ui.selected_track.unwrap();
+        let track = app.ui.project.find_track(guitar).unwrap();
+        assert!(track.armed && track.monitor);
+        assert!(track.clips.is_empty());
+        assert_eq!(track.effects.len(), 1);
+        assert_eq!(track.effects[0].settings, preset[0].settings);
+        assert_ne!(track.effects[0].id, preset[0].id);
+        assert_eq!(
+            app.ui.effect_parameter_target().unwrap().effect,
+            track.effects[0].id
+        );
+        let targets = app.audio_recording_targets();
+        assert_eq!(targets.len(), 2);
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.track_id == vocal && t.input_source == AudioInputSource::Mono1)
+        );
+        assert!(
+            targets
+                .iter()
+                .any(|t| t.track_id == guitar && t.input_source == AudioInputSource::Mono2)
+        );
+        assert_eq!(app.playback_start, 8.0);
+        assert!(!app.composition_recording());
+        assert!(app.ui.undo());
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+
+        std::fs::write(&app.signature_tone_path, b"[]").unwrap();
+        app.perform(add);
         assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
         assert!(!app.ui.can_undo());
     }

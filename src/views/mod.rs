@@ -7,7 +7,7 @@ pub mod modals;
 pub mod top_bar;
 
 use crate::effects::{AudioEffect, EffectKind};
-use crate::model::{TrackKind};
+use crate::model::{AudioInputSource, TrackKind};
 use crate::routing::MixerNode;
 use crate::theme;
 use crate::ui::{AudioView, BottomTab, DawUi, UiAction, UiPlugin, WorkspaceTab};
@@ -1029,6 +1029,19 @@ pub fn hairline_sep(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(1.0, 20.0), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, 0.0, theme::BORDER_SUBTLE);
+}
+
+fn guitar_di_inputs(ui: &mut egui::Ui, audio: &AudioView) -> Option<UiAction> {
+    for (label, input) in [("Mono 1", AudioInputSource::Mono1), ("Mono 2", AudioInputSource::Mono2)] {
+        let available = audio.input_channels == 0 || input.is_available(audio.input_channels);
+        if ui.add_enabled(available && !audio.recording, egui::Button::new(label))
+            .on_hover_text("Arm this input and monitor it through My Tone")
+            .clicked()
+        {
+            return Some(UiAction::AddGuitarDiTrack { input });
+        }
+    }
+    None
 }
 
 pub fn effect_short_name(effect: &AudioEffect) -> String {
@@ -2534,6 +2547,29 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, UiAction::ClearReferenceTrack { for_master: true })),
             "clicking Clear in Master should emit ClearReferenceTrack {{ for_master: true }}"
+        );
+    }
+
+    #[test]
+    fn empty_arrangement_guitar_di_buttons_select_one_input_without_starting_a_take() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.workspace = WorkspaceTab::Arrange;
+        let mut audio = AudioView { input_channels: 2, ..Default::default() };
+        let _ = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let (_, output) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let second = find_rendered_text(&output, "Mono 2").0.unwrap();
+        assert_eq!(
+            click_at(&ctx, &mut ui, &audio, second),
+            vec![UiAction::AddGuitarDiTrack { input: AudioInputSource::Mono2 }],
+        );
+        audio.input_channels = 1;
+        let (_, mono_output) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        assert!(click_at(&ctx, &mut ui, &audio, second).is_empty());
+        let first = find_rendered_text(&mono_output, "Mono 1").0.unwrap();
+        assert_eq!(
+            click_at(&ctx, &mut ui, &audio, first),
+            vec![UiAction::AddGuitarDiTrack { input: AudioInputSource::Mono1 }],
         );
     }
 

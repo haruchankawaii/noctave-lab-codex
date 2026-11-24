@@ -527,6 +527,12 @@ pub fn show(
                     actions.push(UiAction::ProjectChanged);
                     ui.close();
                 }
+                ui.menu_button("Add Guitar DI Track", |ui| {
+                    if let Some(action) = super::guitar_di_inputs(ui, audio) {
+                        actions.push(action);
+                        ui.close();
+                    }
+                });
                 ui.separator();
                 if ui.button("Import Audio (WAV)...").clicked() {
                     actions.push(UiAction::ImportAudio);

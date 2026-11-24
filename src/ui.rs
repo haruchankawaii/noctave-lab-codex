@@ -329,6 +329,7 @@ pub enum UiAction {
     Seek(f64),
     SetPlaybackStart(f64),
     StartRecording { track: Uuid },
+    AddGuitarDiTrack { input: AudioInputSource },
     StopRecording,
     ProjectChanged,
     Save,

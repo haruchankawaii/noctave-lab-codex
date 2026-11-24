@@ -1230,14 +1230,32 @@ pub fn show(
                     let pt_tl = pt_vp.with_clip_rect(tracks_tl_rect);
 
                     if visible_tracks.is_empty() {
-                        let empty_rect = Rect::from_min_max(
+                        let mut empty_rect = Rect::from_min_max(
                             Pos2::new(grid_rect.left(), tracks_top),
                             Pos2::new(timeline_right, (tracks_top + default_track_h).min(tracks_bot)),
                         );
+                        if !is_ideas {
+                            let header = Rect::from_min_max(
+                                empty_rect.min,
+                                Pos2::new(timeline_left, empty_rect.bottom()),
+                            );
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .max_rect(header.shrink2(Vec2::new(6.0, 0.0)))
+                                    .layout(egui::Layout::left_to_right(Align::Center)),
+                                |ui| {
+                                    ui.label(theme::text_semibold("Guitar DI", 12.0, TEXT_PRIMARY));
+                                    if let Some(action) = super::guitar_di_inputs(ui, audio) {
+                                        actions.push(action);
+                                    }
+                                },
+                            );
+                            empty_rect.min.x = timeline_left;
+                        }
                         pt_vp.text(
                             empty_rect.center(),
                             Align2::CENTER_CENTER,
-                            "No tracks in this view yet — click + MIDI, + Audio, or double-click below.",
+                            "Double-click to add a MIDI clip",
                             theme::font_regular(12.0),
                             TEXT_MUTED,
                         );
