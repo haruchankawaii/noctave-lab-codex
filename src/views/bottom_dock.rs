@@ -2999,11 +2999,44 @@ fn show_effect_tab(
         let add_pop = ui.make_persistent_id(("dock_add_fx_top", node));
         fx_add_popup_menu(ui_state, &add_resp, add_pop, audio, actions, node);
 
+        let audio_track = match node {
+            MixerNode::Track(id) => ui_state.project.find_track(id)
+                .filter(|track| track.kind == TrackKind::Audio)
+                .map(|track| track.id),
+            _ => None,
+        };
+        if let Some(track) = audio_track
+            && theme::outline_button(ui, "My Tone", 26.0)
+                .on_hover_text("Replace this track’s rack with your saved guitar tone (initially Metalcore DI). Undo restores the rack.")
+                .clicked()
+        {
+            actions.push(UiAction::RecallSignatureTone { track });
+        }
         let guitar_resp = theme::outline_button(ui, "Guitar tone", 26.0);
         let guitar_pop = ui.make_persistent_id(("dock_guitar_tone_menu", node));
         egui::Popup::menu(&guitar_resp).id(guitar_pop).show(|ui| {
             ui.set_min_width(225.0);
             ui.label(theme::text_semibold("Guitar Tone Chains", 10.5, theme::TEXT_MUTED));
+            if let Some(track) = audio_track {
+                if ui.button("Use Metalcore DI (Focus + Amp & Cab)")
+                    .on_hover_text("Replace this audio track’s effects with the factory tone")
+                    .clicked()
+                {
+                    actions.push(UiAction::ApplyMetalcoreTone { track });
+                    ui.close();
+                }
+                let can_save = !effects_snapshot.is_empty()
+                    && effects_snapshot.iter().all(|effect| effect.kind() != EffectKind::Vst3);
+                if ui.add_enabled(can_save, egui::Button::new("Save rack as My Tone"))
+                    .on_hover_text("Save these built-in effects as your tone across projects")
+                    .on_disabled_hover_text("My Tone needs a nonempty rack of built-in effects")
+                    .clicked()
+                {
+                    actions.push(UiAction::SaveSignatureTone { track });
+                    ui.close();
+                }
+                ui.separator();
+            }
             if ui.button("Shoegaze Clarity (Focus + Distortion + EQ)").clicked() {
                 apply_effect_chain(
                     ui_state,
@@ -3040,13 +3073,15 @@ fn show_effect_tab(
             }
         });
 
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            ui.label(theme::text_regular(
-                "Instrument  ->  Effects  ->  Fader  ->  Output",
-                11.0,
-                theme::TEXT_MUTED,
-            ));
-        });
+        if ui.available_width() >= 225.0 {
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.label(theme::text_regular(
+                    "Instrument  ->  Effects  ->  Fader  ->  Output",
+                    11.0,
+                    theme::TEXT_MUTED,
+                ));
+            });
+        }
     });
 
     ui.add_space(10.0);

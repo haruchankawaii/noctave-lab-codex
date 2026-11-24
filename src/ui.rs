@@ -383,6 +383,9 @@ pub enum UiAction {
     ExportDrumPreset { track: Uuid },
     ImportSynthPreset { track: Uuid },
     ExportSynthPreset { track: Uuid },
+    SaveSignatureTone { track: Uuid },
+    RecallSignatureTone { track: Uuid },
+    ApplyMetalcoreTone { track: Uuid },
     UnloadPlugin { track: Uuid },
     SetParameter { track: Uuid, id: u32, value: f64 },
     SetHostRelease {

@@ -428,6 +428,7 @@ struct App {
     performance: ProcessMonitor,
     playback_start: f64,
     runtime_root: PathBuf,
+    signature_tone_path: PathBuf,
     directory: PathBuf,
     inputs: Vec<String>,
     outputs: Vec<String>,
@@ -658,6 +659,10 @@ impl App {
             performance: ProcessMonitor::new(),
             playback_start: 0.0,
             runtime_root: runtime_root.clone(),
+            signature_tone_path: std::env::var_os("LOCALAPPDATA")
+                .map(|root| PathBuf::from(root).join("Noctave Lab"))
+                .unwrap_or_else(|| runtime_root.clone())
+                .join(noctave_lab::guitar_tones::SIGNATURE_FILE),
             directory,
             inputs,
             outputs,
@@ -2728,6 +2733,10 @@ impl App {
 
     fn perform(&mut self, action: UiAction) {
         match &action {
+            UiAction::SaveSignatureTone { track } => {
+                self.save_guitar_tone(*track);
+                return;
+            }
             UiAction::PreviewChordMap { chords } => {
                 if !self.takes.is_empty()
                     || self.pending_recording.is_some()
@@ -2778,6 +2787,8 @@ impl App {
             let resume = matches!(
                 &action,
                 UiAction::ProjectChanged
+                    | UiAction::RecallSignatureTone { .. }
+                    | UiAction::ApplyMetalcoreTone { .. }
                     | UiAction::GenerateRhythm
                     | UiAction::ApplyRhythm { .. }
                     | UiAction::AnalyzeRhythm
@@ -2827,6 +2838,8 @@ impl App {
             | UiAction::NoteOff { .. } => {}
             UiAction::AuditionExternalDrumPad { .. } => {}
             UiAction::ProjectChanged
+            | UiAction::RecallSignatureTone { .. }
+            | UiAction::ApplyMetalcoreTone { .. }
             | UiAction::ReinterpretIdea { .. }
             | UiAction::ApplyHarmony { .. }
             | UiAction::ApplyAccompaniment
@@ -3352,6 +3365,15 @@ impl App {
             } => {
                 self.load_effect_plugin(target, plugin, index);
             }
+            UiAction::RecallSignatureTone { track } => {
+                match noctave_lab::guitar_tones::load_signature(&self.signature_tone_path) {
+                    Ok(chain) => self.apply_guitar_tone(track, chain),
+                    Err(error) => self.message = error,
+                }
+            }
+            UiAction::ApplyMetalcoreTone { track } => {
+                self.apply_guitar_tone(track, noctave_lab::guitar_tones::metalcore_di());
+            }
             UiAction::OpenEffectEditor { target, effect } => {
                 self.open_effect_editor(noctave_lab::routing::EffectTarget {
                     node: target,
@@ -3653,8 +3675,10 @@ impl App {
                     }
                 }
             }
-            UiAction::PreviewChordMap { .. } | UiAction::StopChordMap => {
-                unreachable!("Chord Map actions are handled before project actions")
+            UiAction::SaveSignatureTone { .. }
+            | UiAction::PreviewChordMap { .. }
+            | UiAction::StopChordMap => {
+                unreachable!("Handled before project actions")
             }
             UiAction::SetTunerSettings(settings) => self.set_tuner_settings(settings),
             UiAction::SetTrackInput { track, source } => {
@@ -5493,6 +5517,7 @@ mod tests {
             performance: ProcessMonitor::new(),
             playback_start: 0.0,
             runtime_root: std::env::current_dir().unwrap(),
+            signature_tone_path: directory.join(noctave_lab::guitar_tones::SIGNATURE_FILE),
             directory: directory.to_owned(),
             inputs: Vec::new(),
             outputs: Vec::new(),

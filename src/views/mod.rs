@@ -2538,6 +2538,30 @@ mod tests {
     }
 
     #[test]
+    fn signature_tone_buttons_target_the_selected_audio_track() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+        let track = ui.project.add_track(TrackKind::Audio);
+        ui.project.find_track_mut(track).unwrap().effects = crate::guitar_tones::metalcore_di();
+        ui.select_track(track);
+        ui.show_bottom_dock = true;
+        ui.bottom_height = 380.0;
+        ui.bottom_tab = BottomTab::Efek;
+
+        let _ = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let (_, rack) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let recall = find_rendered_text(&rack, "My Tone").0.unwrap();
+        assert!(click_at(&ctx, &mut ui, &audio, recall).contains(&UiAction::RecallSignatureTone { track }));
+
+        let menu = find_rendered_text(&rack, "Guitar tone").0.unwrap();
+        click_at(&ctx, &mut ui, &audio, menu);
+        let (_, popup) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let save = find_rendered_text(&popup, "Save rack as My Tone").0.unwrap();
+        assert!(click_at(&ctx, &mut ui, &audio, save).contains(&UiAction::SaveSignatureTone { track }));
+    }
+
+    #[test]
     fn slice9_song_curve_editor_counterpoint_auto_modal_and_amp_cab_render_cleanly() {
         let ctx = egui::Context::default();
         let mut ui = DawUi::new();

@@ -55,6 +55,73 @@ fn reference_mut(project: &mut Project, target: EffectTarget) -> Option<&mut mod
 }
 
 impl App {
+    pub(super) fn save_guitar_tone(&mut self, id: Uuid) {
+        let Some(track) = self
+            .ui
+            .project
+            .find_track(id)
+            .filter(|t| t.kind == TrackKind::Audio)
+        else {
+            self.message = "Select an audio track to save My Tone".into();
+            return;
+        };
+        self.message = match noctave_lab::guitar_tones::save_signature(
+            &self.signature_tone_path,
+            &track.effects,
+        ) {
+            Ok(()) => "My Tone saved for all projects".into(),
+            Err(error) => error,
+        };
+    }
+
+    pub(super) fn apply_guitar_tone(&mut self, id: Uuid, mut chain: Vec<AudioEffect>) {
+        if self.effect_edit_locked() {
+            self.message = "Finish recording or rendering before changing the guitar tone".into();
+            return;
+        }
+        let node = MixerNode::Track(id);
+        let Some(track) = self
+            .ui
+            .project
+            .find_track(id)
+            .filter(|t| t.kind == TrackKind::Audio)
+        else {
+            self.message = "Select an audio track to apply a guitar tone".into();
+            return;
+        };
+        // Keep automation and detector connections for matching insert slots.
+        for (new, old) in chain.iter_mut().zip(&track.effects) {
+            if new.kind() == old.kind() {
+                new.id = old.id;
+            }
+        }
+        if chain == track.effects {
+            self.message = "This guitar tone is already on the track".into();
+            return;
+        }
+        let Some(first) = chain.first().map(|effect| effect.id) else {
+            return;
+        };
+        let kept: HashSet<_> = chain.iter().map(|effect| effect.id).collect();
+        self.ui.checkpoint();
+        let track = self.ui.project.find_track_mut(id).unwrap();
+        track.effects = chain;
+        track.render_cache = None;
+        track.region_caches.clear();
+        track.automation.retain(|lane| {
+            !matches!(lane.target, noctave_lab::automation::AutomationTarget::FxMix { effect } if !kept.contains(&effect))
+        });
+        self.ui
+            .project
+            .routing
+            .sidechains
+            .retain(|key| key.target.node != node || kept.contains(&key.target.effect));
+        self.ui.project_changed();
+        self.ui.select_effect(node, first);
+        self.sync_needed = true;
+        self.message = "Guitar tone applied. Undo restores the previous rack.".into();
+    }
+
     fn effect_edit_locked(&self) -> bool {
         self.composition_recording()
             || self.export_running
@@ -439,6 +506,98 @@ mod tests {
             state: vec![3, 5],
             parameters: Default::default(),
         }
+    }
+
+    #[test]
+    fn signature_tone_crosses_projects_and_one_undo_restores_the_previous_routing() {
+        use noctave_lab::automation::{AutomationLane, AutomationTarget};
+        use noctave_lab::effects::EffectKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = crate::tests::offline_app(dir.path());
+        let guitar = source.ui.project.add_track(TrackKind::Audio);
+        let mut focus = AudioEffect::new(EffectKind::GuitarFocus);
+        focus.enabled = false;
+        let mut gain = AudioEffect::new(EffectKind::Gain);
+        gain.settings = EffectSettings::Gain { gain_db: -3.5 };
+        source.ui.project.find_track_mut(guitar).unwrap().effects =
+            vec![focus.clone(), gain.clone()];
+        source.perform(UiAction::SaveSignatureTone { track: guitar });
+        assert!(source.signature_tone_path.is_file());
+        assert!(!source.ui.can_undo());
+
+        let mut app = crate::tests::offline_app(&dir.path().join("another-session"));
+        app.signature_tone_path = source.signature_tone_path;
+        let key = app.ui.project.add_track(TrackKind::Audio);
+        let guitar = app.ui.project.add_track(TrackKind::Audio);
+        let old_focus = AudioEffect::new(EffectKind::GuitarFocus);
+        let old_comp = AudioEffect::new(EffectKind::Compressor);
+        let node = MixerNode::Track(guitar);
+        let track = app.ui.project.find_track_mut(guitar).unwrap();
+        track.effects = vec![old_focus.clone(), old_comp.clone()];
+        for effect in [old_focus.id, old_comp.id] {
+            track
+                .automation
+                .push(AutomationLane::new(AutomationTarget::FxMix { effect }));
+        }
+        routing::set_sidechain(
+            &mut app.ui.project,
+            routing::SidechainRoute::new(
+                MixerNode::Track(key),
+                EffectTarget {
+                    node,
+                    effect: old_comp.id,
+                },
+            ),
+        )
+        .unwrap();
+        let before = serde_json::to_value(&app.ui.project).unwrap();
+
+        app.perform(UiAction::RecallSignatureTone { track: guitar });
+        app.ui.project.validate().unwrap();
+        let track = app.ui.project.find_track(guitar).unwrap();
+        assert_eq!(track.effects.len(), 2);
+        assert_eq!(track.effects[0].id, old_focus.id);
+        assert!(!track.effects[0].enabled);
+        assert_eq!(track.effects[1].settings, gain.settings);
+        assert_ne!(track.effects[1].id, gain.id);
+        assert_eq!(track.automation.len(), 1);
+        assert_eq!(
+            track.automation[0].target,
+            AutomationTarget::FxMix {
+                effect: old_focus.id
+            }
+        );
+        assert!(app.ui.project.routing.sidechains.is_empty());
+        assert!(app.sync_needed);
+        app.perform(UiAction::RecallSignatureTone { track: guitar });
+        assert!(app.ui.undo());
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+        assert!(!app.ui.can_undo());
+    }
+
+    #[test]
+    fn signature_tone_errors_preserve_the_project_and_last_saved_tone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::tests::offline_app(dir.path());
+        let guitar = app.ui.project.add_track(TrackKind::Audio);
+        app.perform(UiAction::RecallSignatureTone { track: guitar }); // first use
+        assert_eq!(app.ui.project.find_track(guitar).unwrap().effects.len(), 2);
+        app.perform(UiAction::SaveSignatureTone { track: guitar });
+        let saved = std::fs::read(&app.signature_tone_path).unwrap();
+        app.ui.project.find_track_mut(guitar).unwrap().effects = vec![AudioEffect::vst3(plugin())];
+        app.perform(UiAction::SaveSignatureTone { track: guitar });
+        assert!(app.message.contains("VST3"));
+        assert_eq!(std::fs::read(&app.signature_tone_path).unwrap(), saved);
+        let before = serde_json::to_value(&app.ui.project).unwrap();
+        app.export_running = true;
+        app.perform(UiAction::RecallSignatureTone { track: guitar });
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+        app.export_running = false;
+        std::fs::write(&app.signature_tone_path, b"{").unwrap();
+        app.perform(UiAction::RecallSignatureTone { track: guitar });
+        assert!(app.message.contains("Invalid My Tone"));
+        assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
     }
     #[test]
     fn insert_track_bus_master_is_one_undo_and_opaque_states_survive() {

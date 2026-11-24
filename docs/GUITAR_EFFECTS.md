@@ -6,6 +6,14 @@ sesuaikan terhadap gitar, pickup, level input dan arrangement. Preset adalah
 starting point original, bukan salinan preset berlisensi atau model amp tertentu.
 Nama genre membantu memilih karakter; knob tetap dapat diedit dan disimpan.
 
+## My Tone dan Metalcore DI
+
+Pilih track audio gitar, buka **Effects**, lalu klik **My Tone**. Pada pemakaian pertama, tombol ini memasang **Metalcore DI**. Guitar Focus memakai preset *Tight Foundation* untuk mengurangi penumpukan frekuensi rendah sebelum drive. Amp & Cab memakai *Tight Precision Cab*, dengan kabinet 4×12 dan gain 24 dB. Dengarkan satu riff berisi palm mute dan akor terbuka sambil mengatur gain sesuai level pickup. Jika ingin mendengar efek saat bermain, aktifkan monitor pada track.
+
+Untuk menyimpan hasilnya, pilih **Guitar tone → Save rack as My Tone**. Urutan, parameter, dan status bypass efek bawaan disimpan secara lokal untuk akun Windows. Klik **My Tone** pada track audio di proyek lain untuk memanggilnya. **Guitar tone → Use Metalcore DI** selalu tersedia untuk kembali ke preset awal.
+
+Pemanggilan tone mengganti rack insert pada track terpilih. Satu **Undo** mengembalikan rack beserta otomasinya. WAV hasil rekam tetap menyimpan sinyal sebelum rack gitar. Pengaturan input perangkat tetap berlaku saat merekam. Rack berisi VST3 dapat disimpan bersama proyek, sedangkan **Save rack as My Tone** tersedia untuk rack berisi efek bawaan.
+
 ## Tujuh karakter utama
 
 - **Pitch Shift** mengubah nada gitar/chord dengan pemindahan peak spektral

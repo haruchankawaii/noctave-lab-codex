@@ -52,6 +52,41 @@ fn render(project: &Project, directory: &Path, frames: usize, rate: u32) -> Vec<
 }
 
 #[test]
+fn metalcore_di_signature_tone_reproduces_the_wet_render_and_preserves_the_source_wav() {
+    use crate::guitar_tones::{load_signature, metalcore_di, save_signature};
+    let dir = tempfile::tempdir().unwrap();
+    let rate = 48_000;
+    let frames: Vec<_> = (0..12_000)
+        .map(|i| {
+            let phase = 2.0 * std::f32::consts::PI * 82.41 * i as f32 / rate as f32;
+            let envelope = (-(i % 6_000) as f32 / 1_800.0).exp();
+            let sample = 0.18 * envelope * (phase.sin() + 0.3 * (3.0 * phase).sin());
+            [sample; 2]
+        })
+        .collect();
+    let mut project = Project::new();
+    let guitar = wave_track(&mut project, dir.path(), "di", &frames, rate);
+    let source = dir.path().join("di.wav");
+    let original = std::fs::read(&source).unwrap();
+    let dry = render(&project, dir.path(), frames.len(), rate);
+    project.find_track_mut(guitar).unwrap().effects = metalcore_di();
+    let wet = render(&project, dir.path(), frames.len(), rate);
+    assert!(wet.iter().flatten().all(|v| v.is_finite()));
+    assert!(wet.iter().flatten().any(|v| v.abs() > 0.01));
+    assert!(
+        wet.iter()
+            .zip(&dry)
+            .any(|(a, b)| (a[0] - b[0]).abs() > 0.02)
+    );
+    let preset = dir.path().join("my-tone.json");
+    let rack = &mut project.find_track_mut(guitar).unwrap().effects;
+    save_signature(&preset, rack).unwrap();
+    *rack = load_signature(&preset).unwrap();
+    assert_eq!(render(&project, dir.path(), frames.len(), rate), wet);
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+}
+
+#[test]
 fn actual_wave_insert_then_pre_post_send_and_bus_gain_are_applied_once() {
     let directory = tempfile::tempdir().unwrap();
     let mut project = Project::new();
