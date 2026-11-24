@@ -388,6 +388,7 @@ pub enum UiAction {
     ExportSynthPreset { track: Uuid },
     SaveSignatureTone { track: Uuid },
     RecallSignatureTone { track: Uuid },
+    GuitarTones(GuitarToneAction),
     ApplyMetalcoreTone { track: Uuid },
     UnloadPlugin { track: Uuid },
     SetParameter { track: Uuid, id: u32, value: f64 },
@@ -740,6 +741,15 @@ pub struct ReferenceComparison {
     pub playing: Option<(crate::reference_audition::ReferenceSide, f32)>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum GuitarToneAction {
+    Save { track: Uuid, name: String },
+    Recall { track: Uuid, tone: Uuid },
+    Update { track: Uuid, tone: Uuid },
+    Favorite(Uuid),
+    Delete(Uuid),
+}
+
 pub struct DawUi {
     pub project: Project,
     pub project_path: Option<PathBuf>,
@@ -868,6 +878,8 @@ pub struct DawUi {
     pub reference_pending_flag: bool,
     pub reference_message_text: String,
     pub reference_comparison: Option<ReferenceComparison>,
+    pub saved_guitar_tones: Vec<(Uuid, String)>,
+    pub favorite_guitar_tone: Option<Uuid>,
 
     pub show_tempo_lane: bool,
     pub clip_clipboard: Option<crate::model::Clip>,
@@ -1002,6 +1014,8 @@ impl DawUi {
             reference_pending_flag: false,
             reference_message_text: String::new(),
             reference_comparison: None,
+            saved_guitar_tones: Vec::new(),
+            favorite_guitar_tone: None,
             show_tempo_lane: true,
             clip_clipboard: None,
             note_clipboard: Vec::new(),

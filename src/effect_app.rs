@@ -105,9 +105,77 @@ impl App {
             &self.signature_tone_path,
             &track.effects,
         ) {
-            Ok(()) => "My Tone saved for all projects".into(),
+            Ok(()) => {
+                self.refresh_guitar_tones();
+                "My Tone saved for all projects".into()
+            }
             Err(error) => error,
         };
+    }
+
+    pub(super) fn refresh_guitar_tones(&mut self) {
+        if let Ok(library) = noctave_lab::guitar_tones::ToneLibrary::load(&self.signature_tone_path) {
+            self.show_guitar_tones(library);
+        }
+    }
+
+    fn show_guitar_tones(&mut self, library: noctave_lab::guitar_tones::ToneLibrary) {
+        self.ui.favorite_guitar_tone = library.favorite;
+        self.ui.saved_guitar_tones = library.tones.into_iter().map(|tone| (tone.id, tone.name)).collect();
+    }
+
+    pub(super) fn manage_guitar_tones(&mut self, action: &noctave_lab::ui::GuitarToneAction) {
+        if let Err(error) = self.edit_guitar_tones(action) {
+            self.message = error;
+        }
+    }
+
+    fn edit_guitar_tones(&mut self, action: &noctave_lab::ui::GuitarToneAction) -> Result<(), String> {
+        use noctave_lab::{guitar_tones::ToneLibrary, ui::GuitarToneAction::*};
+        let mut library = ToneLibrary::load(&self.signature_tone_path)?;
+        let rack = |track| {
+            self.ui.project.find_track(track).filter(|track| track.kind == TrackKind::Audio)
+                .map(|track| track.effects.as_slice())
+                .ok_or("Choose an audio track with a built-in rack")
+        };
+        let message = match action {
+            Save { track, name } => {
+                library.add(name, rack(*track)?)?;
+                format!("Saved '{}' to the Guitar tone library", name.trim())
+            }
+            Recall { track, tone } => {
+                let effects = library.get(*tone).ok_or("The saved tone is unavailable")?.rack();
+                self.cancel_pending_rhythm_preview(true);
+                self.stop_idea_preview(true);
+                self.apply_guitar_tone(*track, effects);
+                return Ok(());
+            }
+            Update { track, tone } => {
+                library.update(*tone, rack(*track)?)?;
+                "Saved the current rack to the selected tone".into()
+            }
+            Favorite(tone) => {
+                let name = &library.get(*tone).ok_or("The saved tone is unavailable")?.name;
+                let message = format!("My Tone now recalls '{name}'");
+                library.favorite = Some(*tone);
+                message
+            }
+            Delete(tone) => {
+                let original_len = library.tones.len();
+                library.tones.retain(|entry| entry.id != *tone);
+                if library.tones.len() == original_len {
+                    return Err("The saved tone is unavailable".into());
+                }
+                if library.favorite == Some(*tone) {
+                    library.favorite = None;
+                }
+                "Removed the saved tone".into()
+            }
+        };
+        library.save(&self.signature_tone_path)?;
+        self.show_guitar_tones(library);
+        self.message = message;
+        Ok(())
     }
 
     pub(super) fn apply_guitar_tone(&mut self, id: Uuid, mut chain: Vec<AudioEffect>) {
@@ -542,6 +610,33 @@ mod tests {
             state: vec![3, 5],
             parameters: Default::default(),
         }
+    }
+
+    #[test]
+    fn named_guitar_tones_keep_the_legacy_rack_and_recall_the_new_favorite() {
+        use noctave_lab::{effects::EffectKind, ui::GuitarToneAction};
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = crate::tests::offline_app(directory.path());
+        let track = app.ui.project.add_track(TrackKind::Audio);
+        let legacy = noctave_lab::guitar_tones::metalcore_di();
+        std::fs::write(&app.signature_tone_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let gain = AudioEffect::new(EffectKind::Gain);
+        app.ui.project.find_track_mut(track).unwrap().effects = vec![gain.clone()];
+        app.perform(UiAction::GuitarTones(GuitarToneAction::Save { track, name: "Clean".into() }));
+        assert_eq!(app.ui.saved_guitar_tones.len(), 2);
+        let clean = app.ui.saved_guitar_tones[1].0;
+        assert_eq!(app.ui.favorite_guitar_tone, Some(Uuid::nil()));
+        app.perform(UiAction::GuitarTones(GuitarToneAction::Favorite(clean)));
+        let mut reopened = crate::tests::offline_app(directory.path());
+        let another = reopened.ui.project.add_track(TrackKind::Audio);
+        reopened.perform(UiAction::RecallSignatureTone { track: another });
+        let effect = &reopened.ui.project.find_track(another).unwrap().effects[0];
+        assert_eq!(effect.settings, gain.settings);
+        assert_ne!(effect.id, gain.id);
+        reopened.perform(UiAction::GuitarTones(GuitarToneAction::Recall { track: another, tone: Uuid::nil() }));
+        assert_eq!(reopened.ui.project.find_track(another).unwrap().effects.len(), legacy.len());
+        assert!(reopened.ui.undo());
+        assert_eq!(reopened.ui.project.find_track(another).unwrap().effects[0].kind(), EffectKind::Gain);
     }
 
     #[test]

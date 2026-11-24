@@ -746,6 +746,7 @@ impl App {
         if let Some(path) = initial {
             app.load_project(&path);
         }
+        app.refresh_guitar_tones();
         #[cfg(feature = "ui-screenshot")]
         if std::env::var_os("DAW_TEST_CLOSE").is_some() {
             let track = app.ui.project.add_track(TrackKind::Midi);
@@ -2743,6 +2744,10 @@ impl App {
 
     fn perform(&mut self, action: UiAction) {
         match &action {
+            UiAction::GuitarTones(action) => {
+                self.manage_guitar_tones(action);
+                return;
+            }
             UiAction::CompareReference { for_master } => {
                 self.compare_reference(*for_master);
                 return;
@@ -3715,6 +3720,7 @@ impl App {
                 }
             }
             UiAction::SaveSignatureTone { .. }
+            | UiAction::GuitarTones(_)
             | UiAction::CompareReference { .. }
             | UiAction::StopReferenceComparison
             | UiAction::PreviewChordMap { .. }

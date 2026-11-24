@@ -3056,7 +3056,7 @@ fn show_effect_tab(
         let guitar_resp = theme::outline_button(ui, "Guitar tone", 26.0);
         let guitar_pop = ui.make_persistent_id(("dock_guitar_tone_menu", node));
         egui::Popup::menu(&guitar_resp).id(guitar_pop).show(|ui| {
-            ui.set_min_width(225.0);
+            ui.set_min_width(300.0);
             ui.label(theme::text_semibold("Guitar Tone Chains", 10.5, theme::TEXT_MUTED));
             if let Some(track) = audio_track {
                 if ui.button("Use Metalcore DI (Focus + Amp & Cab)")
@@ -3075,6 +3075,52 @@ fn show_effect_tab(
                 {
                     actions.push(UiAction::SaveSignatureTone { track });
                     ui.close();
+                }
+                use crate::ui::GuitarToneAction;
+                let name_id = ui.make_persistent_id(("guitar_tone_name", track));
+                let mut name: String = ui.data(|data| data.get_temp(name_id).unwrap_or_default());
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut name)
+                        .hint_text("New tone name")
+                        .char_limit(48)
+                        .desired_width(144.0));
+                    if ui.add_enabled(can_save && !name.trim().is_empty(), egui::Button::new("Save new"))
+                        .on_disabled_hover_text("Enter a name and use a rack of built-in effects")
+                        .clicked()
+                    {
+                        actions.push(UiAction::GuitarTones(GuitarToneAction::Save { track, name: name.clone() }));
+                    }
+                });
+                ui.data_mut(|data| data.insert_temp(name_id, name));
+                if !ui_state.saved_guitar_tones.is_empty() {
+                    egui::ScrollArea::vertical().max_height(182.0).show(ui, |ui| {
+                        for &(tone, ref label) in &ui_state.saved_guitar_tones {
+                            ui.push_id(tone, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.button(label).on_hover_text("Load this rack on the selected track").clicked() {
+                                        actions.push(UiAction::GuitarTones(GuitarToneAction::Recall { track, tone }));
+                                        ui.close();
+                                    }
+                                    let favorite = ui_state.favorite_guitar_tone == Some(tone);
+                                    if ui.add_enabled(!favorite, egui::Button::new(if favorite { "My Tone" } else { "Favorite" }))
+                                        .on_hover_text("Use this rack for the My Tone button")
+                                        .clicked()
+                                    {
+                                        actions.push(UiAction::GuitarTones(GuitarToneAction::Favorite(tone)));
+                                    }
+                                    if ui.add_enabled(can_save, egui::Button::new("Update"))
+                                        .on_hover_text("Replace this saved rack with the current rack")
+                                        .clicked()
+                                    {
+                                        actions.push(UiAction::GuitarTones(GuitarToneAction::Update { track, tone }));
+                                    }
+                                    if ui.button("Delete").on_hover_text("Remove this saved rack from the library").clicked() {
+                                        actions.push(UiAction::GuitarTones(GuitarToneAction::Delete(tone)));
+                                    }
+                                });
+                            });
+                        }
+                    });
                 }
                 ui.separator();
             }

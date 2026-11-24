@@ -6,13 +6,19 @@ sesuaikan terhadap gitar, pickup, level input dan arrangement. Preset adalah
 starting point original, bukan salinan preset berlisensi atau model amp tertentu.
 Nama genre membantu memilih karakter; knob tetap dapat diedit dan disimpan.
 
-## My Tone dan Metalcore DI
+## My Tone, Tone Library, dan Metalcore DI
 
 Di **Arrange** yang kosong, klik **Mono 1** atau **Mono 2** di samping **Guitar DI**, sesuai masukan gitar pada pasangan input perangkat. Satu klik menambah track audio dengan input tersebut, mengaktifkan arm dan monitoring, serta membuka rack **My Tone**. Tekan **R** saat siap merekam. Di proyek yang sudah berisi track, perintah yang sama tersedia di **Library → Drop Target → Add Guitar DI Track**. Track lain yang sudah di-arm tetap ikut saat merekam.
 
 Pilih track audio gitar, buka **Effects**, lalu klik **My Tone**. Pada pemakaian pertama, tombol ini memasang **Metalcore DI**. Guitar Focus memakai preset *Tight Foundation* untuk mengurangi penumpukan frekuensi rendah sebelum drive. Amp & Cab memakai *Tight Precision Cab*, dengan kabinet 4×12 dan gain 24 dB. Dengarkan satu riff berisi palm mute dan akor terbuka sambil mengatur gain sesuai level pickup. Jika ingin mendengar efek saat bermain, aktifkan monitor pada track.
 
 Untuk menyimpan hasilnya, pilih **Guitar tone → Save rack as My Tone**. Urutan, parameter, dan status bypass efek bawaan disimpan secara lokal untuk akun Windows. Klik **My Tone** pada track audio di proyek lain untuk memanggilnya. **Guitar tone → Use Metalcore DI** selalu tersedia untuk kembali ke preset awal.
+
+Untuk menyimpan beberapa rack, isi **New tone name** di menu **Guitar tone**
+dan klik **Save new**. Klik nama preset untuk memanggil rack. **Favorite**
+menetapkan preset yang dipanggil tombol **My Tone**, sedangkan **Update**
+menyimpan rack aktif ke preset itu. Rack My Tone lama muncul dengan nama
+**My Tone** ketika pustaka pertama dibuka.
 
 Pemanggilan tone mengganti rack insert pada track terpilih. Satu **Undo** mengembalikan rack beserta otomasinya. WAV hasil rekam tetap menyimpan sinyal sebelum rack gitar. Pengaturan input perangkat tetap berlaku saat merekam. Rack berisi VST3 dapat disimpan bersama proyek, sedangkan **Save rack as My Tone** tersedia untuk rack berisi efek bawaan.
 
