@@ -2013,6 +2013,7 @@ impl App {
                 quality: self.ui.export_quality(),
                 sample_rate: self.settings.sample_rate,
                 format,
+                selection: None,
             },
         );
     }
@@ -3150,6 +3151,33 @@ impl App {
                     }
                 }
             }
+            UiAction::ExportSelection { selection, format } => {
+                if self.mix_busy() || self.mix_jobs.pending() {
+                    self.message = "Finish recording or the active render before exporting".into();
+                    return;
+                }
+                let extension = format.extension();
+                if let Some(path) = self.file_dialog()
+                    .add_filter(format.label(), &[extension])
+                    .set_file_name(format!("selection.{extension}"))
+                    .save_file()
+                {
+                    self.sync();
+                    let kind = export::ExportKind::Mix;
+                    let options = export::ExportOptions {
+                        quality: self.ui.export_quality(),
+                        sample_rate: self.settings.sample_rate,
+                        format,
+                        selection: Some(selection),
+                    };
+                    if let Some(engine) = &self.engine {
+                        self.snapshot = Some(SnapshotAction::ExportBundle(path, kind, options));
+                        engine.request_states();
+                    } else {
+                        self.export_with_options(path, kind, options);
+                    }
+                }
+            }
             UiAction::ExportStems | UiAction::ExportGeneratedParts => {
                 if self.mix_busy() || self.mix_jobs.pending() || self.master_jobs.pending() {
                     self.message = "Finish recording or the active render before exporting".into();
@@ -3171,6 +3199,7 @@ impl App {
                         quality: self.ui.export_quality(),
                         sample_rate: self.settings.sample_rate,
                         format: self.ui.export_format(),
+                        selection: None,
                     };
                     self.sync();
                     if let Some(engine) = &self.engine {
@@ -5080,6 +5109,18 @@ fn cli(args: &[String]) -> Result<bool, String> {
                 .map(|pair| pair[1].parse::<u32>().map_err(|_| "Invalid --rate"))
                 .transpose()?
                 .unwrap_or(48_000);
+            let selection = if let Some(index) = args.iter().position(|arg| arg == "--range") {
+                let parse = |offset: usize| {
+                    args.get(index + offset).ok_or("--range needs start and end beats")?
+                        .parse::<f64>().map_err(|_| "Invalid --range beat")
+                };
+                Some(export::ExportSelection {
+                    range: [parse(1)?, parse(2)?],
+                    include_tail: args.iter().any(|arg| arg == "--tail"),
+                })
+            } else {
+                None
+            };
             let report = export::export_audio(
                 &project,
                 path.parent().unwrap_or(Path::new(".")),
@@ -5089,6 +5130,7 @@ fn cli(args: &[String]) -> Result<bool, String> {
                     quality,
                     sample_rate: rate,
                     format,
+                    selection,
                 },
                 &AtomicBool::new(false),
             )?;

@@ -545,6 +545,28 @@ pub fn show(
                             actions.push(UiAction::ExportFlac);
                             ui.close();
                         }
+                        let project = &ui_state.project;
+                        let range = project.loop_region.map(|range| (range, "Loop range"))
+                            .or_else(|| ui_state.selected_clip_id().and_then(|id| project.find_clip(id))
+                                .map(|clip| ([clip.start_beat, clip.end_beat()], "Selected clip")))
+                            .or_else(|| ui_state.selected_section.and_then(|id| project.sections.iter().find(|section| section.id == id))
+                                .map(|section| ([section.start_beat, section.start_beat + section.length_beats], "Selected section")));
+                        ui.add_enabled_ui(range.is_some() && !audio.export_pending, |ui| {
+                            ui.menu_button("Export Selection", |ui| {
+                                let Some((range, label)) = range else { return };
+                                ui.label(format!("{label} · beats {:.2}–{:.2}", range[0], range[1]));
+                                ui.checkbox(&mut ui_state.selection_export_tail, "Include effect tail");
+                                for (format, button) in [(ExportFormat::Wav, "WAV..."), (ExportFormat::Flac, "FLAC 24-bit...")] {
+                                    if ui.button(button).clicked() {
+                                        let selection = crate::export::ExportSelection {
+                                            range, include_tail: ui_state.selection_export_tail,
+                                        };
+                                        actions.push(UiAction::ExportSelection { selection, format });
+                                        ui.close();
+                                    }
+                                }
+                            }).response.on_disabled_hover_text("Set a loop or select a clip or song section");
+                        });
                         if ui.button("Export Individual Track Stems...").clicked() {
                             actions.push(UiAction::ExportStems);
                             ui.close();

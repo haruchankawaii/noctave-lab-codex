@@ -361,6 +361,10 @@ pub enum UiAction {
     ExportMidi,
     ExportWav,
     ExportFlac,
+    ExportSelection {
+        selection: crate::export::ExportSelection,
+        format: ExportFormat,
+    },
     ExportStems,
     ExportGeneratedParts,
     CancelExport,
@@ -816,6 +820,7 @@ pub struct DawUi {
     pub transcription_dialog: TranscriptionDialogState,
     pub export_quality_setting: RenderQuality,
     pub export_format_setting: ExportFormat,
+    pub selection_export_tail: bool,
     pub song_include_counterpoint: bool,
     pub song_curve_edit_tension: bool,
 
@@ -961,6 +966,7 @@ impl DawUi {
             transcription_dialog: TranscriptionDialogState::default(),
             export_quality_setting: RenderQuality::HighQuality,
             export_format_setting: ExportFormat::Wav,
+            selection_export_tail: false,
             song_include_counterpoint: false,
             song_curve_edit_tension: false,
             harmony_pending: false,

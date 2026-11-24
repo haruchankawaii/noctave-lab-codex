@@ -51,6 +51,13 @@ comparison to return to the previous transport position.
 
 ## Export
 
+**Export → Export Selection** writes the loop range, the selected clip, or
+the selected song section as a stereo WAV or FLAC. The range starts at file
+time zero, with effect history from earlier in the arrangement. Turn on
+**Include effect tail** to let the processors decay after the range ends.
+The CLI equivalent is `--export PROJECT OUTPUT --range START_BEAT END_BEAT`.
+Add `--tail` to include the decay.
+
 In **File**, select **High quality** or **Draft**, then choose stereo WAV, track
 stems or Noctave generated parts. Stereo WAV is PCM24. Stems are stereo float32
 WAV to retain isolated headroom. All stems start at song zero, retain absolute

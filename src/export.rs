@@ -56,11 +56,18 @@ impl ExportFormat {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExportSelection {
+    pub range: [f64; 2],
+    pub include_tail: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExportOptions {
     pub quality: RenderQuality,
     pub sample_rate: u32,
     pub format: ExportFormat,
+    pub selection: Option<ExportSelection>,
 }
 impl Default for ExportOptions {
     fn default() -> Self {
@@ -68,6 +75,7 @@ impl Default for ExportOptions {
             quality: RenderQuality::HighQuality,
             sample_rate: 48_000,
             format: ExportFormat::Wav,
+            selection: None,
         }
     }
 }
@@ -268,6 +276,9 @@ pub fn export_audio(
     if !(8_000..=192_000).contains(&options.sample_rate) {
         return Err("Export sample rate must be between 8 and 192 kHz".into());
     }
+    if options.selection.is_some() && kind != ExportKind::Mix {
+        return Err("Export Selection produces a stereo master mix".into());
+    }
     // Capture roots before a third-party plugin can change the process CWD.
     let current = std::env::current_dir().map_err(|error| error.to_string())?;
     let directory = absolute(&current, directory);
@@ -275,12 +286,11 @@ pub fn export_audio(
     if kind == ExportKind::Mix {
         return match options.format {
             ExportFormat::Wav => {
-                crate::audio::render_export_wav_with_cancel(
+                crate::audio::render_delivery_wav(
                     project,
                     &directory,
                     &destination,
-                    options.sample_rate,
-                    options.quality == RenderQuality::HighQuality,
+                    options,
                     false,
                     cancelled,
                 )?;
@@ -306,12 +316,11 @@ pub fn export_audio(
                 let tmp_wav = TempFileGuard(parent.join(format!(".noctave-flac-src-{token}.wav")));
                 let stage_flac =
                     TempFileGuard(parent.join(format!(".noctave-flac-stage-{token}.flac")));
-                crate::audio::render_export_wav_with_cancel(
+                crate::audio::render_delivery_wav(
                     project,
                     &directory,
                     &tmp_wav.0,
-                    options.sample_rate,
-                    options.quality == RenderQuality::HighQuality,
+                    options,
                     true,
                     cancelled,
                 )?;
@@ -1568,6 +1577,7 @@ mod tests {
                 quality: RenderQuality::Draft,
                 sample_rate: 8_000,
                 format: ExportFormat::Flac,
+                ..Default::default()
             },
             &AtomicBool::new(false),
         )
@@ -1605,6 +1615,7 @@ mod tests {
                     quality: RenderQuality::Draft,
                     sample_rate: 8_000,
                     format: ExportFormat::Flac,
+                    ..Default::default()
                 },
                 &AtomicBool::new(false),
             )
@@ -1625,6 +1636,7 @@ mod tests {
                 quality: RenderQuality::Draft,
                 sample_rate: 8_000,
                 format: ExportFormat::Flac,
+                ..Default::default()
             },
             &AtomicBool::new(false),
         )

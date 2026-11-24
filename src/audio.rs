@@ -6938,18 +6938,39 @@ pub fn render_export_wav_with_cancel(
     float_output: bool,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
-    if !(8_000..=192_000).contains(&rate) {
+    render_delivery_wav(
+        project, directory, destination,
+        crate::export::ExportOptions {
+            quality: if high_quality { crate::export::RenderQuality::HighQuality } else { crate::export::RenderQuality::Draft },
+            sample_rate: rate,
+            ..Default::default()
+        },
+        float_output, cancelled,
+    )
+}
+
+pub(crate) fn render_delivery_wav(
+    project: &Project,
+    directory: &Path,
+    destination: &Path,
+    options: crate::export::ExportOptions,
+    float_output: bool,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    if !(8_000..=192_000).contains(&options.sample_rate) {
         return Err("Export sample rate must be between 8 and 192 kHz".into());
     }
-    render_wave_file_inner(
+    render_wave_file_inner_range(
         project,
         directory,
         destination,
-        rate,
+        options.sample_rate,
         float_output,
         Some(cancelled),
-        high_quality,
+        options.quality == crate::export::RenderQuality::HighQuality,
+        options.selection.map(WaveRange::Selection),
     )
+    .map(|_| ())
 }
 
 /// Freeze one track to an unclipped 32-bit float cache. Mixer controls stay live
@@ -7012,7 +7033,7 @@ pub fn render_region_cache_with_cancel(
         Some(cancelled),
         false,
         // The slice owns notes by onset. Render their complete sustain across the section boundary.
-        Some((start_beat, end_beat.max(source.playback_clip_end_beats()))),
+        Some(WaveRange::Cache { start: start_beat, end: end_beat.max(source.playback_clip_end_beats()) }),
     )
 }
 
@@ -7253,6 +7274,11 @@ fn render_wave_file_inner(
     .map(|_| ())
 }
 
+enum WaveRange {
+    Cache { start: f64, end: f64 },
+    Selection(crate::export::ExportSelection),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_wave_file_inner_range(
     project: &Project,
@@ -7262,7 +7288,7 @@ fn render_wave_file_inner_range(
     float_cache: bool,
     cancelled: Option<&AtomicBool>,
     high_quality: bool,
-    range_beats: Option<(f64, f64)>,
+    range_beats: Option<WaveRange>,
 ) -> Result<f64, String> {
     let check_cancel = || {
         if cancelled.is_some_and(|token| token.load(Ordering::Relaxed)) {
@@ -7323,9 +7349,27 @@ fn render_wave_file_inner_range(
         }
     }
     let source_end = project.playback_clip_end_beats();
-    if range_beats.is_none() && source_end <= 0.0 {
+    if !matches!(range_beats, Some(WaveRange::Cache { .. })) && source_end <= 0.0 {
         return Err("There are no clips to export".into());
     }
+    let selection = match range_beats {
+        Some(WaveRange::Selection(selection)) => Some(selection),
+        _ => None,
+    };
+    let skip_frames = if let Some(selection) = selection {
+        let [start, end] = selection.range;
+        if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
+            return Err("Export Selection needs a finite, positive beat range".into());
+        }
+        let first = (project.seconds_at_beat(start) * f64::from(rate)).ceil();
+        let last = (project.seconds_at_beat(end) * f64::from(rate)).ceil();
+        if !last.is_finite() || first >= last || last >= (usize::MAX / 2) as f64 {
+            return Err("Export Selection has an invalid duration at the selected sample rate".into());
+        }
+        first as usize
+    } else {
+        0
+    };
     let render_rate = if high_quality {
         rate.checked_mul(2).ok_or("Render sample rate overflow")?
     } else {
@@ -7333,6 +7377,28 @@ fn render_wave_file_inner_range(
     };
     let mut renderer = Renderer::new(project.clone(), directory, render_rate)?;
     renderer.prepare_offline_sources(check_cancel)?;
+    if let Some(selection) = selection.filter(|selection| selection.include_tail) {
+        // Finish held voices at the boundary and stop feeding future clips.
+        // The same DSP graph continues processing the accumulated effect tail.
+        let end = selection.range[1];
+        for track in &mut renderer.tracks {
+            for asset in &mut track.audio {
+                asset.end = asset.end.min(end);
+            }
+            let started: HashSet<_> = track.events.iter()
+                .filter(|event| event.on && event.beat < end)
+                .map(|event| event.voice_id)
+                .collect();
+            track.events.retain_mut(|event| {
+                if !started.contains(&event.voice_id) {
+                    return false;
+                }
+                event.beat = event.beat.min(end);
+                event.release_beat = event.release_beat.min(end);
+                true
+            });
+        }
+    }
     renderer.limit_output = !float_cache && !high_quality;
     // Capture only the existing invalid-master flag; no per-track buffers are
     // allocated for an export. The renderer otherwise sanitizes invalid audio
@@ -7342,7 +7408,10 @@ fn render_wave_file_inner_range(
         offset: 0,
         nonfinite_master: false,
     }));
-    let start_beat = range_beats.map_or(0.0, |(start, _)| start.max(0.0));
+    let start_beat = match range_beats {
+        Some(WaveRange::Cache { start, .. }) => start.max(0.0),
+        _ => 0.0,
+    };
     if start_beat > 0.0 {
         renderer.seek(start_beat);
     }
@@ -7355,13 +7424,18 @@ fn render_wave_file_inner_range(
         .flat_map(|track| &track.audio)
         .map(|asset| asset.end)
         .fold(0.0_f64, f64::max);
-    let end = range_beats.map_or_else(
-        || source_end.max(cached_end),
-        |(_, range_end)| range_end.max(cached_end),
-    );
+    let end = match range_beats {
+        Some(WaveRange::Cache { end, .. }) => end.max(cached_end),
+        Some(WaveRange::Selection(selection)) => selection.range[1],
+        None => source_end.max(cached_end),
+    };
     // Track effects follow instruments and master effects follow their tails;
     // serial tails add instead of truncating a delayed reverb at the first one.
-    let tail = effect_render_tail_frames(&renderer);
+    let tail = if selection.is_none_or(|selection| selection.include_tail) {
+        effect_render_tail_frames(&renderer)
+    } else {
+        0
+    };
     let start_seconds = if start_beat > 0.0 {
         project.seconds_at_beat(start_beat)
     } else {
@@ -7407,7 +7481,7 @@ fn render_wave_file_inner_range(
         .map_err(|e| e.to_string())?;
         let mut block = [[0.0; 2]; BLOCK];
         let mut decimator = high_quality.then(ExportDecimator::new);
-        let mut written_frames = 0usize;
+        let mut delivered_frames = 0usize;
         let mut done = 0;
         while done < total {
             check_cancel()?;
@@ -7435,10 +7509,11 @@ fn render_wave_file_inner_range(
                 } else {
                     *frame
                 };
-                if written_frames >= output_frames {
+                let deliver = delivered_frames >= skip_frames && delivered_frames < output_frames;
+                delivered_frames += 1;
+                if !deliver {
                     continue;
                 }
-                written_frames += 1;
                 for v in frame {
                     if float_cache {
                         writer.write_sample(v).map_err(|e| e.to_string())?;
@@ -8986,6 +9061,42 @@ mod tests {
         let authored = render(&project);
         assert!((automated[800][0] - authored[800][0]).abs() < 1e-6);
         assert!(automated[1600][0] > 0.37 && authored[1600][0].abs() < 1e-8);
+    }
+
+    #[test]
+    fn export_selection_preserves_preroll_and_renders_only_the_requested_tail() {
+        use crate::export::{ExportOptions, ExportSelection, RenderQuality};
+        let directory = tempfile::tempdir().unwrap();
+        let rate = 8_000;
+        let mut input = vec![[0.0; 2]; rate as usize];
+        for (frame, value) in [(800, 0.4), (3000, -0.6), (4400, 0.8)] {
+            input[frame] = [value; 2];
+        }
+        let mut project = effect_wave_fixture(directory.path(), rate, &input);
+        project.tracks[0].effects.push(effect(EffectSettings::Delay {
+            time_ms: 100.0, feedback: 0.0, mix: 1.0, repeats_low_pass_hz: None,
+        }));
+        let render = |file: &str, options| {
+            let path = directory.path().join(file);
+            render_delivery_wav(
+                &project, directory.path(), &path, options, true, &AtomicBool::new(false),
+            ).unwrap();
+            load_wave(path).unwrap().samples
+        };
+        for quality in [RenderQuality::Draft, RenderQuality::HighQuality] {
+            let options = ExportOptions { sample_rate: rate, quality, ..Default::default() };
+            let full = render("full.wav", options);
+            let selection = ExportSelection { range: [0.3, 0.8], include_tail: false };
+            let selected = render("selection.wav", ExportOptions { selection: Some(selection), ..options });
+            assert_eq!(selected, full[1200..3200]);
+            assert!(selected[400][0] > 0.1);
+            let with_tail = render("tail.wav", ExportOptions {
+                selection: Some(ExportSelection { include_tail: true, ..selection }),
+                ..options
+            });
+            assert!(with_tail[2600][0] < -0.2);
+            assert!(with_tail[3600..].iter().flatten().all(|sample| sample.abs() < 1e-6));
+        }
     }
 
     fn mix_stream_fixture(
