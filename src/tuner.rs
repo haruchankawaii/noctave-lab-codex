@@ -643,7 +643,7 @@ mod tests {
         for preset in TunerPreset::ALL {
             for (index, &note) in preset.notes().iter().enumerate() {
                 let hz = 442.0 * ((f64::from(note) - 69.0) / 12.0).exp2();
-                assert!(hz >= MIN_HZ && hz <= MAX_HZ);
+                assert!((MIN_HZ..=MAX_HZ).contains(&hz));
                 let auto = preset.target(hz, 442.0, None).unwrap();
                 assert_eq!((auto.string, auto.midi_note), (Some(index), note));
                 assert!(auto.cents.abs() < 1e-6);
