@@ -228,6 +228,11 @@ velocity. Exported MIDI retains sounding pitches; standard MIDI does not carry
 these project-specific string/fret annotations.
 
 Splitting or trimming a clip changes its visible bounds and source offset.
+An optional audio edit stores clip gain and fade endpoints in source seconds.
+Edit **Clip Gain**, **Fade In**, and **Fade Out** in the Clip panel, or overlap
+two clips on the same track and choose **Crossfade with Previous Clip** on the
+second clip. The overlap uses complementary linear fades. A split inside a
+fade retains its existing envelope on both pieces.
 The original WAV and original MIDI note list remain intact. `effective_notes`
 returns only notes in the visible interval, cropped and shifted into clip-local
 coordinates. Duplication uses a new clip UUID while referencing the same source.

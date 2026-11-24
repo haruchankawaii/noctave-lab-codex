@@ -213,7 +213,7 @@ fn show_clip_tab(
     } else if track_kind == TrackKind::Idea || ui_state.workspace == WorkspaceTab::Ideas {
         show_idea_clip_editor(ui_state, ui, audio, actions, track_id, ti, ci);
     } else {
-        show_audio_clip_editor(ui_state, ui, actions, ti, ci);
+        show_audio_clip_editor(ui_state, ui, audio, actions, ti, ci);
     }
 }
 
@@ -1266,6 +1266,7 @@ fn unlocking_audio_does_not_apply_edits_from_a_locked_frame() {
 fn show_audio_clip_editor(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
+    audio: &AudioView,
     actions: &mut Vec<UiAction>,
     ti: usize,
     ci: usize,
@@ -1347,6 +1348,7 @@ fn show_audio_clip_editor(
         actions.push(UiAction::ProjectChanged);
     }
 
+    show_audio_clip_levels(ui_state, ui, actions, clip.id, audio.recording);
     ui.add_space(8.0);
     let avail = ui.available_size();
     let (wave_rect, _) = ui.allocate_exact_size(
@@ -1369,6 +1371,68 @@ fn show_audio_clip_editor(
     );
 }
 
+fn show_audio_clip_levels(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    actions: &mut Vec<UiAction>,
+    clip_id: Uuid,
+    recording: bool,
+) {
+    use crate::clip_audio::{AudioClipEdit, ClipFade};
+    let Some(clip) = ui_state.project.find_clip(clip_id) else { return };
+    let allowed = !clip.locked && !recording;
+    let span = ui_state.project.clip_audio_span(clip);
+    let duration_ms = (span[1] - span[0]) * 1000.0;
+    let mut edit = clip.audio_edit;
+    let can_crossfade = ui_state.project.audio_crossfade_previous(clip_id).is_some();
+    let mut changed = false;
+    let mut checkpoint = false;
+    let mut crossfade = false;
+    ui.push_id(("clip_gain_fades", clip_id), |ui| {
+        ui.add_enabled_ui(allowed, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let mut read = |response: egui::Response| {
+                    changed |= response.changed();
+                    checkpoint |= response.drag_started() || (response.changed() && !response.dragged());
+                    response.changed()
+                };
+                read(ui.add(egui::DragValue::new(&mut edit.gain_db)
+                    .prefix("Clip Gain ").suffix(" dB").speed(0.1)
+                    .range(AudioClipEdit::MIN_GAIN_DB..=AudioClipEdit::MAX_GAIN_DB)));
+                let mut fade_in_ms = edit.fade_in.map_or(0.0, |fade| fade.visible_seconds(span) * 1000.0);
+                if read(ui.add(egui::DragValue::new(&mut fade_in_ms)
+                    .prefix("Fade In ").suffix(" ms").speed(1.0).range(0.0..=duration_ms))) {
+                    edit.fade_in = ClipFade::new(span[0], span[0] + fade_in_ms / 1000.0);
+                }
+                let mut fade_out_ms = edit.fade_out.map_or(0.0, |fade| fade.visible_seconds(span) * 1000.0);
+                if read(ui.add(egui::DragValue::new(&mut fade_out_ms)
+                    .prefix("Fade Out ").suffix(" ms").speed(1.0).range(0.0..=duration_ms))) {
+                    edit.fade_out = ClipFade::new(span[1] - fade_out_ms / 1000.0, span[1]);
+                }
+                crossfade = ui.add_enabled(can_crossfade, egui::Button::new("Crossfade with previous"))
+                    .on_disabled_hover_text("Overlap two unlocked audio clips on this track")
+                    .clicked();
+                if !edit.is_default() && ui.button("Reset gain & fades").clicked() {
+                    edit = AudioClipEdit::default();
+                    changed = true;
+                    checkpoint = true;
+                }
+            });
+        });
+    });
+    if checkpoint {
+        ui_state.checkpoint();
+    }
+    if changed {
+        ui_state.project.find_clip_mut(clip_id).unwrap().audio_edit = edit;
+        ui_state.project_changed();
+        actions.push(UiAction::ProjectChanged);
+    }
+    if crossfade {
+        super::crossfade_clip(ui_state, clip_id, actions);
+    }
+}
+
 fn show_idea_clip_editor(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
@@ -1386,6 +1450,7 @@ fn show_idea_clip_editor(
     let idea_role = IdeaRole::classify(&role);
     let mut settings = ui_state.project.ensure_raw_idea(clip.id).settings.clone();
     let busy_audio = audio.recording || audio.analysis_pending;
+    show_audio_clip_levels(ui_state, ui, actions, clip.id, audio.recording);
 
     let (cached_summary, has_cached, cached_fresh) = {
         let sig = source_signature(&ui_state.project, &clip, &role);

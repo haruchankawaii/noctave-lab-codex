@@ -3957,6 +3957,7 @@ impl App {
                         length_beats: source.length_beats,
                         source_offset_beats: 0.0,
                         source_clip: Some(source.id),
+                        audio_edit: Default::default(),
                         locked: false,
                         content: ClipContent::Midi {
                             notes: result.notes,
@@ -6890,6 +6891,7 @@ mod tests {
                 length_beats: 4.0,
                 source_offset_beats: 0.0,
                 source_clip: None,
+                audio_edit: Default::default(),
                 locked: false,
                 content: ClipContent::Audio {
                     path: app

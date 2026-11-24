@@ -1280,6 +1280,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: true,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "immutable-source.wav".into(),
                 peaks: vec![0.1, 0.2],

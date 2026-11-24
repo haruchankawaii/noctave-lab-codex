@@ -2759,6 +2759,13 @@ fn clip_context_menu(
         }
         if is_audio {
             ui.separator();
+            if ui.add_enabled(ui_state.project.audio_crossfade_previous(cid).is_some(), egui::Button::new("Crossfade with Previous Clip"))
+                .on_disabled_hover_text("Overlap two unlocked audio clips on this track")
+                .clicked()
+            {
+                super::crossfade_clip(ui_state, cid, actions);
+                ui.close();
+            }
             if ui.button("AI Stem Separation...").clicked() {
                 ui_state.separation_dialog.source_clip = Some(cid);
                 ui_state.separation_dialog.open = true;

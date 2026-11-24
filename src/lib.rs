@@ -9,6 +9,7 @@ pub mod cache;
 pub mod chord_graph_layout;
 pub mod chord_guitar;
 pub mod chord_map;
+pub mod clip_audio;
 pub mod drums;
 pub mod dsp;
 pub mod effects;

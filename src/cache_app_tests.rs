@@ -66,6 +66,7 @@ fn source_clip(path: &Path) -> Clip {
         length_beats: 4.0,
         source_offset_beats: 0.0,
         source_clip: None,
+        audio_edit: Default::default(),
         locked: false,
         content: ClipContent::Audio {
             path: path.to_string_lossy().into_owned(),

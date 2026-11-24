@@ -415,6 +415,8 @@ pub struct Clip {
     /// Optional provenance, retained even if the source track is later removed.
     #[serde(default)]
     pub source_clip: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "crate::clip_audio::AudioClipEdit::is_default")]
+    pub audio_edit: crate::clip_audio::AudioClipEdit,
     pub content: ClipContent,
 }
 
@@ -1395,6 +1397,48 @@ impl Project {
         Err("Clip no longer exists".into())
     }
 
+    pub fn audio_crossfade_previous(&self, id: Uuid) -> Option<Uuid> {
+        let track = self.tracks.iter().find(|track| track.clips.iter().any(|clip| clip.id == id))?;
+        let right = track.clips.iter().find(|clip| clip.id == id)?;
+        if right.locked || !matches!(right.content, ClipContent::Audio { .. }) {
+            return None;
+        }
+        let left = track.clips.iter().filter(|clip| {
+            clip.start_beat < right.start_beat && clip.end_beat() > right.start_beat
+        }).max_by(|a, b| a.start_beat.total_cmp(&b.start_beat))?;
+        if left.locked || left.end_beat() > right.end_beat()
+            || !matches!(left.content, ClipContent::Audio { .. })
+            || track.clips.iter().any(|clip| {
+                clip.id != left.id && clip.id != right.id
+                    && clip.start_beat < left.end_beat() && clip.end_beat() > right.start_beat
+            })
+        {
+            return None;
+        }
+        Some(left.id)
+    }
+
+    pub fn crossfade_audio_clip(&mut self, id: Uuid) -> Result<(), String> {
+        use crate::clip_audio::ClipFade;
+        let prior = self.audio_crossfade_previous(id)
+            .ok_or("Overlap two unlocked audio clips with the second clip extending past the first")?;
+        let left = self.find_clip(prior).unwrap();
+        let right = self.find_clip(id).unwrap();
+        let overlap = self.seconds_between(right.start_beat, left.end_beat());
+        let left_end = self.clip_audio_span(left)[1];
+        let right_start = self.clip_audio_span(right)[0];
+        let fade_out = ClipFade::new(left_end - overlap, left_end).ok_or("Crossfade overlap is too small")?;
+        let fade_in = ClipFade::new(right_start, right_start + overlap).ok_or("Crossfade overlap is too small")?;
+        self.find_clip_mut(prior).unwrap().audio_edit.fade_out = Some(fade_out);
+        self.find_clip_mut(id).unwrap().audio_edit.fade_in = Some(fade_in);
+        Ok(())
+    }
+
+    pub fn clip_audio_span(&self, clip: &Clip) -> [f64; 2] {
+        let offset = clip.source_offset_beats * 60.0 / self.bpm;
+        [offset, offset + self.seconds_between(clip.start_beat, clip.end_beat())]
+    }
+
     /// Adjusts the visible bounds without changing notes or WAV files.
     pub fn trim_clip(
         &mut self,
@@ -1597,6 +1641,7 @@ impl Project {
                         peaks,
                         source_duration_seconds,
                     } => {
+                        clip.audio_edit.validate()?;
                         if path.is_empty() {
                             return Err("Audio clip is missing its source path".into());
                         }
@@ -1609,6 +1654,9 @@ impl Project {
                         finite_nonnegative(*source_duration_seconds, "Audio source duration")?;
                     }
                     ClipContent::Midi { notes } => {
+                        if !clip.audio_edit.is_default() {
+                            return Err("Gain and fades require an audio clip".into());
+                        }
                         if track.kind != TrackKind::Midi {
                             return Err("MIDI clips must be placed on MIDI tracks".into());
                         }
@@ -2108,6 +2156,7 @@ impl Project {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: relative,
                 peaks: wave.peaks(512),
@@ -2171,6 +2220,7 @@ impl Project {
             source_offset_beats: placement.source_offset_beats,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: slash_path(&absolute),
                 peaks: wave.peaks(512),
@@ -2324,6 +2374,7 @@ impl Clip {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Midi { notes },
         }
     }
@@ -2519,6 +2570,7 @@ mod tests {
             length_beats: 4.0,
             source_offset_beats: 0.0,
             source_clip: None,
+            audio_edit: Default::default(),
             locked: false,
             content: ClipContent::Audio {
                 path: "original.wav".into(),
@@ -2751,6 +2803,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "reference.wav".into(),
                 peaks: vec![0.2],
@@ -3735,6 +3788,7 @@ mod tests {
             source_offset_beats: 2.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: Vec::new(),
@@ -3774,6 +3828,7 @@ mod tests {
             source_offset_beats: 2.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.2],
@@ -3825,6 +3880,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.2],
@@ -3954,6 +4010,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.1, 0.8],

@@ -1390,6 +1390,7 @@ mod tests {
             source_offset_beats: 0.004,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "long-source.wav".into(),
                 peaks: Vec::new(),
@@ -1495,6 +1496,7 @@ mod tests {
                     source_offset_beats: 0.005 * project.bpm / 60.0,
                     locked: false,
                     source_clip: None,
+                    audio_edit: Default::default(),
                     content: ClipContent::Audio {
                         path: name,
                         peaks: Vec::new(),

@@ -683,6 +683,16 @@ fn delete_selected_notes_or_clip(ui_state: &mut DawUi, actions: &mut Vec<UiActio
     }
 }
 
+fn crossfade_clip(ui_state: &mut DawUi, clip_id: Uuid, actions: &mut Vec<UiAction>) {
+    let mut candidate = ui_state.project.clone();
+    if candidate.crossfade_audio_clip(clip_id).is_ok() {
+        ui_state.checkpoint();
+        ui_state.project = candidate;
+        ui_state.project_changed();
+        actions.push(UiAction::ProjectChanged);
+    }
+}
+
 fn delete_clip(ui_state: &mut DawUi, clip_id: Uuid, actions: &mut Vec<UiAction>) {
     if ui_state.project.find_clip(clip_id).is_none_or(|c| c.locked) {
         return;
@@ -1653,6 +1663,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Midi {
                 notes: vec![Note {
                     pitch: 60,
@@ -1763,6 +1774,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "take.wav".into(),
                 peaks: vec![0.1, 0.5, 0.3, 0.7],
@@ -1858,6 +1870,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "hum.wav".into(),
                 peaks: vec![0.2, 0.6, 0.3],
@@ -1954,6 +1967,7 @@ mod tests {
             source_offset_beats: 0.0,
             locked: false,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: "drums.wav".into(),
                 peaks: vec![0.4, 0.8, 0.2, 0.6],

@@ -47,6 +47,7 @@ fn fixture() -> (tempfile::TempDir, App, Uuid, PathBuf) {
         source_offset_beats: 0.0,
         locked: false,
         source_clip: None,
+        audio_edit: Default::default(),
         content: ClipContent::Audio {
             path: "performed.wav".into(),
             peaks: vec![0.3; 16],

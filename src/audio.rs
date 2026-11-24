@@ -2002,6 +2002,7 @@ struct AudioAsset {
     start: f64,
     end: f64,
     offset_seconds: f64,
+    edit: crate::clip_audio::AudioClipEdit,
     wave: Arc<WaveData>,
 }
 #[derive(Clone, PartialEq)]
@@ -3155,6 +3156,7 @@ impl Renderer {
                     start: 0.0,
                     end: cache.length_beats,
                     offset_seconds: 0.0,
+                    edit: Default::default(),
                     wave,
                 });
             }
@@ -3165,6 +3167,7 @@ impl Renderer {
                     start: rc.start_beat,
                     end: rc.render_end_beat,
                     offset_seconds: 0.0,
+                    edit: Default::default(),
                     wave,
                 });
             }
@@ -3197,6 +3200,7 @@ impl Renderer {
                                 start: clip.start_beat,
                                 end: clip.start_beat + clip.length_beats,
                                 offset_seconds: clip.source_offset_beats * 60.0 / project.bpm,
+                                edit: clip.audio_edit,
                                 wave,
                             });
                         }
@@ -4226,21 +4230,23 @@ impl Renderer {
                     if beats[frames - 1] < asset.start || beats[0] >= asset.end {
                         continue;
                     }
+                    let asset_start_seconds = self.tempo.seconds_at_beat(asset.start);
+                    let gain = asset.edit.gain();
                     for i in 0..frames {
                         let beat = beats[i];
                         if beat < asset.start || beat >= asset.end {
                             continue;
                         }
-                        let src = (start_seconds + i as f64 / self.rate as f64
-                            - self.tempo.seconds_at_beat(asset.start)
-                            + asset.offset_seconds)
-                            * asset.wave.sample_rate as f64;
+                        let source_seconds = start_seconds + i as f64 / self.rate as f64
+                            - asset_start_seconds + asset.offset_seconds;
+                        let src = source_seconds * asset.wave.sample_rate as f64;
                         let idx = src.floor() as usize;
                         let frac = (src - idx as f64) as f32;
                         if let Some(a) = asset.wave.samples.get(idx) {
                             let b = asset.wave.samples.get(idx + 1).unwrap_or(a);
-                            left[i] += a[0] + (b[0] - a[0]) * frac;
-                            right[i] += a[1] + (b[1] - a[1]) * frac;
+                            let level = gain * asset.edit.envelope(source_seconds);
+                            left[i] += (a[0] + (b[0] - a[0]) * frac) * level;
+                            right[i] += (a[1] + (b[1] - a[1]) * frac) * level;
                         }
                     }
                 }
@@ -7671,6 +7677,7 @@ mod tests {
                 start,
                 end: if index < 1_000 { 2.0 } else { 4.0 },
                 offset_seconds: 0.0,
+                edit: Default::default(),
                 wave: silent_outside.clone(),
             });
         }
@@ -7684,6 +7691,7 @@ mod tests {
                 start,
                 end,
                 offset_seconds: 0.0,
+                edit: Default::default(),
                 wave: constant(value),
             });
         }
@@ -8956,6 +8964,30 @@ mod tests {
         project
     }
 
+    #[test]
+    fn clip_gain_and_overlap_fades_render_through_split_and_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let rate = 8_000;
+        let mut project = effect_wave_fixture(directory.path(), rate, &vec![[0.5; 2]; 16_000]);
+        let first = project.tracks[0].clips[0].id;
+        let second = project.duplicate_clip(first).unwrap();
+        project.find_clip_mut(second).unwrap().start_beat = 3.0;
+        for id in [first, second] {
+            project.find_clip_mut(id).unwrap().audio_edit.gain_db = -6.0206;
+        }
+        project.crossfade_audio_clip(second).unwrap();
+        let render = |project: &Project| {
+            mix_stream_fixture(project, directory.path(), [0.0, 6.0], rate)
+                .remove(&None).unwrap()
+        };
+        let before = render(&project);
+        assert!(before.iter().all(|frame| (frame[0] - 0.25).abs() < 1e-6));
+        project.split_clip(second, 3.5).unwrap();
+        let bytes = serde_json::to_vec(&project).unwrap();
+        let reopened: Project = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(before, render(&reopened));
+    }
+
     fn mix_stream_fixture(
         project: &Project,
         directory: &Path,
@@ -9892,6 +9924,7 @@ mod tests {
                 start: 0.0,
                 end: expected,
                 offset_seconds: 0.5,
+                edit: Default::default(),
                 wave: Arc::new(WaveData {
                     samples: (0..5_000).map(|i| [i as f32 / 10_000.0; 2]).collect(),
                     sample_rate: 1_000,
@@ -12000,6 +12033,7 @@ mod tests {
             start: 0.0,
             end: 8.0,
             offset_seconds: 0.0,
+            edit: Default::default(),
             wave: Arc::new(WaveData {
                 samples: vec![[0.35; 2]; 96_000],
                 sample_rate: 48_000,
@@ -12459,6 +12493,7 @@ mod tests {
                 start: 0.0,
                 end: 8.0,
                 offset_seconds: 0.0,
+                edit: Default::default(),
                 wave: Arc::new(WaveData {
                     samples: vec![[amplitude; 2]; 48_000],
                     sample_rate: 48_000,

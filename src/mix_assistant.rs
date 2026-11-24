@@ -2394,6 +2394,7 @@ mod tests {
             source_offset_beats: 0.25,
             locked: true,
             source_clip: None,
+            audio_edit: Default::default(),
             content: ClipContent::Audio {
                 path: path.into(),
                 peaks: vec![0.2, 0.4],

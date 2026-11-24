@@ -285,6 +285,7 @@ mod tests {
                 source_offset_beats: 0.0,
                 locked: true,
                 source_clip: None,
+                audio_edit: Default::default(),
                 content: ClipContent::Audio {
                     path: "auto-mix-source.wav".into(),
                     peaks: Vec::new(),
