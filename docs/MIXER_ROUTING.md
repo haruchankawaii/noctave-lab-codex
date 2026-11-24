@@ -5,6 +5,10 @@ membuat reverb/delay bersama. Return dimulai dengan efek 100% wet. Pilih
 channel, kemudian atur **Output** dan **Sends** pada panel Routing di atas
 strip mixer. Bus memiliki fader, pan, mute, solo dan rak Effects sendiri.
 
+Tombol **Mono** di header Mixer merata-ratakan kanal kiri dan kanan di
+keluaran yang kamu dengar. Gunakan saat memeriksa lapisan gitar, chorus, atau
+reverb. Ekspor mengambil sinyal dari master proyek.
+
 ![Routing mixer](assets/mixer-routing.png)
 
 - **Output → Bus** memindahkan seluruh suara channel ke group itu. Output

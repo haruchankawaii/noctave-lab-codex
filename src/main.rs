@@ -4853,6 +4853,9 @@ impl eframe::App for App {
         } else {
             self.ui.show(ctx, &view)
         };
+        if let Some(engine) = &self.engine {
+            engine.set_monitor_mono(self.ui.monitor_mono);
+        }
         if self.close_request.is_none()
             && !self.close_prompt
             && !self.close_check_pending

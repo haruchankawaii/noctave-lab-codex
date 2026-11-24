@@ -2791,6 +2791,24 @@ mod tests {
     }
 
     #[test]
+    fn mono_monitor_toggle_leaves_the_project_and_undo_history_alone() {
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.workspace = WorkspaceTab::Mixing;
+        ui.show_bottom_dock = false;
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let mono = find_rendered_text(&frame, "Mono").0.unwrap();
+        let before = serde_json::to_vec(&ui.project).unwrap();
+        for expected in [true, false] {
+            let actions = click_at(&ctx, &mut ui, &audio, mono);
+            assert_eq!(ui.monitor_mono, expected);
+            assert!(!actions.contains(&UiAction::ProjectChanged));
+        }
+        assert_eq!(serde_json::to_vec(&ui.project).unwrap(), before);
+        assert!(!ui.can_undo());
+    }
+
     #[test]
     fn signature_tone_buttons_target_the_selected_audio_track() {
         let ctx = egui::Context::default();

@@ -100,6 +100,12 @@ pub fn show(
                             ui.spacing_mut().item_spacing.x = 8.0;
 
                             let assist_resp = theme::primary_button(ui, "Mix assistant ▾", 30.0);
+                            if theme::active_pill_button(ui, "Mono", ui_state.monitor_mono, 28.0)
+                                .on_hover_text("Listen to the master output in mono")
+                                .clicked()
+                            {
+                                ui_state.monitor_mono = !ui_state.monitor_mono;
+                            }
                             let assist_id = ui.make_persistent_id("mix_assistant_menu");
                             egui::Popup::menu(&assist_resp).id(assist_id).show(|ui| {
                                 ui.set_min_width(195.0);

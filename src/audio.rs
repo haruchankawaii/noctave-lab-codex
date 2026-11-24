@@ -275,6 +275,48 @@ fn smooth_meter_peak(prev: [f32; 2], block_peak: [f32; 2], frames: usize, rate: 
     })
 }
 
+struct MonitorFoldDown {
+    mix: f32,
+    step: f32,
+}
+
+impl MonitorFoldDown {
+    fn new(rate: u32) -> Self {
+        Self { mix: 0.0, step: 1.0 / (rate as f32 * 0.005).max(1.0) }
+    }
+
+    fn process(&mut self, frame: [f32; 2], mono: bool) -> [f32; 2] {
+        self.mix = if mono { (self.mix + self.step).min(1.0) } else { (self.mix - self.step).max(0.0) };
+        if self.mix == 0.0 {
+            return frame;
+        }
+        let center = (frame[0] + frame[1]) * 0.5;
+        if self.mix == 1.0 {
+            [center; 2]
+        } else {
+            frame.map(|sample| sample + self.mix * (center - sample))
+        }
+    }
+}
+
+#[test]
+fn monitor_fold_down_averages_stereo_and_returns_to_bit_exact_stereo() {
+    let mut monitor = MonitorFoldDown::new(48_000);
+    let stereo = [0.8, -0.2];
+    assert_eq!(monitor.process(stereo, false), stereo);
+    let transition = monitor.process(stereo, true);
+    assert!(transition[0] < stereo[0] && transition[1] > stereo[1]);
+    for _ in 0..240 {
+        monitor.process(stereo, true);
+    }
+    assert_eq!(monitor.process(stereo, true), [0.3; 2]);
+    assert_eq!(monitor.process([0.5, -0.5], true), [0.0; 2]);
+    for _ in 0..241 {
+        monitor.process(stereo, false);
+    }
+    assert_eq!(monitor.process(stereo, false), stereo);
+}
+
 #[derive(Default)]
 struct Shared {
     #[cfg(test)]
@@ -327,6 +369,7 @@ struct Shared {
     underruns: AtomicU64,
     input_drops: AtomicU64,
     direct_monitor: AtomicBool,
+    monitor_mono: AtomicBool,
     asio_clock: AtomicBool,
     input_engine_period: AtomicU32,
     output_engine_period: AtomicU32,
@@ -920,6 +963,7 @@ impl Engine {
                     output_rate as usize / 10,
                 );
                 let mut monitor_source_key = initial_source_key;
+                let mut mono_monitor = MonitorFoldDown::new(output_rate);
                 let mut monitor_matrix = [[0.0; 2]; 2];
                 let mut monitor_route_revision = u64::MAX;
                 let mut reported_monitor_rebuffers = 0;
@@ -984,6 +1028,7 @@ impl Engine {
                         let mut right_peak = 0.0_f32;
                         let mut missed = false;
                         let direct = output_shared.direct_monitor.load(Ordering::Relaxed);
+                        let mono = output_shared.monitor_mono.load(Ordering::Relaxed);
                         let asio_clock = output_shared.asio_clock.load(Ordering::Relaxed);
                         if asio_clock {
                             output_shared
@@ -1048,6 +1093,7 @@ impl Engine {
                                 sample =
                                     direct_monitoring::mix_matrix(sample, input, current_matrix);
                             }
+                            let sample = mono_monitor.process(sample, mono);
                             peak = peak.max(sample[0].abs()).max(sample[1].abs());
                             left_peak = left_peak.max(sample[0].abs());
                             right_peak = right_peak.max(sample[1].abs());
@@ -1520,6 +1566,9 @@ impl Engine {
     /// Source/calibration changes invalidate previous notes immediately.
     pub fn set_tuner(&self, settings: crate::tuner::TunerSettings) {
         self.tuner.configure(settings);
+    }
+    pub fn set_monitor_mono(&self, enabled: bool) {
+        self.shared.monitor_mono.store(enabled, Ordering::Relaxed);
     }
     /// Audition a chord without replacing or editing the current arrangement.
     pub fn audition_chord_map(&self, notes: &[u8]) -> Result<(), String> {
