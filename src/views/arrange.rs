@@ -3033,13 +3033,19 @@ fn automation_target_display(
                 .unwrap_or("Bus");
             format!("Send: {name}")
         }
-        crate::automation::AutomationTarget::FxMix { effect } => {
+        crate::automation::AutomationTarget::FxMix { effect }
+        | crate::automation::AutomationTarget::FxParameter { effect, .. } => {
             let name = project
                 .find_track(track_id)
                 .and_then(|t| t.effects.iter().find(|e| e.id == effect))
                 .map(|e| e.kind().name())
                 .unwrap_or("FX");
-            format!("Mix: {name}")
+            let label = if matches!(target, crate::automation::AutomationTarget::FxMix { .. }) {
+                "Mix"
+            } else {
+                target.short_label()
+            };
+            format!("{name} {label}")
         }
     }
 }
@@ -3063,6 +3069,9 @@ fn available_track_automation_targets(
             let tgt = AutomationTarget::FxMix { effect: fx.id };
             if !list.contains(&tgt) {
                 list.push(tgt);
+            }
+            if let Some((parameter, _)) = fx.settings.automation_knob() {
+                list.push(AutomationTarget::FxParameter { effect: fx.id, parameter });
             }
         }
         for lane in &track.automation {
@@ -3172,8 +3181,11 @@ fn draw_track_automation_row(
         Color32::from_rgba_unmultiplied(248, 250, 252, 180),
     );
 
+    let default_v = lane.target.base_value(
+        ui_state.project.find_track(ctx.track_id).map_or(&[], |track| track.effects.as_slice())
+    );
     if vis_hdr.height() >= 18.0 && vis_hdr.width() >= 60.0 {
-        let cur_val = lane.value_at(audio.position_beats, lane.target.default_value());
+        let cur_val = lane.value_at(audio.position_beats, default_v);
         let cur_label = automation_target_display(lane.target, &ui_state.project, ctx.track_id);
         let targets = available_track_automation_targets(&ui_state.project, ctx.track_id);
         let inner_hdr = full_hdr.shrink2(Vec2::new(12.0, 4.0));
@@ -3243,7 +3255,7 @@ fn draw_track_automation_row(
                         if let Some(track) = ui_state.project.find_track_mut(ctx.track_id)
                             && let Some(l) = track.automation.iter_mut().find(|l| l.id == lane.id)
                         {
-                            let v = l.value_at(audio.position_beats, l.target.default_value());
+                            let v = l.value_at(audio.position_beats, default_v);
                             l.insert_or_update_point(
                                 audio.position_beats,
                                 v,
@@ -3288,7 +3300,6 @@ fn draw_track_automation_row(
         Sense::click(),
     );
 
-    let default_v = lane.target.default_value();
     let default_y = value_to_y(default_v);
     pt_tl.line_segment(
         [
@@ -3457,7 +3468,7 @@ fn draw_track_automation_row(
                     && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
                     && let Some(p) = l.points.iter_mut().find(|p| p.id == pt.id)
                 {
-                    p.value = l.target.default_value();
+                    p.value = default_v;
                 }
                 ui_state.project_changed();
                 actions.push(UiAction::ProjectChanged);
@@ -3509,7 +3520,7 @@ fn draw_track_automation_row(
             if let Some(t) = ui_state.project.find_track_mut(ctx.track_id)
                 && let Some(l) = t.automation.iter_mut().find(|l| l.id == lane.id)
             {
-                let v = l.value_at(beat, l.target.default_value());
+                let v = l.value_at(beat, default_v);
                 l.insert_or_update_point(beat, v, crate::automation::AutomationCurve::Linear, sec);
             }
             ui_state.project_changed();

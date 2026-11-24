@@ -212,9 +212,7 @@ impl App {
         track.effects = chain;
         track.render_cache = None;
         track.region_caches.clear();
-        track.automation.retain(|lane| {
-            !matches!(lane.target, noctave_lab::automation::AutomationTarget::FxMix { effect } if !kept.contains(&effect))
-        });
+        track.automation.retain(|lane| lane.target.effect().is_none_or(|effect| kept.contains(&effect)));
         self.ui
             .project
             .routing

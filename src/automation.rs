@@ -1,3 +1,4 @@
+use crate::effects::AudioEffect;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -32,6 +33,40 @@ pub enum AutomationTarget {
     Pan,
     Send { bus: Uuid },
     FxMix { effect: Uuid },
+    FxParameter { effect: Uuid, parameter: EffectParameter },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectParameter {
+    SaturationDrive,
+    OverdriveDrive,
+    DistortionDrive,
+    FuzzDrive,
+    AmpGain,
+    ReverbDecay,
+    DelayFeedback,
+}
+
+impl EffectParameter {
+    fn bounds(self) -> (f32, f32) {
+        match self {
+            Self::SaturationDrive | Self::OverdriveDrive => (0.0, 36.0),
+            Self::DistortionDrive | Self::FuzzDrive => (0.0, 48.0),
+            Self::AmpGain => (0.0, 42.0),
+            Self::ReverbDecay => (0.2, 12.0),
+            Self::DelayFeedback => (0.0, 0.95),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SaturationDrive | Self::OverdriveDrive | Self::DistortionDrive | Self::FuzzDrive => "Drive",
+            Self::AmpGain => "Gain",
+            Self::ReverbDecay => "Decay",
+            Self::DelayFeedback => "Feedback",
+        }
+    }
 }
 
 impl AutomationTarget {
@@ -40,6 +75,7 @@ impl AutomationTarget {
             Self::Volume | Self::Send { .. } => (0.0, MAX_VOLUME),
             Self::Pan => (-1.0, 1.0),
             Self::FxMix { .. } => (0.0, 1.0),
+            Self::FxParameter { parameter, .. } => parameter.bounds(),
         }
     }
 
@@ -47,6 +83,14 @@ impl AutomationTarget {
         match self {
             Self::Volume | Self::Send { .. } | Self::FxMix { .. } => 1.0,
             Self::Pan => 0.0,
+            Self::FxParameter { parameter, .. } => match parameter {
+                EffectParameter::SaturationDrive => 6.0,
+                EffectParameter::OverdriveDrive => 12.0,
+                EffectParameter::DistortionDrive | EffectParameter::FuzzDrive => 24.0,
+                EffectParameter::AmpGain => 11.0,
+                EffectParameter::ReverbDecay => 3.2,
+                EffectParameter::DelayFeedback => 0.35,
+            },
         }
     }
 
@@ -76,6 +120,7 @@ impl AutomationTarget {
             Self::Pan => "Pan",
             Self::Send { .. } => "Send",
             Self::FxMix { .. } => "FX Mix",
+            Self::FxParameter { parameter, .. } => parameter.label(),
         }
     }
 
@@ -99,7 +144,30 @@ impl AutomationTarget {
                 }
             }
             Self::FxMix { .. } => format!("{}%", (v * 100.0).round() as i32),
+            Self::FxParameter { parameter, .. } => match parameter {
+                EffectParameter::ReverbDecay => format!("{v:.2} s"),
+                EffectParameter::DelayFeedback => format!("{:.0}%", v * 100.0),
+                _ => format!("{v:.1} dB"),
+            },
         }
+    }
+
+    pub fn effect(self) -> Option<Uuid> {
+        match self {
+            Self::FxMix { effect } | Self::FxParameter { effect, .. } => Some(effect),
+            _ => None,
+        }
+    }
+
+    pub fn base_value(self, rack: &[AudioEffect]) -> f32 {
+        if let Self::FxParameter { effect, parameter } = self
+            && let Some(value) = rack.iter().find(|fx| fx.id == effect)
+                .and_then(|fx| fx.settings.automation_knob())
+                .and_then(|(knob, base)| (knob == parameter).then_some(base))
+        {
+            return value;
+        }
+        self.default_value()
     }
 }
 
@@ -230,7 +298,7 @@ impl AutomationLane {
     pub fn validate(
         &self,
         known_buses: &[Uuid],
-        known_effects: &[Uuid],
+        known_effects: &[AudioEffect],
         known_sections: &[Uuid],
     ) -> Result<(), String> {
         match self.target {
@@ -241,8 +309,15 @@ impl AutomationLane {
                 }
             }
             AutomationTarget::FxMix { effect } => {
-                if !known_effects.contains(&effect) {
+                if !known_effects.iter().any(|fx| fx.id == effect) {
                     return Err("Automation FX Mix target effect no longer exists".into());
+                }
+            }
+            AutomationTarget::FxParameter { effect, parameter } => {
+                if !known_effects.iter().any(|fx| {
+                    fx.id == effect && fx.settings.automation_knob().is_some_and(|(knob, _)| knob == parameter)
+                }) {
+                    return Err("Automation knob target is unavailable on this effect".into());
                 }
             }
         }
@@ -275,7 +350,7 @@ impl AutomationLane {
 pub fn validate_lanes(
     lanes: &[AutomationLane],
     known_buses: &[Uuid],
-    known_effects: &[Uuid],
+    known_effects: &[AudioEffect],
     known_sections: &[Uuid],
     ids: &mut std::collections::HashSet<Uuid>,
 ) -> Result<(), String> {
@@ -405,7 +480,7 @@ pub fn scale_section_points(
     }
 }
 
-/// Removes stale Send/FxMix lanes or cleared section links after structural edits.
+/// Removes stale send/effect lanes or cleared section links after structural edits.
 pub fn prune_lanes(
     lanes: &mut Vec<AutomationLane>,
     known_buses: &std::collections::HashSet<Uuid>,
@@ -415,7 +490,7 @@ pub fn prune_lanes(
     lanes.retain(|lane| match lane.target {
         AutomationTarget::Volume | AutomationTarget::Pan => true,
         AutomationTarget::Send { bus } => known_buses.contains(&bus),
-        AutomationTarget::FxMix { effect } => known_effects.contains(&effect),
+        AutomationTarget::FxMix { effect } | AutomationTarget::FxParameter { effect, .. } => known_effects.contains(&effect),
     });
     for lane in lanes {
         for pt in &mut lane.points {

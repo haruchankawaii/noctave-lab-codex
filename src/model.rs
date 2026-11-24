@@ -1749,31 +1749,27 @@ impl Project {
         let known_buses: Vec<Uuid> = self.routing.buses.iter().map(|bus| bus.id).collect();
         let known_sections: Vec<Uuid> = self.sections.iter().map(|sec| sec.id).collect();
         for track in &self.tracks {
-            let known_effects: Vec<Uuid> = track.effects.iter().map(|e| e.id).collect();
             crate::automation::validate_lanes(
                 &track.automation,
                 &known_buses,
-                &known_effects,
+                &track.effects,
                 &known_sections,
                 &mut ids,
             )?;
         }
         for bus in &self.routing.buses {
-            let known_effects: Vec<Uuid> = bus.effects.iter().map(|e| e.id).collect();
             crate::automation::validate_lanes(
                 &bus.automation,
                 &known_buses,
-                &known_effects,
+                &bus.effects,
                 &known_sections,
                 &mut ids,
             )?;
         }
-        let known_master_effects: Vec<Uuid> =
-            self.master_effects.iter().map(|e| e.id).collect();
         crate::automation::validate_lanes(
             &self.master_automation,
             &known_buses,
-            &known_master_effects,
+            &self.master_effects,
             &known_sections,
             &mut ids,
         )?;

@@ -1,6 +1,7 @@
 //! Ordered native/VST3 inserts. Native histories and VST component identities
 //! follow the saved effect ID, including when the rack is reordered.
 use super::BLOCK;
+use crate::automation::{AutomationLane, AutomationTarget};
 use crate::dsp::EffectChain;
 use crate::effects::{AudioEffect, EffectSettings};
 use crate::model::PluginRef;
@@ -291,15 +292,16 @@ impl AudioRack {
         beat: f64,
         playing: bool,
     ) -> Result<(), String> {
-        self.process_with_mix(frames, fill_key, |_, _| false, bpm, sample_position, beat, playing)
+        self.process_with_automation(frames, fill_key, &[], &[], bpm, sample_position, beat, playing)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn process_with_mix(
+    pub fn process_with_automation(
         &mut self,
         frames: &mut [[f32; 2]],
         mut fill_key: impl FnMut(Uuid, &mut [[f32; 2]]) -> bool,
-        mut fill_mix: impl FnMut(Uuid, &mut [f32]) -> bool,
+        lanes: &[AutomationLane],
+        beats: &[f64],
         bpm: f64,
         sample_position: i64,
         beat: f64,
@@ -307,6 +309,9 @@ impl AudioRack {
     ) -> Result<(), String> {
         if frames.len() > BLOCK {
             return Err("Effect rack block exceeds prepared storage".into());
+        }
+        if !lanes.is_empty() && beats.len() != frames.len() {
+            return Err("Effect automation needs one beat position per frame".into());
         }
         if frames.is_empty() {
             return Ok(());
@@ -316,8 +321,14 @@ impl AudioRack {
             if !entry.effect.enabled {
                 continue;
             }
-            let has_mix_auto = fill_mix(entry.effect.id, &mut self.mix_buf[..n]);
-            if has_mix_auto {
+            let active = |target| lanes.iter().find(|lane| {
+                lane.target == target && !lane.bypassed && !lane.points.is_empty()
+            });
+            let mix = active(AutomationTarget::FxMix { effect: entry.effect.id });
+            if let Some(lane) = mix {
+                for (value, &beat) in self.mix_buf[..n].iter_mut().zip(beats) {
+                    *value = lane.value_at(beat, 1.0);
+                }
                 self.dry_buf[..n].copy_from_slice(frames);
             }
             self.key[..n].fill([0.0; 2]);
@@ -325,7 +336,13 @@ impl AudioRack {
             let key = connected.then_some(&self.key[..n]);
             let mut processed = true;
             match &mut entry.processor {
-                Insert::Native(chain) => chain.process_with_sidechain(frames, key),
+                Insert::Native(chain) => {
+                    let automation = entry.effect.settings.automation_knob()
+                        .and_then(|(parameter, _)| active(AutomationTarget::FxParameter {
+                            effect: entry.effect.id, parameter,
+                        }));
+                    chain.process_automated(frames, key, automation.map(|lane| (lane, beats)));
+                }
                 Insert::External(external) if !external.failed => {
                     if self.strict && external.pending.is_some() {
                         return Err(format!(
@@ -370,7 +387,7 @@ impl AudioRack {
                     processed = false;
                 }
             }
-            if has_mix_auto && processed {
+            if mix.is_some() && processed {
                 for (i, frame) in frames.iter_mut().enumerate() {
                     let wet = self.mix_buf[i].clamp(0.0, 1.0);
                     let dry = 1.0 - wet;
@@ -404,11 +421,15 @@ impl AudioRack {
     }
 
     pub fn tail_seconds(&self) -> f64 {
+        self.tail_seconds_automated(&[])
+    }
+
+    pub fn tail_seconds_automated(&self, lanes: &[AutomationLane]) -> f64 {
         self.entries
             .iter()
             .filter(|entry| entry.effect.enabled)
             .map(|entry| match &entry.processor {
-                Insert::Native(chain) => chain.tail_seconds(),
+                Insert::Native(chain) => chain.tail_seconds_automated(lanes),
                 Insert::External(external) if !external.failed => {
                     external.ready.as_ref().map_or(0.0, |loaded| {
                         f64::from(loaded.plugin.tail_samples()) / f64::from(self.rate)

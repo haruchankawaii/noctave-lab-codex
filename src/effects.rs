@@ -306,6 +306,23 @@ pub(crate) fn reverb_room_decay_seconds(size: f32) -> f64 {
 }
 
 impl EffectSettings {
+    pub fn automation_knob(&self) -> Option<(crate::automation::EffectParameter, f32)> {
+        use crate::automation::EffectParameter::*;
+        Some(match self {
+            Self::Saturation { drive_db, .. } => (SaturationDrive, *drive_db),
+            Self::Overdrive { drive_db, .. } => (OverdriveDrive, *drive_db),
+            Self::Distortion { drive_db, .. } => (DistortionDrive, *drive_db),
+            Self::Fuzz { drive_db, .. } => (FuzzDrive, *drive_db),
+            Self::GuitarAmpCab { gain_db, .. } => (AmpGain, *gain_db),
+            Self::Reverb { decay_seconds, size, .. } => (
+                ReverbDecay,
+                decay_seconds.unwrap_or_else(|| reverb_room_decay_seconds(*size) as f32)
+            ),
+            Self::Delay { feedback, .. } => (DelayFeedback, *feedback),
+            _ => return None,
+        })
+    }
+
     pub fn presets(kind: EffectKind) -> Vec<EffectPreset> {
         presets::factory(kind)
     }

@@ -6,6 +6,7 @@
 use crate::effects::{
     AudioEffect, CabType, EffectSettings, EqBand, EqFilter, MAX_EFFECTS, reverb_room_decay_seconds,
 };
+use crate::automation::{AutomationLane, AutomationTarget};
 use std::f64::consts::TAU;
 use uuid::Uuid;
 
@@ -64,6 +65,7 @@ impl EffectChain {
             if instance.settings != effect.settings {
                 instance.processor.update(&effect.settings, self.rate);
                 instance.settings = effect.settings.clone();
+                instance.automated_value = None;
             }
             if instance.enabled != effect.enabled
                 && matches!(
@@ -88,8 +90,36 @@ impl EffectChain {
     }
 
     pub fn process_with_sidechain(&mut self, frames: &mut [[f32; 2]], key: Option<&[[f32; 2]]>) {
+        self.process_automated(frames, key, None);
+    }
+
+    pub(crate) fn process_automated(
+        &mut self,
+        frames: &mut [[f32; 2]],
+        key: Option<&[[f32; 2]]>,
+        automation: Option<(&AutomationLane, &[f64])>,
+    ) {
         for instance in &mut self.processors {
-            if instance.enabled {
+            if !instance.enabled {
+                continue;
+            }
+            if let Some((lane, beats)) = automation
+                && let Some((_, base)) = instance.settings.automation_knob()
+            {
+                for (frame, beat) in frames.iter_mut().zip(beats) {
+                    let value = lane.value_at(*beat, base);
+                    if instance.automated_value != Some(value) {
+                        instance.processor.set_automation_knob(value, self.rate);
+                        instance.automated_value = Some(value);
+                    }
+                    instance.processor.process(std::slice::from_mut(frame));
+                }
+            } else {
+                if instance.automated_value.take().is_some()
+                    && let Some((_, base)) = instance.settings.automation_knob()
+                {
+                    instance.processor.set_automation_knob(base, self.rate);
+                }
                 if let Processor::Compressor(compressor) = &mut instance.processor {
                     compressor.process_keyed(frames, key);
                 } else {
@@ -108,10 +138,25 @@ impl EffectChain {
     /// Estimated audible decay to -80 dB. Serial time effects add their tails.
     /// Offline callers may impose their own export duration ceiling.
     pub fn tail_seconds(&self) -> f64 {
+        self.tail_seconds_automated(&[])
+    }
+
+    pub(crate) fn tail_seconds_automated(&self, lanes: &[AutomationLane]) -> f64 {
         self.processors
             .iter()
             .filter(|instance| instance.enabled)
-            .map(|instance| instance.processor.tail_seconds(self.rate))
+            .map(|instance| {
+                let mut tail = instance.processor.tail_seconds(self.rate);
+                if let Some((parameter, _)) = instance.settings.automation_knob() {
+                    let target = AutomationTarget::FxParameter { effect: instance.id, parameter };
+                    let maximum = lanes.iter().filter(|lane| lane.target == target && !lane.bypassed)
+                        .flat_map(|lane| &lane.points).map(|point| point.value).reduce(f32::max);
+                    if let Some(maximum) = maximum {
+                        tail = tail.max(instance.processor.automated_tail(maximum, self.rate));
+                    }
+                }
+                tail
+            })
             .sum()
     }
 
@@ -131,6 +176,7 @@ struct EffectInstance {
     enabled: bool,
     settings: EffectSettings,
     processor: Processor,
+    automated_value: Option<f32>,
 }
 
 impl EffectInstance {
@@ -140,6 +186,7 @@ impl EffectInstance {
             enabled: effect.enabled,
             settings: effect.settings.clone(),
             processor: Processor::new(&effect.settings, rate),
+            automated_value: None,
         }
     }
 }
@@ -165,6 +212,39 @@ enum Processor {
 }
 
 impl Processor {
+    fn set_automation_knob(&mut self, value: f32, rate: u32) {
+        match self {
+            Self::Saturation(processor) => {
+                processor.drive = db_gain(value);
+                processor.normalization = processor.drive.tanh().recip();
+            }
+            Self::Distortion(processor) | Self::Overdrive(processor) | Self::Fuzz(processor) => {
+                processor.drive.set(db_gain(value));
+            }
+            Self::GuitarAmpCab(processor) => processor.pre_gain.set(db_gain(value)),
+            Self::Delay(processor) => processor.feedback = value,
+            Self::Reverb(processor) => {
+                processor.decay_seconds = f64::from(value);
+                for comb in processor.combs.iter_mut().flatten() {
+                    comb.set_decay(processor.decay_seconds, rate);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn automated_tail(&self, value: f32, rate: u32) -> f64 {
+        match self {
+            Self::Delay(delay) if delay.mix.audible() => delay.tail_with_feedback(value, rate),
+            Self::Reverb(reverb) if reverb.mix.audible() => {
+                reverb.predelay as f64 / rate as f64
+                    + f64::from(value) * (80.0 / 60.0)
+                    + reverb.diffusion_seconds
+            }
+            _ => 0.0,
+        }
+    }
+
     fn new(settings: &EffectSettings, rate: u32) -> Self {
         let mut result = match settings {
             EffectSettings::Vst3 { .. } => {
@@ -784,6 +864,10 @@ impl Delay {
     }
 
     fn tail_seconds(&self, rate: u32) -> f64 {
+        self.tail_with_feedback(self.feedback, rate)
+    }
+
+    fn tail_with_feedback(&self, feedback: f32, rate: u32) -> f64 {
         let frames_to_threshold = |pole: f32| {
             if pole > 0.0 {
                 (1e-4_f64.ln() / f64::from(pole).ln()).ceil()
@@ -791,7 +875,7 @@ impl Delay {
                 0.0
             }
         };
-        let repeats = frames_to_threshold(self.feedback) + 1.0;
+        let repeats = frames_to_threshold(feedback) + 1.0;
         (f64::from(self.frames) + frames_to_threshold(self.repeats_pole)) * repeats / f64::from(rate)
     }
 }
@@ -871,9 +955,13 @@ impl Comb {
             .max(1.0) as usize;
         self.length = self.length.min(self.samples.len());
         self.write %= self.length;
+        self.set_decay(decay, rate);
+        self.damping = 0.05 + damping * 0.9;
+    }
+
+    fn set_decay(&mut self, decay: f64, rate: u32) {
         self.feedback =
             (-3.0 * 10.0_f64.ln() * self.length as f64 / rate as f64 / decay).exp() as f32;
-        self.damping = 0.05 + damping * 0.9;
     }
     fn process(&mut self, input: f32) -> f32 {
         let delayed = self.samples[self.write];

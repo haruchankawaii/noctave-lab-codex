@@ -998,12 +998,7 @@ pub fn remove_effect(
             let before = t.effects.len();
             t.effects.retain(|e| e.id != effect_id);
             if t.effects.len() != before {
-                t.automation.retain(|lane| {
-                    !matches!(
-                        lane.target,
-                        crate::automation::AutomationTarget::FxMix { effect } if effect == effect_id
-                    )
-                });
+                t.automation.retain(|lane| lane.target.effect() != Some(effect_id));
                 t.render_cache = None;
                 true
             } else {
@@ -1014,12 +1009,7 @@ pub fn remove_effect(
             let before = b.effects.len();
             b.effects.retain(|e| e.id != effect_id);
             if b.effects.len() != before {
-                b.automation.retain(|lane| {
-                    !matches!(
-                        lane.target,
-                        crate::automation::AutomationTarget::FxMix { effect } if effect == effect_id
-                    )
-                });
+                b.automation.retain(|lane| lane.target.effect() != Some(effect_id));
                 true
             } else {
                 false
@@ -1029,12 +1019,7 @@ pub fn remove_effect(
             let before = ui_state.project.master_effects.len();
             ui_state.project.master_effects.retain(|e| e.id != effect_id);
             if ui_state.project.master_effects.len() != before {
-                ui_state.project.master_automation.retain(|lane| {
-                    !matches!(
-                        lane.target,
-                        crate::automation::AutomationTarget::FxMix { effect } if effect == effect_id
-                    )
-                });
+                ui_state.project.master_automation.retain(|lane| lane.target.effect() != Some(effect_id));
                 true
             } else {
                 false

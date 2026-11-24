@@ -21,6 +21,15 @@ Gunakan bypass untuk membandingkan hasil.
 Perubahan parameter dan urutan dapat di-Undo/Redo dan disimpan dalam proyek.
 Project lama terbuka dengan rantai kosong sehingga suaranya tetap sama.
 
+## Automasi knob efek bawaan
+
+Buka lane automasi di Arrange atau **Channel automation** di Mixing. Pilih
+**Drive** untuk Saturation, Overdrive, Distortion atau Fuzz, **Gain** untuk Amp &
+Cab, **Decay** untuk Reverb, atau **Feedback** untuk Delay. Nilai titik memakai
+satuan knob dan mendukung kurva Linear dan Step. Lane pada track, bus dan Master
+ikut diproses saat playback dan ekspor. Bypass lane untuk memakai nilai knob
+yang ditetapkan di rack.
+
 ## Routing mixer dan VST3 effects (0.28)
 
 Di **Mix**, gunakan **+ Bus** untuk grup atau **+ Return** untuk return Reverb/

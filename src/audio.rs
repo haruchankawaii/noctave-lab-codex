@@ -4005,25 +4005,6 @@ impl Renderer {
         [gain * l, gain * r]
     }
 
-    fn fill_fx_mix_samples(
-        lanes: &[crate::automation::AutomationLane],
-        effect_id: Uuid,
-        beats: &[f64],
-        out: &mut [f32],
-    ) -> bool {
-        let Some(lane) = lanes.iter().find(|lane| {
-            !lane.bypassed
-                && !lane.points.is_empty()
-                && lane.target == crate::automation::AutomationTarget::FxMix { effect: effect_id }
-        }) else {
-            return false;
-        };
-        for (dst, &beat) in out.iter_mut().zip(beats.iter()) {
-            *dst = lane.value_at(beat, 1.0);
-        }
-        true
-    }
-
     fn volume_lane(lanes: &[crate::automation::AutomationLane]) -> Option<&crate::automation::AutomationLane> {
         lanes.iter().find(|lane| !lane.bypassed && !lane.points.is_empty()
             && lane.target == crate::automation::AutomationTarget::Volume)
@@ -4286,17 +4267,11 @@ impl Renderer {
                 routing.add_raw(track_index, &processed[..frames]);
                 continue;
             }
-            track.effects.process_with_mix(
+            track.effects.process_with_automation(
                 &mut processed[..frames],
                 |_, _| false,
-                |effect_id, mix_out| {
-                    Self::fill_fx_mix_samples(
-                        &track.track.automation,
-                        effect_id,
-                        &beats[..frames],
-                        mix_out,
-                    )
-                },
+                &track.track.automation,
+                &beats[..frames],
                 self.tempo.tempo_at(self.position),
                 (start_seconds * self.rate as f64).round() as i64,
                 self.position,
@@ -4375,12 +4350,11 @@ impl Renderer {
                     MixerNode::Bus(_) => &mut self.bus_effects[index - routing.plan.track_count].1,
                     MixerNode::Master => &mut self.master_effects,
                 };
-                rack.process_with_mix(
+                rack.process_with_automation(
                     &mut block[..frames],
                     |effect, key| routing.key(index, effect, key),
-                    |effect_id, mix_out| {
-                        Self::fill_fx_mix_samples(node_auto, effect_id, &beats[..frames], mix_out)
-                    },
+                    node_auto,
+                    &beats[..frames],
                     self.tempo.tempo_at(self.position),
                     (start_seconds * self.rate as f64).round() as i64,
                     self.position,
@@ -4516,17 +4490,11 @@ impl Renderer {
         if self.routing.is_none() {
             Self::apply_master_gain(&self.effective_project.master_automation, self.project.master_gain,
                 &beats[..frames], &mut output[..frames]);
-            self.master_effects.process_with_mix(
+            self.master_effects.process_with_automation(
                 &mut output[..frames],
                 |_, _| false,
-                |effect_id, mix_out| {
-                    Self::fill_fx_mix_samples(
-                        &self.effective_project.master_automation,
-                        effect_id,
-                        &beats[..frames],
-                        mix_out,
-                    )
-                },
+                &self.effective_project.master_automation,
+                &beats[..frames],
                 self.tempo.tempo_at(self.position),
                 (start_seconds * self.rate as f64).round() as i64,
                 self.position,
@@ -7213,7 +7181,7 @@ fn effect_render_tail_frames(renderer: &Renderer) -> usize {
                     .drum_audio
                     .as_ref()
                     .map_or(0.0, DrumAudioMixer::tail_seconds)
-                + track.effects.tail_seconds()
+                + track.effects.tail_seconds_automated(&track.track.automation)
         })
         .collect();
     let total = if let Some(routing) = &renderer.routing {
@@ -7221,10 +7189,10 @@ fn effect_render_tail_frames(renderer: &Renderer) -> usize {
         for &node in &routing.plan.order {
             let own = match routing.plan.nodes[node] {
                 MixerNode::Track(_) => track_tails[node],
-                MixerNode::Bus(_) => renderer.bus_effects[node - routing.plan.track_count]
+                MixerNode::Bus(id) => renderer.bus_effects[node - routing.plan.track_count]
                     .1
-                    .tail_seconds(),
-                MixerNode::Master => renderer.master_effects.tail_seconds(),
+                    .tail_seconds_automated(renderer.effective_project.routing.find_bus(id).map_or(&[], |bus| &bus.automation)),
+                MixerNode::Master => renderer.master_effects.tail_seconds_automated(&renderer.effective_project.master_automation),
             };
             tails[node] = (tails[node] + own).min(30.0);
             let route = &routing.plan.routes[node];
@@ -7237,7 +7205,8 @@ fn effect_render_tail_frames(renderer: &Renderer) -> usize {
         }
         tails[routing.plan.master]
     } else {
-        track_tails.into_iter().fold(0.0_f64, f64::max) + renderer.master_effects.tail_seconds()
+        track_tails.into_iter().fold(0.0_f64, f64::max)
+            + renderer.master_effects.tail_seconds_automated(&renderer.effective_project.master_automation)
     };
     let seconds = total.clamp(2.0, 30.0);
     (seconds * rate as f64).ceil() as usize
@@ -8986,6 +8955,37 @@ mod tests {
         let bytes = serde_json::to_vec(&project).unwrap();
         let reopened: Project = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(before, render(&reopened));
+    }
+
+    #[test]
+    fn effect_knob_automation_renders_delay_feedback_and_bypasses_to_the_authored_value() {
+        use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget, EffectParameter};
+        use crate::effects::EffectSettings;
+        let directory = tempfile::tempdir().unwrap();
+        let rate = 8_000;
+        let mut input = vec![[0.0; 2]; rate as usize];
+        input[0] = [0.5; 2];
+        let mut project = effect_wave_fixture(directory.path(), rate, &input);
+        let source = project.tracks[0].id;
+        let bus = crate::routing::add_bus(&mut project, "Guitar delay").unwrap();
+        crate::routing::set_track_output(&mut project, source, crate::routing::RoutingDestination::Bus(bus)).unwrap();
+        let delay = effect(EffectSettings::Delay {
+            time_ms: 100.0, feedback: 0.0, mix: 1.0, repeats_low_pass_hz: None,
+        });
+        let mut lane = AutomationLane::new(AutomationTarget::FxParameter {
+            effect: delay.id, parameter: EffectParameter::DelayFeedback,
+        });
+        lane.insert_or_update_point(0.0, 0.0, AutomationCurve::Step, None);
+        lane.insert_or_update_point(0.18, 0.75, AutomationCurve::Step, None);
+        let channel = project.routing.find_bus_mut(bus).unwrap();
+        channel.effects.push(delay);
+        channel.automation.push(lane);
+        let render = |project: &Project| mix_stream_fixture(project, directory.path(), [0.0, 1.0], rate).remove(&None).unwrap();
+        let automated = render(&project);
+        project.routing.find_bus_mut(bus).unwrap().automation[0].bypassed = true;
+        let authored = render(&project);
+        assert!((automated[800][0] - authored[800][0]).abs() < 1e-6);
+        assert!(automated[1600][0] > 0.37 && authored[1600][0].abs() < 1e-8);
     }
 
     fn mix_stream_fixture(

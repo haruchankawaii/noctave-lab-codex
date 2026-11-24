@@ -515,8 +515,15 @@ fn edit_channel_automation(state: &mut DawUi, ui: &mut egui::Ui, node: MixerNode
             targets.push((AutomationTarget::Send { bus: bus.id }, format!("Send to {}", bus.name)));
         }
     }
-    for fx in crate::routing::effect_chain(&state.project, node).unwrap_or(&[]) {
+    let rack = crate::routing::effect_chain(&state.project, node).unwrap_or(&[]);
+    for fx in rack {
         targets.push((AutomationTarget::FxMix { effect: fx.id }, format!("{} mix", fx.kind().name())));
+        if let Some((parameter, _)) = fx.settings.automation_knob() {
+            targets.push((
+                AutomationTarget::FxParameter { effect: fx.id, parameter },
+                format!("{} {}", fx.kind().name(), parameter.label()),
+            ));
+        }
     }
     ui.set_min_width(290.0);
     ui.heading("Channel automation");
@@ -532,7 +539,7 @@ fn edit_channel_automation(state: &mut DawUi, ui: &mut egui::Ui, node: MixerNode
                             lanes.len() - 1
                         });
                         let lane = &mut lanes[index];
-                        let value = lane.value_at(beat, target.default_value());
+                        let value = lane.value_at(beat, target.base_value(rack));
                         lane.insert_or_update_point(beat, value, AutomationCurve::Linear, None);
                         changed = true;
                     }
