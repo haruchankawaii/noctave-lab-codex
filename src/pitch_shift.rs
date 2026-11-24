@@ -332,17 +332,18 @@ impl PitchShift {
         let bins = size / 2 + 1;
         for channel in &mut self.channels {
             let mut input_energy = 0.0;
+            let mut has_spectrum = false;
             for (i, bin) in self.fft[..size].iter_mut().enumerate() {
                 let input = channel.input[(self.input_cursor + i) % size];
                 input_energy += input * input;
-                *bin = Complex {
-                    re: input * self.window[i],
-                    im: 0.0,
-                };
+                let windowed = input * self.window[i];
+                has_spectrum |= windowed != 0.0;
+                *bin = Complex { re: windowed, im: 0.0 };
             }
-            // Exact digital silence has no oscillator to propagate. Clearing
-            // phase state here leaves already queued overlap samples to drain.
-            if input_energy == 0.0 {
+            // An isolated sample at the zero of the Hann window has raw energy
+            // but no spectrum. A zero spectral envelope cannot supply a ratio.
+            // The already queued overlap is left to drain.
+            if !has_spectrum {
                 channel.initialized = false;
                 channel.magnitude.fill(0.0);
                 channel.previous_energy = 0.0;
@@ -1024,6 +1025,29 @@ mod tests {
                     .iter()
                     .all(|frame| *frame == [0.0; 2])
             );
+        }
+    }
+
+    #[test]
+    fn a_sample_at_the_hann_window_zero_cannot_poison_pitch_shift() {
+        for quality in [PitchQuality::Quick, PitchQuality::Live, PitchQuality::Detail] {
+            let mut processor = PitchShift::new(RATE);
+            let mut preset = settings(-12.0, quality);
+            if let EffectSettings::PitchShift { tone_preserve, .. } = &mut preset {
+                *tone_preserve = 0.7;
+            }
+            processor.update(&preset, RATE);
+            let size = quality.analysis_frames();
+            let mut pulse = vec![[0.0; 2]; size * 3];
+            pulse[0] = [0.5, -0.25];
+            processor.process(&mut pulse);
+            assert!(pulse.iter().flatten().all(|sample| sample.is_finite()), "{quality:?}");
+            assert!(pulse[..2 * size].iter().any(|frame| frame[0].abs() > 1e-3));
+            assert!(pulse[2 * size..].iter().all(|frame| *frame == [0.0; 2]));
+
+            let mut next = sine(220.0, size * 3);
+            processor.process(&mut next);
+            assert!(next[2 * size..].iter().any(|frame| frame[0].abs() > 0.05));
         }
     }
 
