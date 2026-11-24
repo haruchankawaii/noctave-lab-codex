@@ -373,6 +373,17 @@ fn draw_track_strip(
         ui_state.project_changed();
         actions.push(UiAction::ProjectChanged);
     }
+    let menu_id = ui.make_persistent_id(("mixer_track_menu", ui_state.project.id, track_id));
+    if (res.context_clicked || egui::Popup::is_id_open(ui.ctx(), menu_id))
+        && let Some(track) = ui_state.project.find_track(track_id).cloned()
+    {
+        if res.context_clicked {
+            ui_state.select_track(track_id);
+        }
+        let popup = super::arrange::track_popup(ui, menu_id, res.context_clicked);
+        let bpb = ui_state.project.beats_per_bar().max(0.25);
+        super::arrange::track_header_context_menu(ui_state, popup, &track, bpb, audio.position_beats, actions);
+    }
 }
 
 fn draw_bus_strip(
@@ -476,6 +487,7 @@ fn draw_master_strip(
 
 struct StripOutcome {
     clicked_strip: bool,
+    context_clicked: bool,
     values_changed: bool,
 }
 
@@ -594,6 +606,7 @@ fn draw_strip_shell(
 
     let (card_rect, card_resp) =
         ui.allocate_exact_size(Vec2::new(strip_w, strip_h), Sense::click());
+    let mut context_clicked = card_resp.secondary_clicked();
     if card_resp.clicked() {
         clicked_strip = true;
     }
@@ -708,6 +721,7 @@ fn draw_strip_shell(
             // 2. Title + Instrument/Source Subtitle
             let (title_r, title_resp) =
                 ui.allocate_exact_size(Vec2::new(inner.width(), 31.0), Sense::click());
+            context_clicked |= title_resp.secondary_clicked();
             if title_resp.clicked() {
                 clicked_strip = true;
             }
@@ -1266,6 +1280,7 @@ fn draw_strip_shell(
 
     StripOutcome {
         clicked_strip,
+        context_clicked,
         values_changed,
     }
 }

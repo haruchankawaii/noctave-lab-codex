@@ -2999,13 +2999,18 @@ impl App {
                     self.load_project(&path);
                 }
             }
-            UiAction::ImportAudio => {
+            UiAction::ImportAudio | UiAction::ImportAudioAt { .. } => {
                 if let Some(path) = self
                     .file_dialog()
                     .add_filter("WAV audio", &["wav"])
                     .pick_file()
                 {
-                    self.import_audio_path(&path);
+                    match action {
+                        UiAction::ImportAudioAt { track, beat } => {
+                            self.import_audio_path_at(&path, Some(track), beat);
+                        }
+                        _ => self.import_audio_path(&path),
+                    }
                 }
             }
             UiAction::ChooseSeparationAudio => self.choose_separation_audio(),
@@ -3041,7 +3046,7 @@ impl App {
             UiAction::CancelTranscription => self.cancel_transcription(),
             UiAction::ResumeTranscription => self.resume_transcription(),
             UiAction::ApplyTranscription => self.apply_transcription(),
-            UiAction::ImportMidi => {
+            UiAction::ImportMidi | UiAction::ImportMidiAt { .. } => {
                 if let Some(path) = self
                     .file_dialog()
                     .add_filter("Standard MIDI", &["mid", "midi"])
@@ -3050,11 +3055,22 @@ impl App {
                     let warnings = midi_io::import_file(&path)
                         .map(|i| i.warnings.join("; "))
                         .unwrap_or_default();
-                    self.ui.checkpoint();
-                    match self.ui.project.import_midi(path, self.position()) {
-                        Ok(ids) => {
-                            if let Some(id) = ids.first() {
-                                self.ui.select_track(*id);
+                    let (target, beat) = match action {
+                        UiAction::ImportMidiAt { track, beat } => (track, beat),
+                        _ => (None, self.position()),
+                    };
+                    let mut project = self.ui.project.clone();
+                    let imported = match target {
+                        Some(track) => project.import_midi_into(&path, track, beat).map(|_| Some(track)),
+                        None => project.import_midi(&path, beat).map(|ids| ids.first().copied()),
+                    };
+                    match imported {
+                        Ok(first) => {
+                            self.ui.checkpoint();
+                            self.ui.project = project;
+                            if let Some(id) = first {
+                                self.ui.select_track(id);
+                                self.ui.reveal_selected_track();
                             }
                             self.ui.project_changed();
                             self.sync_needed = true;

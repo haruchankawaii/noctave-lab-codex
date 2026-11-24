@@ -90,8 +90,8 @@ tersedia. Titik awal clip tetap mengikuti posisi beat arrangement.
 - Snap mengikuti grid yang dipilih. Tahan **Alt** untuk bypass sementara.
 - Field **Start**, **Length**, dan **Source offset** menyediakan cara numerik
   untuk mengatur timing. Offset sumber dihitung dalam beat.
-- Klik kanan clip/seleksi kotak untuk copy, cut, paste di playhead, lock, duplicate, split, atau delete. Clip terkunci tidak
-  dapat dipindahkan, ditrim, dihapus, atau digandakan lewat gesture.
+- Klik kanan clip untuk membuka editor, menyalin, memotong, menggandakan, membelah di playhead, mengunci, atau menghapusnya. Jika beberapa clip bertumpuk, menu berlaku untuk clip teratas. Buka kunci sebelum memotong atau menghapus clip.
+- Klik kanan nama track atau tombol **M/S/R/I/A** di daftar track untuk membuka menu track. Dari sini kamu bisa menambah atau menggandakan track dan membuka rak efek. Menu yang sama tersedia pada nama channel track di **Mixing**.
 - Klik ruler untuk memindahkan playhead. **Zoom** dan slider **Scroll timeline**
   mengatur area yang terlihat; **Shift + wheel** menggeser timeline horizontal.
 - **Ctrl + wheel** di arrangement/MIDI track: zoom waktu di sekitar cursor.
@@ -102,9 +102,8 @@ tersedia. Titik awal clip tetap mengikuti posisi beat arrangement.
   Drag badan region Song sections/Harmony pada ruler master untuk memindahkan;
   drag tepi kiri/kanan untuk mengubah panjang. Klik kanan region untuk mengedit
   nama, posisi/panjang bar, atau menghapusnya. Edit mendukung Undo/Redo.
-- Klik kanan lane atau area kosong arrangement untuk menambah track audio/MIDI,
-  idea layer, impor audio/MIDI, checkpoint playback, serta section/chord di
-  posisi klik. Lane MIDI juga menawarkan **Create 4-bar MIDI clip here**.
+- Klik kanan bagian kosong pada lane untuk menempel clip, membuat clip MIDI sepanjang satu atau dua bar, mengimpor WAV/MIDI, atau menambah section. Semua perintah berlabel **Here** memakai awal bar yang diklik.
+- Klik kanan judul **TRACKS** atau **IDEAS**, atau ruang kosong di bawah track terakhir, untuk menambah track MIDI, Audio, atau Idea. Jika kamu mengklik sisi timeline, tersedia juga pilihan untuk membuat clip atau section pada bar tersebut.
 - **Click** mengaktifkan metronome selama transport berjalan.
 
 Di piano roll, ikon panah **Select** mengaktifkan seleksi. Drag area kosong untuk
@@ -246,7 +245,7 @@ Panduan lengkap ada di [Audio effects](AUDIO_EFFECTS.md).
 - **Space**: play / pause transport (saat tidak fokus di input teks).
 - **R**: mulai / hentikan rekaman pada track terpilih atau track armed pertama (saat tidak fokus di input teks).
 - **Home**: atur playback start dan rewind playhead ke beat `0.0` (Bar 1).
-- **Escape**: tutup modal aktif, bersihkan seleksi not piano roll, dan kirim **Panic** (All Notes Off).
+- **Escape** menutup menu yang sedang terbuka. Saat semua menu tertutup, **Escape** menutup modal aktif, membersihkan seleksi not piano roll, dan mengirim **Panic** (All Notes Off).
 - **Ctrl+N / Ctrl+O**: New Project / Open Project.
 - **Ctrl+S / Ctrl+Shift+S**: Save / Save Project As.
 - **Ctrl+Z**: undo; **Ctrl+Shift+Z** atau **Ctrl+Y**: redo.

@@ -337,6 +337,7 @@ pub enum UiAction {
     New,
     Open,
     ImportAudio,
+    ImportAudioAt { track: Uuid, beat: f64 },
     ChooseSeparationAudio,
     StartSeparation {
         source_clip: Option<Uuid>,
@@ -356,6 +357,7 @@ pub enum UiAction {
     ResumeTranscription,
     ApplyTranscription,
     ImportMidi,
+    ImportMidiAt { track: Option<Uuid>, beat: f64 },
     ExportMidi,
     ExportWav,
     ExportFlac,

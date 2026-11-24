@@ -382,7 +382,7 @@ fn handle_shortcuts(
         actions.push(UiAction::Seek(0.0));
     }
 
-    if keys.escape {
+    if keys.escape && !egui::Popup::is_any_open(ctx) {
         close_modals_and_panic(ui_state, actions);
     }
 
@@ -679,12 +679,22 @@ fn delete_selected_notes_or_clip(ui_state: &mut DawUi, actions: &mut Vec<UiActio
             }
         }
     } else if let Some(clip_id) = ui_state.selected_clip {
-        ui_state.checkpoint();
-        if ui_state.project.remove_clip(clip_id).is_ok() {
+        delete_clip(ui_state, clip_id, actions);
+    }
+}
+
+fn delete_clip(ui_state: &mut DawUi, clip_id: Uuid, actions: &mut Vec<UiAction>) {
+    if ui_state.project.find_clip(clip_id).is_none_or(|c| c.locked) {
+        return;
+    }
+    ui_state.checkpoint();
+    if ui_state.project.remove_clip(clip_id).is_ok() {
+        if ui_state.selected_clip == Some(clip_id) {
             ui_state.selected_clip = None;
-            ui_state.project_changed();
-            actions.push(UiAction::ProjectChanged);
+            ui_state.selected_note_indices.clear();
         }
+        ui_state.project_changed();
+        actions.push(UiAction::ProjectChanged);
     }
 }
 
@@ -709,11 +719,15 @@ fn copy_selected_notes_or_clip(ui_state: &mut DawUi) -> bool {
     if let Some(clip_id) = ui_state.selected_clip
         && let Some(clip) = ui_state.project.find_clip(clip_id)
     {
-        ui_state.clip_clipboard = Some(clip.clone());
-        ui_state.note_clipboard.clear();
+        copy_clip(ui_state, clip.clone());
         return true;
     }
     false
+}
+
+fn copy_clip(ui_state: &mut DawUi, clip: crate::model::Clip) {
+    ui_state.clip_clipboard = Some(clip);
+    ui_state.note_clipboard.clear();
 }
 
 fn paste_clipboard(ui_state: &mut DawUi, position_beats: f64, actions: &mut Vec<UiAction>) {
@@ -750,6 +764,10 @@ fn paste_clipboard(ui_state: &mut DawUi, position_beats: f64, actions: &mut Vec<
         return;
     }
 
+    paste_clip(ui_state, position_beats, actions);
+}
+
+fn paste_clip(ui_state: &mut DawUi, position_beats: f64, actions: &mut Vec<UiAction>) {
     if let Some(mut clip) = ui_state.clip_clipboard.clone() {
         let wants_midi = matches!(clip.content, crate::model::ClipContent::Midi { .. });
         let matches_kind = |t: &&crate::model::Track| {
@@ -2330,6 +2348,16 @@ mod tests {
         audio: &AudioView,
         pos: egui::Pos2,
     ) -> Vec<UiAction> {
+        click_button_at(ctx, ui, audio, pos, egui::PointerButton::Primary)
+    }
+
+    fn click_button_at(
+        ctx: &egui::Context,
+        ui: &mut DawUi,
+        audio: &AudioView,
+        pos: egui::Pos2,
+        button: egui::PointerButton,
+    ) -> Vec<UiAction> {
         let _ = run_frame_events(ctx, ui, audio, vec![egui::Event::PointerMoved(pos)]);
         let (actions, _) = run_frame_events(
             ctx,
@@ -2339,19 +2367,167 @@ mod tests {
                 egui::Event::PointerMoved(pos),
                 egui::Event::PointerButton {
                     pos,
-                    button: egui::PointerButton::Primary,
+                    button,
                     pressed: true,
                     modifiers: egui::Modifiers::NONE,
                 },
                 egui::Event::PointerButton {
                     pos,
-                    button: egui::PointerButton::Primary,
+                    button,
                     pressed: false,
                     modifiers: egui::Modifiers::NONE,
                 },
             ],
         );
         actions
+    }
+
+    fn open_context_menu(
+        ctx: &egui::Context,
+        ui: &mut DawUi,
+        audio: &AudioView,
+        pos: egui::Pos2,
+    ) -> egui::FullOutput {
+        let actions = click_button_at(ctx, ui, audio, pos, egui::PointerButton::Secondary);
+        assert!(!actions.contains(&UiAction::ProjectChanged));
+        run_frame_events(ctx, ui, audio, vec![]).1
+    }
+
+    #[test]
+    fn arrange_right_click_targets_track_controls_overlapping_clips_and_lane_bar() {
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.show_library = false;
+        ui.show_inspector = false;
+        ui.show_bottom_dock = false;
+        let tid = ui.project.add_track(TrackKind::Midi);
+        let track = ui.project.find_track_mut(tid).unwrap();
+        track.name = "Context test track".into();
+        for name in ["Lower riff", "Upper riff"] {
+            track.clips.push(crate::model::Clip::midi(name, 0.0, 4.0, Vec::new()));
+        }
+        let other = ui.project.add_track(TrackKind::Midi);
+        ui.select_track(other);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let header = find_rendered_text(&frame, "Context test track").0.unwrap();
+        let mute = find_exact_text_near_y(&frame, "M", header.y + 18.0).unwrap();
+        let clip = find_rendered_text(&frame, "Upper riff").0.unwrap();
+        let menu = open_context_menu(&ctx, &mut ui, &audio, mute);
+        assert!(find_rendered_text(&menu, "Duplicate Track").0.is_some(), "right-click on M");
+        assert!(!ui.project.find_track(tid).unwrap().muted);
+        assert_eq!(ui.selected_track, Some(tid));
+
+        let menu = open_context_menu(&ctx, &mut ui, &audio, clip + egui::vec2(65.0, 0.0));
+        let lock = find_rendered_text(&menu, "Lock Clip").0.expect("top clip menu");
+        assert!(click_at(&ctx, &mut ui, &audio, lock).contains(&UiAction::ProjectChanged));
+        let clips = &ui.project.find_track(tid).unwrap().clips;
+        assert!(!clips[0].locked && clips[1].locked);
+        assert_eq!(ui.selected_clip, Some(clips[1].id));
+
+        let lane = clip + egui::vec2(12.0 * ui.pixels_per_beat, 0.0);
+        let menu = open_context_menu(&ctx, &mut ui, &audio, lane);
+        assert!(find_rendered_text(&menu, "Context test track · Bar 4").0.is_some());
+        let create = find_rendered_text(&menu, "Create Empty MIDI Clip (2 Bars)").0.unwrap();
+        assert!(click_at(&ctx, &mut ui, &audio, create).contains(&UiAction::ProjectChanged));
+        let added = ui.project.find_track(tid).unwrap().clips.last().unwrap();
+        assert_eq!((added.start_beat, added.length_beats), (12.0, 8.0));
+        assert!(ui.project.find_track(other).unwrap().clips.is_empty());
+    }
+
+    #[test]
+    fn arrange_right_click_pastes_imports_and_adds_automation_at_clicked_position() {
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.show_library = false;
+        ui.show_inspector = false;
+        ui.show_bottom_dock = false;
+        ui.snap_enabled = true;
+        ui.snap_beats = 4.0;
+        let tid = ui.project.add_track(TrackKind::Midi);
+        let track = ui.project.find_track_mut(tid).unwrap();
+        track.clips.push(Clip::midi("Riff", 0.0, 4.0, vec![]));
+        track.automation.push(crate::automation::AutomationLane::new(crate::automation::AutomationTarget::Volume));
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let clip = find_rendered_text(&frame, "Riff").0.unwrap();
+        let lane = clip + egui::vec2(ui.pixels_per_beat * 12.0, 0.0);
+        let menu = open_context_menu(&ctx, &mut ui, &audio, clip);
+        let copy = find_rendered_text(&menu, "Copy Clip").0.unwrap();
+        assert!(!click_at(&ctx, &mut ui, &audio, copy).contains(&UiAction::ProjectChanged));
+        assert_eq!(ui.clip_clipboard.as_ref().unwrap().name, "Riff");
+        for (label, action) in [
+            ("Import Audio (WAV) Here...", UiAction::ImportAudioAt { track: tid, beat: 12.0 }),
+            ("Import MIDI Here...", UiAction::ImportMidiAt { track: Some(tid), beat: 12.0 }),
+        ] {
+            let menu = open_context_menu(&ctx, &mut ui, &audio, lane);
+            let import = find_rendered_text(&menu, label).0.unwrap();
+            assert!(click_at(&ctx, &mut ui, &audio, import).contains(&action));
+        }
+        let menu = open_context_menu(&ctx, &mut ui, &audio, lane);
+        let paste = find_rendered_text(&menu, "Paste Clip Here").0.unwrap();
+        assert!(click_at(&ctx, &mut ui, &audio, paste).contains(&UiAction::ProjectChanged));
+        assert_eq!(ui.project.find_track(tid).unwrap().clips[1].start_beat, 12.0);
+        let menu = open_context_menu(&ctx, &mut ui, &audio, lane + egui::vec2(0.0, 55.0));
+        let add = find_rendered_text(&menu, "Add Point at Cursor").0.expect("automation lane menu");
+        assert!(click_at(&ctx, &mut ui, &audio, add).contains(&UiAction::ProjectChanged));
+        assert_eq!(ui.project.find_track(tid).unwrap().automation[0].points[0].beat, 12.0);
+    }
+
+    #[test]
+    fn arrange_right_click_adds_tracks_in_empty_list_and_unused_timeline() {
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.show_bottom_dock = false;
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let list = find_rendered_text(&frame, "Guitar DI").0.unwrap() + egui::vec2(0.0, 95.0);
+        let timeline = find_rendered_text(&frame, "Double-click to add a MIDI clip").0.unwrap()
+            + egui::vec2(0.0, 95.0);
+        for (pos, label, kind) in [
+            (list, "Add New Audio Track", TrackKind::Audio),
+            (timeline, "Add New MIDI Track", TrackKind::Midi),
+        ] {
+            let count = ui.project.tracks.len();
+            let menu = open_context_menu(&ctx, &mut ui, &audio, pos);
+            let add = find_rendered_text(&menu, label).0.expect("background track menu");
+            assert_eq!(ui.project.tracks.len(), count);
+            assert!(click_at(&ctx, &mut ui, &audio, add).contains(&UiAction::ProjectChanged));
+            assert_eq!(ui.project.tracks.len(), count + 1);
+            assert_eq!(ui.project.tracks.last().unwrap().kind, kind);
+        }
+    }
+
+    #[test]
+    fn arrange_right_click_ideas_heading_and_mixer_strip_use_the_correct_menu() {
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.workspace = WorkspaceTab::Ideas;
+        ui.show_library = false;
+        ui.show_inspector = false;
+        ui.show_bottom_dock = false;
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let heading = find_rendered_text(&frame, "BAR / BEAT").0.unwrap();
+        let menu = open_context_menu(&ctx, &mut ui, &audio, heading);
+        let add = find_rendered_text(&menu, "Add New Idea Track").0.expect("list heading menu");
+        assert!(click_at(&ctx, &mut ui, &audio, add).contains(&UiAction::ProjectChanged));
+        assert_eq!(ui.project.tracks.last().unwrap().kind, TrackKind::Idea);
+
+        let tid = ui.project.add_track(TrackKind::Audio);
+        ui.project.find_track_mut(tid).unwrap().name = "Drum room".into();
+        ui.workspace = WorkspaceTab::Mixing;
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let title = find_rendered_text(&frame, "Drum room").0.unwrap();
+        let menu = open_context_menu(&ctx, &mut ui, &audio, title);
+        assert!(find_rendered_text(&menu, "Duplicate Track").0.is_some());
+        let escape = run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::NONE, egui::Key::Escape)));
+        assert!(!escape.contains(&UiAction::Panic));
+        assert!(!egui::Popup::is_any_open(&ctx));
+        let menu = open_context_menu(&ctx, &mut ui, &audio, title);
+        let duplicate = find_rendered_text(&menu, "Duplicate Track").0.unwrap();
+        assert!(click_at(&ctx, &mut ui, &audio, duplicate).contains(&UiAction::ProjectChanged));
+        assert_eq!(ui.project.tracks.last().unwrap().name, "Drum room Copy");
     }
 
     #[test]

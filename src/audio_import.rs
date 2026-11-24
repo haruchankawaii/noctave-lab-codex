@@ -4,8 +4,12 @@ impl App {
     /// Import into the visible workspace as one successful project edit. A
     /// failed decode or copy must not leave a new empty track in the session.
     pub(super) fn import_audio_path(&mut self, path: &Path) {
+        self.import_audio_path_at(path, self.ui.selected_track, self.position());
+    }
+
+    pub(super) fn import_audio_path_at(&mut self, path: &Path, target: Option<Uuid>, start: f64) {
         let ideas_workspace = self.ui.is_ideas_workspace();
-        let selected = self.ui.selected_track.filter(|id| {
+        let selected = target.filter(|id| {
             self.ui.project.find_track(*id).is_some_and(|track| {
                 if ideas_workspace {
                     track.kind == TrackKind::Idea
@@ -14,7 +18,6 @@ impl App {
                 }
             })
         });
-        let start = self.position();
         let mut candidate = self.ui.project.clone();
         let track = selected.unwrap_or_else(|| {
             candidate.add_track(if ideas_workspace {
@@ -68,6 +71,22 @@ mod tests {
 
     fn project_bytes(app: &App) -> Vec<u8> {
         serde_json::to_vec(&app.ui.project).unwrap()
+    }
+
+    #[test]
+    fn context_import_uses_clicked_track_and_beat() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("riff.wav");
+        write_humming(&source);
+        let mut app = offline_app(directory.path());
+        let target = app.ui.project.add_track(TrackKind::Audio);
+        let other = app.ui.project.add_track(TrackKind::Audio);
+        app.ui.select_track(other);
+        app.import_audio_path_at(&source, Some(target), 12.0);
+        assert_eq!(app.ui.project.find_track(target).unwrap().clips[0].start_beat, 12.0);
+        assert!(app.ui.project.find_track(other).unwrap().clips.is_empty());
+        assert!(app.ui.undo());
+        assert!(app.ui.project.find_track(target).unwrap().clips.is_empty());
     }
 
     #[test]

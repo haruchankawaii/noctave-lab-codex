@@ -12,6 +12,14 @@ use eframe::egui::{
 };
 use uuid::Uuid;
 
+#[derive(Clone, Copy)]
+enum TrackMenuTarget {
+    Background { bar_start: Option<f64> },
+    Header(Uuid),
+    Lane { track: Uuid, bar_start: f64 },
+    Clip { track: Uuid, clip: Uuid },
+}
+
 #[derive(Clone, Debug)]
 enum TimelineDragKind {
     ClipMove {
@@ -1220,12 +1228,21 @@ pub fn show(
 
             // ── Track Rows Inside Clipped Track-Only Vertical Scroll Viewport ──
             let mut row_bounds: Vec<(Uuid, f32, f32)> = Vec::with_capacity(visible_tracks.len());
+            let list_heading = Rect::from_min_max(grid_rect.min, Pos2::new(timeline_left, sec_top));
+            // Header controls and resize handles own primary gestures. Resolve a
+            // secondary click against the visible rows and clips in paint order.
+            let context_click = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten())
+                .filter(|_| ui.is_enabled() && (ui.rect_contains_pointer(tracks_viewport_rect) || ui.rect_contains_pointer(list_heading)));
+            let bar_at = |x| (x_to_beat(x) / bpb).floor() * bpb;
+            let mut menu_target = context_click.map(|pos| TrackMenuTarget::Background {
+                bar_start: (pos.x >= timeline_left).then(|| bar_at(pos.x)),
+            });
             ui.scope_builder(
                 egui::UiBuilder::new()
                     .max_rect(tracks_viewport_rect)
                     .layout(egui::Layout::top_down(Align::Min)),
                 |ui| {
-                    ui.set_clip_rect(tracks_viewport_rect);
+                    ui.set_clip_rect(tracks_viewport_rect.intersect(ui.clip_rect()));
                     let pt_vp = ui.painter().clone();
                     let pt_tl = pt_vp.with_clip_rect(tracks_tl_rect);
 
@@ -1268,7 +1285,7 @@ pub fn show(
 
                     let mut cur_y = tracks_top - vscroll_y;
                     let clip_timeline = ui_state.project.tempo_timeline();
-            for (row_idx, (_, track)) in visible_tracks.iter().enumerate() {
+                    for (row_idx, (_, track)) in visible_tracks.iter().enumerate() {
                         let clip_h = track_heights
                             .get(&track.id)
                             .copied()
@@ -1291,6 +1308,15 @@ pub fn show(
                         let vis_y1 = y1.min(tracks_viewport_rect.bottom());
                         if vis_y1 <= vis_y0 + 1.0 {
                             continue;
+                        }
+                        if let Some(pos) = context_click.filter(|p| p.y >= vis_y0 && p.y < vis_y1) {
+                            menu_target = if pos.x < timeline_left {
+                                Some(TrackMenuTarget::Header(track.id))
+                            } else if pos.y < clip_y1 {
+                                Some(TrackMenuTarget::Lane { track: track.id, bar_start: bar_at(pos.x) })
+                            } else {
+                                None // The automation lane and its points have their own menus.
+                            };
                         }
 
                         let row_selected = ui_state.selected_track == Some(track.id);
@@ -1594,14 +1620,6 @@ pub fn show(
                         if hdr_resp.double_clicked() && track.kind == TrackKind::Midi {
                             ui_state.prepare_instrument_track(track.id);
                         }
-                        track_header_context_menu(
-                            ui_state,
-                            &hdr_resp,
-                            track,
-                            bpb,
-                            audio.position_beats,
-                            actions,
-                        );
 
                         // ── Track Timeline Lane ──
                         let lane_resp = ui.interact(
@@ -1612,7 +1630,7 @@ pub fn show(
 
                         // Draw & interact with each clip (unified left/right edge resize + body move)
                         let frozen_ids = ui_state.frozen_clips_for_track(track);
-                    let mut any_clip_hovered = false;
+                        let mut any_clip_hovered = false;
                         for clip in &track.clips {
                             let cx0 = beat_to_x(clip.start_beat);
                             let cx1 = beat_to_x(clip.end_beat());
@@ -1628,6 +1646,9 @@ pub fn show(
                             let vis_crect = full_crect.intersect(tracks_tl_rect);
                             if vis_crect.height() < 4.0 || vis_crect.width() < 4.0 {
                                 continue;
+                            }
+                            if context_click.is_some_and(|pos| vis_crect.contains(pos)) {
+                                menu_target = Some(TrackMenuTarget::Clip { track: track.id, clip: clip.id });
                             }
                             let selected = ui_state.selected_clip == Some(clip.id);
                             widgets::draw_clip_card(
@@ -1703,7 +1724,7 @@ pub fn show(
                                 );
                             }
 
-                            if clip_resp.drag_started() && !clip.locked {
+                            if clip_resp.drag_started_by(egui::PointerButton::Primary) && !clip.locked {
                                 ui_state.select_clip(clip.id);
                                 ui_state.checkpoint();
                                 let press_in_clip = press_pos
@@ -1746,15 +1767,6 @@ pub fn show(
                                 ui_state.bottom_tab = BottomTab::Clip;
                                 ui_state.show_bottom_dock = true;
                             }
-                            clip_context_menu(
-                                ui_state,
-                                &clip_resp,
-                                track,
-                                clip,
-                                frozen,
-                                audio.position_beats,
-                                actions,
-                            );
                         }
 
                         if lane_resp.double_clicked() && !any_clip_hovered {
@@ -1784,13 +1796,6 @@ pub fn show(
                             }
                         }
 
-                        let ctx_beat = ui
-                            .input(|i| i.pointer.latest_pos())
-                            .filter(|pt| vis_lane_rect.contains(*pt))
-                            .map(|pt| ((x_to_beat(pt.x) / bpb).floor().max(0.0)) * bpb)
-                            .unwrap_or_else(|| ((audio.position_beats / bpb).floor().max(0.0)) * bpb);
-                        lane_context_menu(ui_state, &lane_resp, track, ctx_beat, bpb, actions);
-
                         if let Some(active_lane) = &active_auto_lane {
                             let auto_ctx = AutoSubLaneCtx {
                                 track_id: track.id,
@@ -1805,7 +1810,6 @@ pub fn show(
                                 scroll_beats: ui_state.timeline_scroll_beats,
                                 snap_on,
                                 snap_beats: ui_state.snap_beats,
-                                pointer_pos,
                             };
                             draw_track_automation_row(
                                 ui_state,
@@ -1845,7 +1849,7 @@ pub fn show(
                                     Stroke::new(2.0_f32, ACCENT_BLUE),
                                 );
                             }
-                            if seam_resp.drag_started()
+                            if seam_resp.drag_started_by(egui::PointerButton::Primary)
                                 && let Some(pt) = pointer_pos {
                                     active_track_resize = Some(TrackResizeDrag {
                                         track_id: track.id,
@@ -1858,6 +1862,8 @@ pub fn show(
                             }
                         }
                     }
+
+                    show_track_context_menu(ui_state, ui, &visible_tracks, menu_target, audio.position_beats, actions);
 
                     // Bottom border after last visible track inside tracks viewport
                     if cur_y >= tracks_viewport_rect.top() && cur_y <= tracks_viewport_rect.bottom() {
@@ -2378,9 +2384,114 @@ fn resize_clip_left_edge(
     false
 }
 
-fn track_header_context_menu(
+fn show_track_context_menu(
     ui_state: &mut DawUi,
-    resp: &egui::Response,
+    ui: &egui::Ui,
+    visible_tracks: &[(usize, Track)],
+    clicked: Option<TrackMenuTarget>,
+    playhead_beat: f64,
+    actions: &mut Vec<UiAction>,
+) {
+    let id = ui.make_persistent_id(("track_context_menu", ui_state.project.id, ui_state.is_ideas_workspace()));
+    let target = if let Some(target) = clicked {
+        ui.data_mut(|d| d.insert_temp(id, target));
+        match target {
+            TrackMenuTarget::Header(track) | TrackMenuTarget::Lane { track, .. } => {
+                ui_state.select_track(track);
+                ui_state.selected_clip = None;
+                ui_state.selected_note_indices.clear();
+            }
+            TrackMenuTarget::Clip { track, clip } => {
+                if ui_state.selected_clip != Some(clip) {
+                    ui_state.selected_note_indices.clear();
+                }
+                ui_state.select_track(track);
+                ui_state.selected_clip = Some(clip);
+            }
+            TrackMenuTarget::Background { .. } => {}
+        }
+        target
+    } else if egui::Popup::is_id_open(ui.ctx(), id) {
+        let Some(target) = ui.data(|d| d.get_temp(id)) else { return };
+        target
+    } else {
+        return;
+    };
+    let popup = track_popup(ui, id, clicked.is_some());
+    let bpb = ui_state.project.beats_per_bar().max(0.25);
+    let find_track = |id| visible_tracks.iter().map(|(_, track)| track).find(|t| t.id == id);
+    match target {
+        TrackMenuTarget::Header(id) => {
+            if let Some(track) = find_track(id) {
+                track_header_context_menu(ui_state, popup, track, bpb, playhead_beat, actions);
+            }
+        }
+        TrackMenuTarget::Lane { track, bar_start } => {
+            if let Some(track) = find_track(track) {
+                lane_context_menu(ui_state, popup, track, bar_start, bpb, actions);
+            }
+        }
+        TrackMenuTarget::Clip { track, clip } => {
+            if let Some(track) = find_track(track)
+                && let Some(clip) = track.clips.iter().find(|c| c.id == clip)
+            {
+                let frozen = ui_state.frozen_clips_for_track(track).is_some_and(|ids| ids.contains(&clip.id));
+                clip_context_menu(ui_state, popup, track, clip, frozen, playhead_beat, actions);
+            }
+        }
+        TrackMenuTarget::Background { bar_start } => {
+            popup.show(|ui| {
+                add_track_menu_items(ui_state, ui, actions);
+                if let Some(bar_start) = bar_start {
+                    ui.separator();
+                    if ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
+                        create_empty_midi_clip_at(ui_state, None, bar_start, bpb, actions);
+                        ui.close();
+                    }
+                    if ui.button("Add Song Section Here").clicked() {
+                        add_new_section(ui_state, bpb * 4.0, Some(bar_start), actions);
+                        ui.close();
+                    }
+                }
+            });
+        }
+    }
+}
+
+pub(super) fn track_popup(ui: &egui::Ui, id: egui::Id, clicked: bool) -> egui::Popup<'static> {
+    let popup = egui::Popup::menu(&ui.response())
+        .id(id)
+        .at_pointer_fixed()
+        .open_memory(clicked.then_some(true.into()));
+    if clicked {
+        // Reopening outside the old menu replaces it on this same click.
+        popup.close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+    } else {
+        popup
+    }
+}
+
+fn add_track_menu_items(ui_state: &mut DawUi, ui: &mut egui::Ui, actions: &mut Vec<UiAction>) {
+    for (label, kind) in [
+        ("Add New MIDI Track", TrackKind::Midi),
+        ("Add New Audio Track", TrackKind::Audio),
+        ("Add New Idea Track", TrackKind::Idea),
+    ] {
+        if ui.button(label).clicked() {
+            ui_state.checkpoint();
+            let id = ui_state.project.add_track(kind);
+            ui_state.select_track(id);
+            ui_state.reveal_selected_track();
+            ui_state.project_changed();
+            actions.push(UiAction::ProjectChanged);
+            ui.close();
+        }
+    }
+}
+
+pub(super) fn track_header_context_menu(
+    ui_state: &mut DawUi,
+    popup: egui::Popup<'_>,
     track: &Track,
     bpb: f64,
     playhead_beat: f64,
@@ -2388,7 +2499,7 @@ fn track_header_context_menu(
 ) {
     let tid = track.id;
     let bar_start = ((playhead_beat / bpb).floor().max(0.0)) * bpb;
-    resp.context_menu(|ui| {
+    popup.show(|ui| {
         ui.set_min_width(195.0);
         ui.label(theme::text_semibold(&track.name, 11.5, TEXT_PRIMARY));
         ui.separator();
@@ -2433,6 +2544,7 @@ fn track_header_context_menu(
             }
         }
         ui.separator();
+        ui.menu_button("Add Track", |ui| add_track_menu_items(ui_state, ui, actions));
         if ui.button("Duplicate Track").clicked() {
             ui_state.checkpoint();
             let mut copy = track.clone();
@@ -2461,7 +2573,13 @@ fn track_header_context_menu(
             ui_state.checkpoint();
             ui_state.project.tracks.retain(|t| t.id != tid);
             if ui_state.selected_track == Some(tid) {
-                ui_state.selected_track = ui_state.project.tracks.first().map(|t| t.id);
+                ui_state.selected_track = None;
+                ui_state.selected_mixer_node = None;
+                ui_state.selected_clip = None;
+                ui_state.selected_note_indices.clear();
+                if let Some(next) = ui_state.project.tracks.first().map(|t| t.id) {
+                    ui_state.select_track(next);
+                }
             }
             let valid: std::collections::HashSet<Uuid> =
                 ui_state.project.tracks.iter().map(|t| t.id).collect();
@@ -2475,7 +2593,7 @@ fn track_header_context_menu(
 
 fn lane_context_menu(
     ui_state: &mut DawUi,
-    resp: &egui::Response,
+    popup: egui::Popup<'_>,
     track: &Track,
     bar_start: f64,
     bpb: f64,
@@ -2483,7 +2601,7 @@ fn lane_context_menu(
 ) {
     let tid = track.id;
     let bar_num = (bar_start / bpb).floor() as usize + 1;
-    resp.context_menu(|ui| {
+    popup.show(|ui| {
         ui.set_min_width(210.0);
         ui.label(theme::text_semibold(
             format!("{} · Bar {}", track.name, bar_num),
@@ -2493,7 +2611,7 @@ fn lane_context_menu(
         ui.separator();
         if ui.add_enabled(ui_state.clip_clipboard.is_some(), egui::Button::new("Paste Clip Here")).clicked() {
             ui_state.select_track(tid);
-            super::paste_clipboard(ui_state, bar_start, actions);
+            super::paste_clip(ui_state, bar_start, actions);
             ui.close();
         }
         if ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
@@ -2507,12 +2625,15 @@ fn lane_context_menu(
         ui.separator();
         if ui.button("Import Audio (WAV) Here...").clicked() {
             ui_state.select_track(tid);
-            actions.push(UiAction::ImportAudio);
+            actions.push(UiAction::ImportAudioAt { track: tid, beat: bar_start });
             ui.close();
         }
-        if ui.button("Import MIDI (.mid)...").clicked() {
+        if ui.button("Import MIDI Here...").clicked() {
             ui_state.select_track(tid);
-            actions.push(UiAction::ImportMidi);
+            actions.push(UiAction::ImportMidiAt {
+                track: (track.kind == TrackKind::Midi).then_some(tid),
+                beat: bar_start,
+            });
             ui.close();
         }
         ui.separator();
@@ -2520,30 +2641,7 @@ fn lane_context_menu(
             add_new_section(ui_state, bpb * 4.0, Some(bar_start), actions);
             ui.close();
         }
-        if ui.button("Add New MIDI Track").clicked() {
-            ui_state.checkpoint();
-            let id = ui_state.project.add_track(TrackKind::Midi);
-            ui_state.select_track(id);
-            ui_state.project_changed();
-            actions.push(UiAction::ProjectChanged);
-            ui.close();
-        }
-        if ui.button("Add New Audio Track").clicked() {
-            ui_state.checkpoint();
-            let id = ui_state.project.add_track(TrackKind::Audio);
-            ui_state.select_track(id);
-            ui_state.project_changed();
-            actions.push(UiAction::ProjectChanged);
-            ui.close();
-        }
-        if ui.button("Add New Idea Track").clicked() {
-            ui_state.checkpoint();
-            let id = ui_state.project.add_track(TrackKind::Idea);
-            ui_state.select_track(id);
-            ui_state.project_changed();
-            actions.push(UiAction::ProjectChanged);
-            ui.close();
-        }
+        add_track_menu_items(ui_state, ui, actions);
         if !track.clips.is_empty() {
             ui.separator();
             if ui.button("Clear Unlocked Clips").clicked() {
@@ -2561,7 +2659,7 @@ fn lane_context_menu(
 
 fn clip_context_menu(
     ui_state: &mut DawUi,
-    resp: &egui::Response,
+    popup: egui::Popup<'_>,
     track: &Track,
     clip: &Clip,
     clip_is_frozen: bool,
@@ -2570,7 +2668,7 @@ fn clip_context_menu(
 ) {
     let cid = clip.id;
     let tid = track.id;
-    resp.context_menu(|ui| {
+    popup.show(|ui| {
         let is_audio = matches!(clip.content, crate::model::ClipContent::Audio { .. });
         let is_locked = clip.locked;
         let has_clip_cache = track
@@ -2592,6 +2690,16 @@ fn clip_context_menu(
             ui_state.select_clip(cid);
             ui_state.bottom_tab = BottomTab::Clip;
             ui_state.show_bottom_dock = true;
+            ui.close();
+        }
+        let copy = ui.button("Copy Clip").clicked();
+        let cut = ui.add_enabled(!is_locked, egui::Button::new("Cut Clip")).clicked();
+        if copy || cut {
+            super::copy_clip(ui_state, clip.clone());
+            ui.ctx().copy_text(super::DAW_CLIPBOARD.to_owned());
+            if cut {
+                super::delete_clip(ui_state, cid, actions);
+            }
             ui.close();
         }
         if ui.button("Duplicate Clip").clicked() {
@@ -2665,18 +2773,10 @@ fn clip_context_menu(
         if !is_locked {
             ui.separator();
             if ui.button("Delete Clip").clicked() {
-                ui_state.checkpoint();
-                if ui_state.project.remove_clip(cid).is_ok() {
-                    if ui_state.selected_clip == Some(cid) {
-                        ui_state.selected_clip = None;
-                    }
-                    ui_state.project_changed();
-                    actions.push(UiAction::ProjectChanged);
-                }
+                super::delete_clip(ui_state, cid, actions);
                 ui.close();
             }
         }
-        let _ = track;
     });
 }
 
@@ -2863,7 +2963,6 @@ struct AutoSubLaneCtx {
     scroll_beats: f32,
     snap_on: bool,
     snap_beats: f64,
-    pointer_pos: Option<Pos2>,
 }
 
 fn edit_tempo_lane(
@@ -3271,7 +3370,7 @@ fn draw_track_automation_row(
         pt_tl.circle_filled(pos, rad, SURFACE_WHITE);
         pt_tl.circle_stroke(pos, rad, Stroke::new(1.75_f32, stroke_col));
 
-        if pt_resp.drag_started() {
+        if pt_resp.drag_started_by(egui::PointerButton::Primary) {
             ui_state.checkpoint();
             *active_drag = Some(TimelineDragKind::AutomationPointDrag {
                 track_id: ctx.track_id,
@@ -3389,13 +3488,14 @@ fn draw_track_automation_row(
         actions.push(UiAction::ProjectChanged);
     }
 
-    let ctx_beat = ctx
-        .pointer_pos
-        .filter(|p| vis_lane.contains(*p))
-        .map(|p| x_to_beat(p.x))
-        .unwrap_or(audio.position_beats);
+    let menu_beat = lane_resp.id.with("menu_beat");
+    if lane_resp.secondary_clicked() && let Some(pos) = lane_resp.interact_pointer_pos() {
+        ui.data_mut(|data| data.insert_temp(menu_beat, x_to_beat(pos.x)));
+    }
     let _ = lane_resp.context_menu(|ui| {
-        if ui.button("Add Point at Cursor").clicked() {
+        if ui.button("Add Point at Cursor").clicked()
+            && let Some(ctx_beat) = ui.data(|data| data.get_temp(menu_beat))
+        {
             let beat = snap_round(ctx_beat, ctx.snap_on, ctx.snap_beats).max(0.0);
             let sec = automation_section_at(&ui_state.project.sections, beat);
             ui_state.checkpoint();
