@@ -14,8 +14,10 @@ termasuk piano roll, string roll dan preview audio. Rack tersedia pada **track,
 bus/group, return dan Master**. Target **Master** memproses gabungan keluaran
 yang diarahkan kepadanya. Project lama tetap memakai jalur langsung ke Master.
 
-Kartu efek mengikuti urutan pemrosesan dari kiri ke kanan. Drag kartu untuk
-memindah urutan, gunakan bypass untuk membandingkan hasil, atau hapus efek.
+Kartu efek mengikuti urutan pemrosesan dari kiri ke kanan. Tarik judul kartu
+atau pegangan di sebelah namanya, lalu lepas di garis biru untuk menyisipkan
+efek di posisi baru. Tahan kursor dekat tepi rack untuk menggulir saat drag.
+Gunakan bypass untuk membandingkan hasil.
 Perubahan parameter dan urutan dapat di-Undo/Redo dan disimpan dalam proyek.
 Project lama terbuka dengan rantai kosong sehingga suaranya tetap sama.
 

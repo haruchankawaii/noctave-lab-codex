@@ -2750,6 +2750,48 @@ mod tests {
     }
 
     #[test]
+    fn effect_rack_drag_inserts_on_drop_and_undo_restores_effect_ids() {
+        use crate::effects::{AudioEffect, EffectKind};
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.show_library = false;
+        ui.show_inspector = false;
+        ui.show_bottom_dock = true;
+        ui.bottom_height = 410.0;
+        ui.bottom_tab = BottomTab::Efek;
+        let track = ui.project.add_track(TrackKind::Audio);
+        ui.select_track(track);
+        let chain = [EffectKind::Gain, EffectKind::Delay, EffectKind::Reverb].map(AudioEffect::new);
+        let ids = chain.each_ref().map(|effect| effect.id);
+        ui.project.find_track_mut(track).unwrap().effects = chain.to_vec();
+        run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let title = |name| format!("{} {name}", crate::phosphor::regular::DOTS_SIX_VERTICAL);
+        let source = find_rendered_text(&frame, &title(EffectKind::Gain.name())).0.expect("gain card");
+        let end = find_rendered_text(&frame, &title("Reverb")).0.expect("reverb card")
+            + egui::vec2(160.0, 0.0);
+        let click = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(source)]);
+        run_frame_events(&ctx, &mut ui, &audio, vec![click(source, true)]);
+        let (preview, _) = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(end)]);
+        assert!(!preview.contains(&UiAction::ProjectChanged));
+        let (actions, _) = run_frame_events(&ctx, &mut ui, &audio, vec![click(end, false)]);
+        assert_eq!(actions.iter().filter(|a| **a == UiAction::ProjectChanged).count(), 1);
+        let order = |ui: &DawUi| ui.project.find_track(track).unwrap().effects.iter().map(|fx| fx.id).collect::<Vec<_>>();
+        assert_eq!(order(&ui), [ids[1], ids[2], ids[0]]);
+        assert!(ui.undo());
+        assert_eq!(order(&ui), ids);
+        assert!(!ui.can_undo());
+    }
+
+    #[test]
+    #[test]
     fn signature_tone_buttons_target_the_selected_audio_track() {
         let ctx = egui::Context::default();
         let mut ui = DawUi::new();

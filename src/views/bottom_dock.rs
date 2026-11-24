@@ -2903,6 +2903,47 @@ fn node_effects_mut(ui_state: &mut DawUi, node: MixerNode) -> Option<&mut Vec<Au
     }
 }
 
+#[derive(Clone, Copy)]
+struct FxRackDrag {
+    project: Uuid,
+    node: MixerNode,
+    effect: Uuid,
+}
+
+fn move_rack_effect(
+    ui_state: &mut DawUi,
+    node: MixerNode,
+    effect: Uuid,
+    before: Option<Uuid>,
+    actions: &mut Vec<UiAction>,
+) {
+    let Some(chain) = routing::effect_chain(&ui_state.project, node) else { return };
+    let Some(source) = chain.iter().position(|slot| slot.id == effect) else { return };
+    let boundary = if let Some(id) = before {
+        let Some(index) = chain.iter().position(|slot| slot.id == id) else { return };
+        index
+    } else {
+        chain.len()
+    };
+    let dest = boundary - usize::from(source < boundary);
+    if dest == source {
+        return;
+    }
+
+    ui_state.checkpoint();
+    if let Some(chain) = node_effects_mut(ui_state, node) {
+        let slot = chain.remove(source);
+        chain.insert(dest, slot);
+    }
+    if let MixerNode::Track(id) = node
+        && let Some(track) = ui_state.project.find_track_mut(id)
+    {
+        track.render_cache = None;
+    }
+    ui_state.project_changed();
+    actions.push(UiAction::ProjectChanged);
+}
+
 fn show_effect_tab(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
@@ -3104,7 +3145,8 @@ fn show_effect_tab(
     let total_fx = effects_snapshot.len();
     let mut updated_effects: Vec<AudioEffect> = Vec::new();
     let mut remove_ids: Vec<Uuid> = Vec::new();
-    let mut move_swap: Option<(usize, usize)> = None;
+    let project_id = ui_state.project.id;
+    let mut effect_move = None;
 
     let max_rack_h = ui.available_height().max(110.0);
     egui::ScrollArea::both()
@@ -3114,6 +3156,7 @@ fn show_effect_tab(
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
+                let mut cards = Vec::with_capacity(total_fx);
 
                 for (card_idx, mut effect) in effects_snapshot.into_iter().enumerate() {
                     let eff_id = effect.id;
@@ -3122,7 +3165,7 @@ fn show_effect_tab(
                     let card_w = 304.0_f32;
                     let mut eff_changed = false;
 
-                    egui::Frame::NONE
+                    let card = egui::Frame::NONE
                         .fill(theme::SURFACE_WHITE)
                         .stroke(Stroke::new(
                             if is_selected { 1.5_f32 } else { 1.0_f32 },
@@ -3154,7 +3197,11 @@ fn show_effect_tab(
                                     ));
                                     let title_resp = ui.add(
                                         egui::Label::new(theme::text_bold(
-                                            super::effect_short_name(&effect),
+                                            format!(
+                                                "{} {}",
+                                                phosphor::regular::DOTS_SIX_VERTICAL,
+                                                super::effect_short_name(&effect),
+                                            ),
                                             13.0,
                                             if effect.enabled {
                                                 theme::TEXT_PRIMARY
@@ -3162,10 +3209,16 @@ fn show_effect_tab(
                                                 theme::TEXT_MUTED
                                             },
                                         ))
-                                        .sense(Sense::click()),
-                                    );
-                                    if title_resp.clicked() {
+                                        .sense(Sense::click_and_drag()),
+                                    )
+                                    .on_hover_text("Drag to reorder this effect")
+                                    .on_hover_cursor(egui::CursorIcon::Grab);
+                                    let started = title_resp.drag_started_by(egui::PointerButton::Primary);
+                                    if title_resp.clicked() || started {
                                         ui_state.select_effect(node, eff_id);
+                                    }
+                                    if started {
+                                        title_resp.dnd_set_drag_payload(FxRackDrag { project: project_id, node, effect: eff_id });
                                     }
 
                                     let ll_track_id = match node {
@@ -3232,13 +3285,13 @@ fn show_effect_tab(
                                                 ui.separator();
                                             }
                                             if card_idx > 0 && ui.button("Move Left").clicked() {
-                                                move_swap = Some((card_idx, card_idx - 1));
+                                                effect_move = Some((eff_id, card_idx - 1));
                                                 ui.close();
                                             }
                                             if card_idx + 1 < total_fx
                                                 && ui.button("Move Right").clicked()
                                             {
-                                                move_swap = Some((card_idx, card_idx + 1));
+                                                effect_move = Some((eff_id, card_idx + 2));
                                                 ui.close();
                                             }
                                             if ui
@@ -3493,6 +3546,7 @@ fn show_effect_tab(
                             });
                         });
 
+                    cards.push((eff_id, card.response.rect));
                     if eff_changed {
                         updated_effects.push(effect);
                     }
@@ -3545,33 +3599,53 @@ fn show_effect_tab(
                 );
                 let drop_pop = ui.make_persistent_id(("dock_drop_fx", node));
                 fx_add_popup_menu(ui_state, &drop_resp, drop_pop, audio, actions, node);
+
+                let clip = ui.clip_rect();
+                let rack = clip.intersect(Rect::from_min_max(
+                    Pos2::new(clip.left(), drop_rect.top()),
+                    Pos2::new(clip.right(), ui.min_rect().bottom()),
+                ));
+                if let Some(payload) = egui::DragAndDrop::payload::<FxRackDrag>(ui.ctx())
+                    && payload.project == project_id
+                    && payload.node == node
+                    && rack.width() > 4.0
+                    && ui.rect_contains_pointer(rack)
+                    && let Some(pos) = ui.ctx().pointer_interact_pos()
+                {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    let boundary = cards.iter().position(|(_, rect)| pos.x < rect.center().x)
+                        .unwrap_or(cards.len());
+                    let x = cards.get(boundary).map_or(drop_rect.left(), |(_, rect)| rect.left()) - 6.0;
+                    let x = x.clamp(rack.left() + 2.0, rack.right() - 2.0);
+                    ui.painter().line_segment(
+                        [Pos2::new(x, rack.top() + 2.0), Pos2::new(x, rack.bottom() - 2.0)],
+                        Stroke::new(3.0_f32, ACCENT_BLUE),
+                    );
+                    if ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary)) {
+                        egui::DragAndDrop::take_payload::<FxRackDrag>(ui.ctx());
+                        effect_move = Some((payload.effect, boundary));
+                    } else {
+                        let edge = 28.0;
+                        let speed = ((rack.left() + edge - pos.x).max(0.0)
+                            - (pos.x - rack.right() + edge).max(0.0)) * 18.0;
+                        if speed != 0.0 {
+                            let dt = ui.input(|i| i.stable_dt.min(0.04));
+                            ui.scroll_with_delta_animation(
+                                Vec2::new(speed * dt, 0.0),
+                                egui::style::ScrollAnimation::none(),
+                            );
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
+                if let Some((source, slot)) = effect_move {
+                    move_rack_effect(ui_state, node, source, cards.get(slot).map(|(id, _)| *id), actions);
+                }
             });
         });
 
     for eff_id in remove_ids {
         super::remove_effect(ui_state, node, eff_id, actions);
-    }
-
-    if let Some((a, b)) = move_swap {
-        ui_state.checkpoint();
-        let swapped = if let Some(list) = node_effects_mut(ui_state, node) {
-            if a < list.len() && b < list.len() {
-                list.swap(a, b);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if swapped {
-            if let MixerNode::Track(id) = node
-                && let Some(t) = ui_state.project.find_track_mut(id) {
-                    t.render_cache = None;
-                }
-            ui_state.project_changed();
-            actions.push(UiAction::ProjectChanged);
-        }
     }
 
     if !updated_effects.is_empty() {
