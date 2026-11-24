@@ -10,10 +10,7 @@ pub struct ClipFade {
 
 impl ClipFade {
     pub fn new(start_seconds: f64, end_seconds: f64) -> Option<Self> {
-        (start_seconds.is_finite()
-            && end_seconds.is_finite()
-            && start_seconds >= 0.0
-            && end_seconds > start_seconds)
+        (start_seconds.is_finite() && end_seconds.is_finite() && end_seconds > start_seconds)
             .then_some(Self {
                 start_seconds,
                 end_seconds,

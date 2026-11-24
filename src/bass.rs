@@ -1587,6 +1587,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "humming-reference.wav".into(),
                 peaks: vec![0.4],

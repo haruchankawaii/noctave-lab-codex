@@ -286,6 +286,7 @@ mod tests {
                 locked: true,
                 source_clip: None,
                 audio_edit: Default::default(),
+                warp_source: None,
                 content: ClipContent::Audio {
                     path: "auto-mix-source.wav".into(),
                     peaks: Vec::new(),

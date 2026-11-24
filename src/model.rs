@@ -417,6 +417,8 @@ pub struct Clip {
     pub source_clip: Option<Uuid>,
     #[serde(default, skip_serializing_if = "crate::clip_audio::AudioClipEdit::is_default")]
     pub audio_edit: crate::clip_audio::AudioClipEdit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warp_source: Option<crate::audio_warp::WarpSource>,
     pub content: ClipContent,
 }
 
@@ -1642,6 +1644,10 @@ impl Project {
                         source_duration_seconds,
                     } => {
                         clip.audio_edit.validate()?;
+                        if let Some(source) = &clip.warp_source {
+                            source.validate()?;
+                            finite_positive(*source_duration_seconds, "Tempo-fit asset duration")?;
+                        }
                         if path.is_empty() {
                             return Err("Audio clip is missing its source path".into());
                         }
@@ -1654,8 +1660,8 @@ impl Project {
                         finite_nonnegative(*source_duration_seconds, "Audio source duration")?;
                     }
                     ClipContent::Midi { notes } => {
-                        if !clip.audio_edit.is_default() {
-                            return Err("Gain and fades require an audio clip".into());
+                        if !clip.audio_edit.is_default() || clip.warp_source.is_some() {
+                            return Err("Clip gain, fades and tempo fit require audio".into());
                         }
                         if track.kind != TrackKind::Midi {
                             return Err("MIDI clips must be placed on MIDI tracks".into());
@@ -1847,25 +1853,19 @@ impl Project {
             .map(|track| track.id)
             .collect();
         let result = (|| -> Result<(), String> {
-            for clip in portable.tracks.iter_mut().flat_map(|t| &mut t.clips) {
-                let ClipContent::Audio {
-                    path: audio_path, ..
-                } = &mut clip.content
-                else {
-                    continue;
-                };
+            let mut copy_source = |audio_path: &mut String| -> Result<(), String> {
                 let source = Self::resolve_audio_path(audio_path, &source_project_dir);
                 let source = fs::canonicalize(&source)
                     .map_err(|e| format!("Missing audio source {}: {e}", source.display()))?;
                 if let Some(relative) = copies.get(&source) {
                     *audio_path = relative.clone();
-                    continue;
+                    return Ok(());
                 }
                 if let Ok(relative) = source.strip_prefix(&destination_dir) {
                     let relative = slash_path(relative);
                     copies.insert(source, relative.clone());
                     *audio_path = relative;
-                    continue;
+                    return Ok(());
                 }
                 fs::create_dir_all(&assets_dir)
                     .map_err(|e| format!("Cannot create asset directory: {e}"))?;
@@ -1885,6 +1885,15 @@ impl Project {
                 let relative = format!("assets/audio/{file_name}");
                 copies.insert(source, relative.clone());
                 *audio_path = relative;
+                Ok(())
+            };
+            for clip in portable.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+                if let ClipContent::Audio { path, .. } = &mut clip.content {
+                    copy_source(path)?;
+                }
+                if let Some(source) = &mut clip.warp_source {
+                    copy_source(&mut source.path)?;
+                }
             }
             for track in &mut portable.tracks {
                 if !valid_caches.contains(&track.id) {
@@ -2153,6 +2162,7 @@ impl Project {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: relative,
                 peaks: wave.peaks(512),
@@ -2217,6 +2227,7 @@ impl Project {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: slash_path(&absolute),
                 peaks: wave.peaks(512),
@@ -2371,6 +2382,7 @@ impl Clip {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Midi { notes },
         }
     }
@@ -2567,6 +2579,7 @@ mod tests {
             source_offset_beats: 0.0,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             locked: false,
             content: ClipContent::Audio {
                 path: "original.wav".into(),
@@ -2800,6 +2813,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "reference.wav".into(),
                 peaks: vec![0.2],
@@ -3785,6 +3799,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: Vec::new(),
@@ -3825,6 +3840,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.2],
@@ -3877,6 +3893,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.2],
@@ -4007,6 +4024,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.1, 0.8],

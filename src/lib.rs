@@ -2,6 +2,7 @@ pub mod accompaniment;
 pub mod analysis;
 pub mod asio_audio;
 pub mod audio;
+pub mod audio_warp;
 pub mod automation;
 pub mod auto_mix;
 pub mod bass;

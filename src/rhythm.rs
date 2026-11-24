@@ -1758,6 +1758,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "raw-rhythm.wav".into(),
                 peaks: vec![],

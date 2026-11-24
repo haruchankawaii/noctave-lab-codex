@@ -1282,6 +1282,9 @@ fn show_audio_clip_editor(
             11.5,
             theme::TEXT_MUTED,
         ));
+        if ui.add_enabled(!clip.locked && !audio.recording && !ui_state.tempo_fit_pending, egui::Button::new("Fit to Tempo…")).clicked() {
+            super::open_tempo_fit(ui_state, &clip);
+        }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             if theme::outline_button(
                 ui,

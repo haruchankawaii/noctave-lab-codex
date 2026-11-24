@@ -581,6 +581,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: path.to_string_lossy().into_owned(),
                 peaks: vec![],

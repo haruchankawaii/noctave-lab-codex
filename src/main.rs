@@ -48,6 +48,7 @@ mod reference_app;
 mod rhythm_app;
 mod separation_app;
 mod transcription_app;
+mod warp_app;
 
 enum JobResult {
     Scan(plugins::PluginScanReport),
@@ -103,6 +104,11 @@ enum JobResult {
     ReferenceReady {
         request: Uuid,
         result: Result<noctave_lab::reference_audition::ReferenceAudition, String>,
+    },
+    TempoFitReady {
+        request: Uuid,
+        directory: PathBuf,
+        result: Result<noctave_lab::audio_warp::PreparedWarp, String>,
     },
     Freeze {
         session: Uuid,
@@ -488,6 +494,7 @@ struct App {
     last_snapshot_error: Option<String>,
     idea_preview: Option<IdeaPreviewSession>,
     reference_jobs: AnalysisJobs,
+    tempo_fit_jobs: AnalysisJobs,
     analysis_jobs: AnalysisJobs,
     harmony_jobs: AnalysisJobs,
     bass_jobs: AnalysisJobs,
@@ -726,6 +733,7 @@ impl App {
             last_snapshot_error: None,
             idea_preview: None,
             reference_jobs: AnalysisJobs::default(),
+            tempo_fit_jobs: AnalysisJobs::default(),
             analysis_jobs: AnalysisJobs::default(),
             harmony_jobs: AnalysisJobs::default(),
             bass_jobs: AnalysisJobs::default(),
@@ -3178,6 +3186,10 @@ impl App {
                     }
                 }
             }
+            UiAction::FitAudioTempo { clip, target_beats } => {
+                self.fit_audio_tempo(clip, target_beats);
+            }
+            UiAction::CancelAudioTempoFit => self.cancel_audio_tempo_fit(),
             UiAction::ExportStems | UiAction::ExportGeneratedParts => {
                 if self.mix_busy() || self.mix_jobs.pending() || self.master_jobs.pending() {
                     self.message = "Finish recording or the active render before exporting".into();
@@ -3987,6 +3999,7 @@ impl App {
                         source_offset_beats: 0.0,
                         source_clip: Some(source.id),
                         audio_edit: Default::default(),
+                        warp_source: None,
                         locked: false,
                         content: ClipContent::Midi {
                             notes: result.notes,
@@ -4526,6 +4539,9 @@ impl App {
                 JobResult::ReferenceReady { request, result } => {
                     self.finish_reference_comparison(request, result);
                 }
+                JobResult::TempoFitReady { request, directory, result } => {
+                    self.finish_audio_tempo_fit(request, &directory, result);
+                }
                 JobResult::Mix {
                     request,
                     project,
@@ -4935,6 +4951,9 @@ impl eframe::App for App {
         }
         if !self.ui.tuner_open && self.tuner_settings.enabled {
             self.set_tuner_settings(TunerSettings { enabled: false, ..self.tuner_settings });
+        }
+        if !self.ui.tempo_fit_pending {
+            self.tempo_fit_jobs.cancel();
         }
         if self.ui.reference_comparison.is_some_and(|comparison| {
             self.ui.assistant_modal != if comparison.for_master {
@@ -5687,6 +5706,7 @@ mod tests {
             last_snapshot_error: None,
             idea_preview: None,
             reference_jobs: AnalysisJobs::default(),
+            tempo_fit_jobs: AnalysisJobs::default(),
             analysis_jobs: AnalysisJobs::default(),
             harmony_jobs: AnalysisJobs::default(),
             bass_jobs: AnalysisJobs::default(),
@@ -6934,6 +6954,7 @@ mod tests {
                 source_offset_beats: 0.0,
                 source_clip: None,
                 audio_edit: Default::default(),
+                warp_source: None,
                 locked: false,
                 content: ClipContent::Audio {
                     path: app

@@ -7151,12 +7151,12 @@ pub fn protect_render_destination(
             }
         }
         for clip in project.tracks.iter().flat_map(|t| &t.clips) {
-            if let ClipContent::Audio { path, .. } = &clip.content {
-                let source = if Path::new(path).is_absolute() {
-                    PathBuf::from(path)
-                } else {
-                    directory.join(path)
-                };
+            let active = match &clip.content {
+                ClipContent::Audio { path, .. } => Some(path),
+                ClipContent::Midi { .. } => None,
+            };
+            for path in active.into_iter().chain(clip.warp_source.iter().map(|source| &source.path)) {
+                let source = Project::resolve_audio_path(path, directory);
                 if source.canonicalize().ok().as_ref() == Some(&dest) {
                     return Err(
                         "Export cannot overwrite a source recording; choose a different file"

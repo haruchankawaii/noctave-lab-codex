@@ -478,6 +478,8 @@ pub enum UiAction {
     ClearReferenceTrack { for_master: bool },
     CompareReference { for_master: bool },
     StopReferenceComparison,
+    FitAudioTempo { clip: Uuid, target_beats: f64 },
+    CancelAudioTempoFit,
     AnalyzeMaster,
     GenerateAutoMaster,
     CancelMaster,
@@ -754,6 +756,12 @@ pub enum GuitarToneAction {
     Delete(Uuid),
 }
 
+#[derive(Clone, Copy)]
+pub struct TempoFitDialog {
+    pub clip: Uuid,
+    pub target_beats: f64,
+}
+
 pub struct DawUi {
     pub project: Project,
     pub project_path: Option<PathBuf>,
@@ -885,6 +893,9 @@ pub struct DawUi {
     pub reference_comparison: Option<ReferenceComparison>,
     pub saved_guitar_tones: Vec<(Uuid, String)>,
     pub favorite_guitar_tone: Option<Uuid>,
+    pub tempo_fit_dialog: Option<TempoFitDialog>,
+    pub tempo_fit_pending: bool,
+    pub tempo_fit_message: String,
 
     pub show_tempo_lane: bool,
     pub clip_clipboard: Option<crate::model::Clip>,
@@ -1022,6 +1033,9 @@ impl DawUi {
             reference_comparison: None,
             saved_guitar_tones: Vec::new(),
             favorite_guitar_tone: None,
+            tempo_fit_dialog: None,
+            tempo_fit_pending: false,
+            tempo_fit_message: String::new(),
             show_tempo_lane: true,
             clip_clipboard: None,
             note_clipboard: Vec::new(),
@@ -1070,6 +1084,9 @@ impl DawUi {
         self.reference_pending_flag = false;
         self.reference_message_text.clear();
         self.reference_comparison = None;
+        self.tempo_fit_dialog = None;
+        self.tempo_fit_pending = false;
+        self.tempo_fit_message.clear();
     }
 
     pub fn invalidate_freeze_badges(&mut self) {

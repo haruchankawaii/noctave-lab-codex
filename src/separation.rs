@@ -1391,6 +1391,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "long-source.wav".into(),
                 peaks: Vec::new(),
@@ -1497,6 +1498,7 @@ mod tests {
                     locked: false,
                     source_clip: None,
                     audio_edit: Default::default(),
+                    warp_source: None,
                     content: ClipContent::Audio {
                         path: name,
                         peaks: Vec::new(),

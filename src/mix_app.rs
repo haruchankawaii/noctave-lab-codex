@@ -50,6 +50,7 @@ impl App {
             || self.auto_mix_jobs.pending()
             || self.master_jobs.pending()
             || self.rhythm_jobs.pending()
+            || self.tempo_fit_jobs.pending()
             || self.export_running
             || !self.freezing.is_empty()
             || self.cache_runtime.locked()
@@ -490,6 +491,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "mix-source.wav".into(),
                 peaks: Vec::new(),

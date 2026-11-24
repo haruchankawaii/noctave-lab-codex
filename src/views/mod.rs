@@ -683,6 +683,14 @@ fn delete_selected_notes_or_clip(ui_state: &mut DawUi, actions: &mut Vec<UiActio
     }
 }
 
+fn open_tempo_fit(ui_state: &mut DawUi, clip: &crate::model::Clip) {
+    if !ui_state.tempo_fit_pending {
+        let target_beats = ui_state.project.loop_region.map_or(clip.length_beats, |[start, end]| end - start);
+        ui_state.tempo_fit_dialog = Some(crate::ui::TempoFitDialog { clip: clip.id, target_beats });
+        ui_state.tempo_fit_message.clear();
+    }
+}
+
 fn crossfade_clip(ui_state: &mut DawUi, clip_id: Uuid, actions: &mut Vec<UiAction>) {
     let mut candidate = ui_state.project.clone();
     if candidate.crossfade_audio_clip(clip_id).is_ok() {
@@ -1649,6 +1657,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Midi {
                 notes: vec![Note {
                     pitch: 60,
@@ -1760,6 +1769,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "take.wav".into(),
                 peaks: vec![0.1, 0.5, 0.3, 0.7],
@@ -1856,6 +1866,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "hum.wav".into(),
                 peaks: vec![0.2, 0.6, 0.3],
@@ -1953,6 +1964,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "drums.wav".into(),
                 peaks: vec![0.4, 0.8, 0.2, 0.6],

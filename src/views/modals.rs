@@ -31,6 +31,9 @@ pub fn show(
     if ui_state.tuner_open {
         show_tuner_modal(ui_state, ctx, audio, actions);
     }
+    if let Some(draft) = ui_state.tempo_fit_dialog {
+        show_tempo_fit_modal(ui_state, ctx, audio, actions, draft);
+    }
     if ui_state.chord_map.open {
         show_chord_map_modal(ui_state, ctx, audio, actions);
     }
@@ -409,6 +412,69 @@ fn show_audio_settings_modal(
     ui_state.audio_settings_open = open;
 }
 
+fn show_tempo_fit_modal(
+    ui_state: &mut DawUi,
+    ctx: &egui::Context,
+    audio: &AudioView,
+    actions: &mut Vec<UiAction>,
+    mut draft: crate::ui::TempoFitDialog,
+) {
+    let mut open = true;
+    let clip = ui_state.project.find_clip(draft.clip);
+    let pending = ui_state.tempo_fit_pending;
+    egui::Window::new("Fit Audio to Tempo")
+        .open(&mut open)
+        .resizable(false)
+        .default_width(330.0)
+        .frame(theme::main_card_frame().inner_margin(Margin::same(16)))
+        .show(ctx, |ui| {
+            let Some(clip) = clip else {
+                ui.label("Select a clip in the arrangement.");
+                return;
+            };
+            ui.label(format!("{} · {:.2} beats", clip.name, clip.length_beats));
+            ui.add_enabled_ui(!pending, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Target length");
+                    ui.add(egui::DragValue::new(&mut draft.target_beats)
+                        .range(0.01..=10_000.0).speed(0.1).max_decimals(4).suffix(" beats"));
+                    if let Some([start, end]) = ui_state.project.loop_region
+                        && ui.button("Use loop length").clicked()
+                    {
+                        draft.target_beats = end - start;
+                    }
+                });
+            });
+            let error = crate::audio_warp::WarpRequest::new(&ui_state.project, draft.clip, draft.target_beats).err();
+            if pending {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.label("Fitting audio…");
+                    if ui.button("Cancel").clicked() {
+                        actions.push(UiAction::CancelAudioTempoFit);
+                    }
+                });
+            } else {
+                if let Some(error) = &error {
+                    ui.label(error);
+                }
+                if ui.add_enabled(
+                    error.is_none() && !audio.recording && (draft.target_beats - clip.length_beats).abs() > 1e-6,
+                    egui::Button::new("Fit and keep pitch"),
+                ).clicked() {
+                    actions.push(UiAction::FitAudioTempo { clip: draft.clip, target_beats: draft.target_beats });
+                }
+            }
+            if !ui_state.tempo_fit_message.is_empty() {
+                ui.label(&ui_state.tempo_fit_message);
+            }
+        });
+    ui_state.tempo_fit_dialog = open.then_some(draft);
+    if !open && pending {
+        actions.push(UiAction::CancelAudioTempoFit);
+    }
+}
+
 fn show_tuner_modal(
     ui_state: &mut DawUi,
     ctx: &egui::Context,
@@ -755,6 +821,7 @@ fn show_chord_map_modal(
                                     locked: false,
                                     source_clip: None,
                                     audio_edit: Default::default(),
+                                    warp_source: None,
                                     content: ClipContent::Midi { notes },
                                 });
                                 ui_state.selected_clip = Some(cid_clip);

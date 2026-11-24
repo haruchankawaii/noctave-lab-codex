@@ -2599,6 +2599,7 @@ mod tests {
             locked: false,
             source_clip: None,
             audio_edit: Default::default(),
+            warp_source: None,
             content: ClipContent::Audio {
                 path: "immutable.wav".into(),
                 peaks: vec![0.5],

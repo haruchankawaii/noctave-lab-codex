@@ -265,7 +265,13 @@ integral and its inverse, so seeks, loops and exports use the same timing.
 
 Tempo edits through `set_bpm` and `set_tempo_map` preserve WAV duration and trimmed source position
 in seconds. Audio clip starts and MIDI notes remain attached to the beat grid.
-Audio therefore plays at its recorded speed; tempo edits do not time-stretch it.
+Audio plays at its source speed by default. To adapt a WAV to a new tempo,
+right-click it and choose **Fit Audio to Tempo**, set a target length in beats,
+and click **Fit and keep pitch**. This uses waveform-similarity overlap-add on
+the visible source range and writes a derived WAV. The start position stays on
+the beat grid. Time fitting supports 0.5× to 2× the original duration, from 40 ms
+to two minutes. The source link supports repeated fits from the original
+material and portable Save As. Undo restores the previous clip.
 For audio, `source_offset_beats` encodes source seconds at the base `bpm`, not
 the local automated BPM. Trims and splits use elapsed musical time to advance
 the source offset; moves and pastes preserve the visible duration in seconds.

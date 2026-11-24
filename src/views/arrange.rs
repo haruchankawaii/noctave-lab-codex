@@ -2759,6 +2759,10 @@ fn clip_context_menu(
         }
         if is_audio {
             ui.separator();
+            if ui.add_enabled(!is_locked && !ui_state.tempo_fit_pending, egui::Button::new("Fit Audio to Tempo...")).clicked() {
+                super::open_tempo_fit(ui_state, clip);
+                ui.close();
+            }
             if ui.add_enabled(ui_state.project.audio_crossfade_previous(cid).is_some(), egui::Button::new("Crossfade with Previous Clip"))
                 .on_disabled_hover_text("Overlap two unlocked audio clips on this track")
                 .clicked()
