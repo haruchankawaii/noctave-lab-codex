@@ -541,7 +541,7 @@ pub fn draw_reverb_waveform_params(
     ui: &mut Ui,
     width: f32,
     height: f32,
-    size: f32,
+    decay_seconds: f32,
     damping: f32,
     predelay_ms: f32,
     mix: f32,
@@ -562,7 +562,7 @@ pub fn draw_reverb_waveform_params(
     let step = inner.width() / bar_count as f32;
     let cy = inner.center().y;
     let gap_frac = (predelay_ms / 180.0).clamp(0.03, 0.22);
-    let decay_rate = 4.6 - size.clamp(0.0, 1.0) * 3.0;
+    let decay_rate = 6.0 / decay_seconds.clamp(0.2, 12.0).sqrt();
     let gain_scale = 0.4 + mix.clamp(0.0, 1.0) * 0.6;
 
     for i in 0..bar_count {

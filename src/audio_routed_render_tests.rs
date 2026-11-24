@@ -225,6 +225,7 @@ fn nested_bus_delay_tails_reach_master_and_terminal_analysis_capture() {
             time_ms: 1_500.0,
             feedback: 0.0,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         }));
     project
         .routing
@@ -235,6 +236,7 @@ fn nested_bus_delay_tails_reach_master_and_terminal_analysis_capture() {
             time_ms: 1_000.0,
             feedback: 0.0,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         }));
     let mut renderer = Renderer::new(project.clone(), directory.path(), 8_000).unwrap();
     assert!(effect_render_tail_frames(&renderer) >= 20_000);
@@ -307,6 +309,7 @@ fn bus_fader_pan_update_preserves_a_pending_native_delay_tail_and_transport() {
             time_ms: 50.0,
             feedback: 0.0,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         }));
     let mut renderer = Renderer::new(project.clone(), directory.path(), 8_000).unwrap();
     renderer.play();
@@ -403,6 +406,7 @@ fn freeze_remains_before_routing_and_nested_bus_fx_are_applied_once_on_playback(
             time_ms: 10.0,
             feedback: 0.2,
             mix: 0.35,
+            repeats_low_pass_hz: None,
         }));
     project
         .routing

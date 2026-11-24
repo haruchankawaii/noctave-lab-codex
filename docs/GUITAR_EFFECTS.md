@@ -55,9 +55,9 @@ Pemanggilan tone mengganti rack insert pada track terpilih. Satu **Undo** mengem
 
 ## Preset gitar
 
-Bank native berisi 59 preset original. Empat efek gitar nonlinear mempertahankan
-enam preset sebelumnya; Distortion menambah Glass Wall. Guitar Focus dan
-Guitar Denoise dan Pitch Shift masing-masing mempunyai enam starting point:
+Bank efek bawaan berisi 76 preset. Distortion punya sembilan pilihan, termasuk
+Glass Wall, Parallel Crunch, dan Tight Attack. Guitar Focus punya tujuh pilihan.
+Guitar Denoise dan Pitch Shift masing-masing punya enam preset.
 
 - **Pitch Shift:** Clear Octave (−12), Drop Tune (−2), Baritone (−5),
   Sub Octave (−24), Shoegaze Fifth (−7) dan Octave Layer (−12 dengan Mix 50%).
@@ -256,6 +256,32 @@ Pendekatan peak-region didasarkan pada prinsip yang dijelaskan oleh
 [Signalsmith Audio](https://signalsmith-audio.com/writing/2023/stretch-design/)
 dan [Laroche/Dolson](https://www.ece.uvic.ca/~peterd/48409/Dobson1999.pdf).
 Implementasi Rust di sini bersifat mandiri, bukan bundel library tersebut.
+
+## Preset untuk petikan dan lapisan gitar
+
+| Efek | Preset | Karakter |
+| --- | --- | --- |
+| Reverb | Bright Arpeggio Hall | Hall terang dengan predelay 48 ms dan decay nominal 3,4 detik. |
+| Reverb | Long Bloom | Lapisan shoegaze dengan predelay 62 ms, damping lebih kuat, dan decay nominal 9 detik. |
+| Guitar Focus | Pick Detail | Merapikan low-mid dan mengangkat definisi pick sambil menjaga dinamika gitar clean. |
+| Distortion | Parallel Crunch | Crunch menengah yang menyisakan serangan dari sinyal clean. |
+| Distortion | Tight Attack | Low end lebih rapat sebelum clipping untuk ritme modern metal. |
+| Delay | Soft Repeats | Pengulangan 370 ms yang makin gelap pada setiap putaran. |
+| Delay | Short Studio Echo | Slap 105 ms dengan feedback rendah untuk gitar clean. |
+| Chorus | Slow Double | Ayunan stereo pelan dengan modulasi pitch ringan. |
+
+**Decay** mengatur waktu nominal ekor reverb turun 60 dB. **Link to Room**
+mengembalikan decay sesuai ukuran ruang. Predelay memberi jeda sebelum reverb
+terdengar, sehingga awal petikan bisa terbaca. Damping membantu mengendalikan
+frekuensi tinggi di sepanjang ekor. [FabFilter Pro-R 2](https://www.fabfilter.com/help/pro-r/using/maincontrols) · [Valhalla DSP](https://valhalladsp.com/2011/05/18/valhallaroom-the-late-controls/)
+
+Pada Delay, **Filter repeats** mengatur low-pass untuk gema dan loop feedback.
+Cutoff lebih rendah membuat gema lebih gelap. Pilihan rate, depth, dan mix di
+Chorus menentukan kecepatan, kedalaman, dan porsi modulasi. [Strymon Brigadier](https://www.strymon.net/manuals/Brigadier_UserManual.pdf) · [Strymon Ola](https://www.strymon.net/manuals/Ola_UserManual.pdf)
+
+Untuk drive, kedua preset memakai jumlah clipping dan pembentukan low end yang
+berbeda. Pilih **Parallel Crunch** untuk akor dengan sebagian petikan clean,
+atau **Tight Attack** untuk ritme high gain. [Panduan drive BOSS](https://articles.boss.info/whats-the-difference-between-a-ds-1-sd-1-and-bd-2/)
 
 ## Susunan yang bisa dicoba
 

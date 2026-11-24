@@ -3,7 +3,9 @@
 //! EQ coefficients follow the RBJ Audio EQ Cookbook published by W3C:
 //! https://www.w3.org/TR/audio-eq-cookbook/. The limiter supports both
 //! sample-peak bounding and 4x oversampled intersample true-peak limiting.
-use crate::effects::{AudioEffect, CabType, EffectSettings, EqBand, EqFilter, MAX_EFFECTS};
+use crate::effects::{
+    AudioEffect, CabType, EffectSettings, EqBand, EqFilter, MAX_EFFECTS, reverb_room_decay_seconds,
+};
 use std::f64::consts::TAU;
 use uuid::Uuid;
 
@@ -229,17 +231,19 @@ impl Processor {
                     size,
                     damping,
                     predelay_ms,
+                    decay_seconds,
                 },
-            ) => reverb.update(*mix, *size, *damping, *predelay_ms, rate),
+            ) => reverb.update(*mix, *size, *damping, *predelay_ms, *decay_seconds, rate),
             (
                 Self::Delay(delay),
                 EffectSettings::Delay {
                     time_ms,
                     feedback,
                     mix,
+                    repeats_low_pass_hz,
                 },
             ) => {
-                delay.update(*time_ms, *feedback, *mix, rate);
+                delay.update(*time_ms, *feedback, *mix, *repeats_low_pass_hz, rate);
             }
             (
                 Self::Chorus(chorus),
@@ -342,10 +346,7 @@ impl Processor {
             Self::GuitarAmpCab(processor) => processor.reset(),
             Self::Eq(processor) => processor.reset(),
             Self::Reverb(processor) => processor.reset(),
-            Self::Delay(processor) => {
-                processor.line.reset();
-                processor.mix.reset();
-            }
+            Self::Delay(processor) => processor.reset(),
             Self::Chorus(processor) => {
                 processor.line.reset();
                 processor.phase = 0.0;
@@ -379,17 +380,7 @@ impl Processor {
             | Self::Overdrive(processor)
             | Self::Fuzz(processor)
             | Self::SuperThin(processor) => processor.tail_seconds(rate),
-            Self::Delay(delay) if delay.mix.audible() => {
-                let repeats = if delay.feedback > 0.0 {
-                    (-80.0_f64 / 20.0 * 10.0_f64.ln() / (delay.feedback as f64).ln())
-                        .ceil()
-                        .max(1.0)
-                        + 1.0
-                } else {
-                    1.0
-                };
-                delay.frames as f64 / rate as f64 * repeats
-            }
+            Self::Delay(delay) if delay.mix.audible() => delay.tail_seconds(rate),
             Self::Reverb(reverb) if reverb.mix.audible() => {
                 reverb.predelay as f64 / rate as f64
                     + reverb.decay_seconds * (80.0 / 60.0)
@@ -727,6 +718,8 @@ struct Delay {
     frames: f32,
     feedback: f32,
     mix: SmoothedValue,
+    repeats_pole: f32,
+    filtered_repeat: [f32; 2],
 }
 
 impl Delay {
@@ -736,17 +729,42 @@ impl Delay {
             frames: 1.0,
             feedback: 0.0,
             mix: SmoothedValue::new(rate),
+            repeats_pole: 0.0,
+            filtered_repeat: [0.0; 2],
         }
     }
-    fn update(&mut self, time_ms: f32, feedback: f32, mix: f32, rate: u32) {
+    fn update(
+        &mut self,
+        time_ms: f32,
+        feedback: f32,
+        mix: f32,
+        repeats_low_pass_hz: Option<f32>,
+        rate: u32,
+    ) {
         self.frames = (clamp(time_ms, 1.0, 2000.0, 300.0) * 0.001 * rate as f32).max(1.0);
         self.feedback = clamp(feedback, 0.0, 0.95, 0.35);
         self.mix.set(clamp(mix, 0.0, 1.0, 0.25));
+        self.repeats_pole = repeats_low_pass_hz.map_or(0.0, |hz| {
+            let hz = clamp(hz, 500.0, 16000.0, 4000.0).min(rate as f32 * 0.45);
+            // Place the digital one-pole filter's -3 dB point at hz.
+            let theta = std::f32::consts::TAU * hz / rate as f32;
+            let k = 2.0 - theta.cos();
+            (k + (k * k - 1.0).sqrt()).recip()
+        });
+        if self.repeats_pole == 0.0 {
+            self.filtered_repeat = [0.0; 2];
+        }
     }
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         for frame in frames {
             let input = frame.map(clean);
-            let wet: [f32; 2] = std::array::from_fn(|channel| self.line.read(self.frames, channel));
+            let mut wet: [f32; 2] = std::array::from_fn(|channel| self.line.read(self.frames, channel));
+            if self.repeats_pole > 0.0 {
+                for (tap, filtered) in wet.iter_mut().zip(&mut self.filtered_repeat) {
+                    *filtered = state(*tap * (1.0 - self.repeats_pole) + *filtered * self.repeats_pole);
+                    *tap = *filtered;
+                }
+            }
             self.line.push(std::array::from_fn(|channel| {
                 clean(input[channel] + wet[channel] * self.feedback)
             }));
@@ -757,6 +775,24 @@ impl Delay {
                 });
             }
         }
+    }
+
+    fn reset(&mut self) {
+        self.line.reset();
+        self.mix.reset();
+        self.filtered_repeat = [0.0; 2];
+    }
+
+    fn tail_seconds(&self, rate: u32) -> f64 {
+        let frames_to_threshold = |pole: f32| {
+            if pole > 0.0 {
+                (1e-4_f64.ln() / f64::from(pole).ln()).ceil()
+            } else {
+                0.0
+            }
+        };
+        let repeats = frames_to_threshold(self.feedback) + 1.0;
+        (f64::from(self.frames) + frames_to_threshold(self.repeats_pole)) * repeats / f64::from(rate)
     }
 }
 
@@ -913,12 +949,22 @@ impl Reverb {
             mix: SmoothedValue::new(rate),
         }
     }
-    fn update(&mut self, mix: f32, size: f32, damping: f32, predelay_ms: f32, rate: u32) {
+    fn update(
+        &mut self,
+        mix: f32,
+        size: f32,
+        damping: f32,
+        predelay_ms: f32,
+        decay_seconds: Option<f32>,
+        rate: u32,
+    ) {
         self.mix.set(clamp(mix, 0.0, 1.0, 0.25));
         let size = clamp(size, 0.0, 1.0, 0.5);
         let damping = clamp(damping, 0.0, 1.0, 0.5);
         self.predelay = clamp(predelay_ms, 0.0, 200.0, 15.0) * 0.001 * rate as f32;
-        self.decay_seconds = 0.4 + size as f64 * 5.6;
+        self.decay_seconds = decay_seconds
+            .map(|seconds| f64::from(clamp(seconds, 0.2, 12.0, 3.2)))
+            .unwrap_or_else(|| reverb_room_decay_seconds(size));
         for comb in self.combs.iter_mut().flatten() {
             comb.configure(size, damping, self.decay_seconds, rate);
         }
@@ -2455,6 +2501,7 @@ mod tests {
             time_ms: 10.0,
             feedback: 0.5,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         });
         let mut chain = chain(&[delay], 48_000);
         let mut frames = vec![[0.0; 2]; 2000];
@@ -2469,11 +2516,47 @@ mod tests {
     }
 
     #[test]
+    fn delay_filter_darkens_repeats_without_changing_the_direct_signal() {
+        let effect = effect(EffectSettings::Delay {
+            time_ms: 100.0,
+            feedback: 0.55,
+            mix: 0.5,
+            repeats_low_pass_hz: Some(2200.0),
+        });
+        let chain_response = |hz: f64| {
+            let mut chain = chain(std::slice::from_ref(&effect), 48_000);
+            let source: Vec<_> = (0..2400)
+                .map(|i| (TAU * hz * f64::from(i) / 48_000.0).cos() as f32)
+                .collect();
+            let mut frames = vec![[0.0; 2]; 17_000];
+            for (frame, &sample) in frames.iter_mut().zip(&source) {
+                frame[0] = sample;
+            }
+            chain.process(&mut frames);
+            assert!(frames.iter().all(|frame| frame[1] == 0.0));
+            assert!(source.iter().enumerate().all(|(i, &sample)| {
+                (frames[i][0] - 0.5 * sample).abs() < 1e-6
+            }));
+            [4800, 9600, 14_400].map(|start| {
+                frames[(start + 480)..(start + 1920)]
+                    .iter()
+                    .map(|frame| f64::from(frame[0]).powi(2))
+                    .sum::<f64>()
+            })
+        };
+        let bass = chain_response(400.0);
+        let treble = chain_response(8000.0);
+        assert!(bass[0] > 100.0 && treble[0] < bass[0] * 0.15);
+        assert!(treble[2] / bass[2] < treble[0] / bass[0] * 0.06);
+    }
+
+    #[test]
     fn fractional_delay_interpolates_between_adjacent_frames() {
         let delay = effect(EffectSettings::Delay {
             time_ms: 3.5,
             feedback: 0.0,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         });
         let mut chain = chain(&[delay], 1000);
         let mut frames = [[0.0; 2]; 16];
@@ -2527,6 +2610,7 @@ mod tests {
             size: 0.3,
             damping: 0.2,
             predelay_ms: 20.0,
+            decay_seconds: None,
         });
         let mut chain = chain(&[reverb], 48_000);
         let mut frames = vec![[0.0; 2]; 48_000 * 4];
@@ -2557,6 +2641,37 @@ mod tests {
                 .all(|frame| frame.iter().all(|sample| sample.is_finite()))
         );
         assert!(chain.tail_seconds() > 2.0 && chain.tail_seconds() < 5.0);
+    }
+
+    #[test]
+    fn reverb_independent_decay_extends_the_tail_at_the_same_room_size() {
+        let response = |decay_seconds| {
+            let reverb = effect(EffectSettings::Reverb {
+                mix: 1.0,
+                size: 0.82,
+                damping: 0.55,
+                predelay_ms: 62.0,
+                decay_seconds,
+            });
+            let mut chain = chain(&[reverb], 48_000);
+            let mut frames = vec![[0.0; 2]; 48_000 * 9];
+            frames[0] = [1.0; 2];
+            for block in frames.chunks_mut(1024) {
+                chain.process(block);
+            }
+            let first_wet = frames.iter().position(|frame| *frame != [0.0; 2]);
+            let late_energy = frames[48_000 * 6..48_000 * 7]
+                .iter()
+                .map(|frame| f64::from(frame[0]).powi(2))
+                .sum::<f64>();
+            (first_wet, late_energy, chain.tail_seconds())
+        };
+        let (first, room_tail, room_duration) = response(None);
+        let (first_long, long_tail, long_duration) = response(Some(9.0));
+        assert_eq!(first, first_long);
+        assert!(first.unwrap() >= 2976);
+        assert!(long_tail > room_tail * 100.0, "{long_tail} vs {room_tail}");
+        assert!(long_duration > 12.0 && room_duration < 7.5);
     }
 
     #[test]
@@ -2765,6 +2880,7 @@ mod tests {
             time_ms: 10.0,
             feedback: 0.5,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         });
         let gain = AudioEffect::new(EffectKind::Gain);
         let mut chain = chain(&[delay.clone(), gain.clone()], 48_000);
@@ -2790,6 +2906,7 @@ mod tests {
             time_ms: 10.0,
             feedback: 0.7,
             mix: 0.5,
+            repeats_low_pass_hz: None,
         };
         chain.update(&[gain, delay]);
         let Processor::Delay(processor) = &chain.processors[1].processor else {
@@ -2832,11 +2949,13 @@ mod tests {
                 size: 0.2,
                 damping: 0.4,
                 predelay_ms: 3.0,
+                decay_seconds: None,
             }),
             effect(EffectSettings::Delay {
                 time_ms: 8.5,
                 feedback: 0.7,
                 mix: 0.2,
+                repeats_low_pass_hz: None,
             }),
             effect(EffectSettings::Chorus {
                 rate_hz: 2.0,
@@ -2907,11 +3026,13 @@ mod tests {
                 size: f32::INFINITY,
                 damping: -99.0,
                 predelay_ms: f32::NEG_INFINITY,
+                decay_seconds: Some(f32::NAN),
             }),
             effect(EffectSettings::Delay {
                 time_ms: f32::NAN,
                 feedback: 2.0,
                 mix: f32::INFINITY,
+                repeats_low_pass_hz: Some(f32::NEG_INFINITY),
             }),
             effect(EffectSettings::Chorus {
                 rate_hz: -10.0,
@@ -2969,11 +3090,13 @@ mod tests {
                 time_ms: 10.0,
                 feedback: 0.0,
                 mix: 1.0,
+                repeats_low_pass_hz: None,
             }),
             effect(EffectSettings::Delay {
                 time_ms: 20.0,
                 feedback: 0.0,
                 mix: 1.0,
+                repeats_low_pass_hz: None,
             }),
         ];
         let mut chain = chain(&effects, 48_000);

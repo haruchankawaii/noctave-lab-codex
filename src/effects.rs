@@ -189,11 +189,15 @@ pub enum EffectSettings {
         size: f32,
         damping: f32,
         predelay_ms: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decay_seconds: Option<f32>,
     },
     Delay {
         time_ms: f32,
         feedback: f32,
         mix: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repeats_low_pass_hz: Option<f32>,
     },
     Chorus {
         rate_hz: f32,
@@ -297,6 +301,10 @@ pub enum EffectSettings {
         mix: f32,
     },
 }
+pub(crate) fn reverb_room_decay_seconds(size: f32) -> f64 {
+    0.4 + f64::from(size) * 5.6
+}
+
 impl EffectSettings {
     pub fn presets(kind: EffectKind) -> Vec<EffectPreset> {
         presets::factory(kind)
@@ -401,11 +409,13 @@ impl EffectSettings {
                 size: 0.5,
                 damping: 0.5,
                 predelay_ms: 15.0,
+                decay_seconds: None,
             },
             EffectKind::Delay => Self::Delay {
                 time_ms: 300.0,
                 feedback: 0.35,
                 mix: 0.25,
+                repeats_low_pass_hz: None,
             },
             EffectKind::Chorus => Self::Chorus {
                 rate_hz: 0.7,
@@ -529,18 +539,24 @@ impl EffectSettings {
                 size,
                 damping,
                 predelay_ms,
+                decay_seconds,
             } => {
                 range(*mix, 0.0, 1.0)
                     && range(*size, 0.0, 1.0)
                     && range(*damping, 0.0, 1.0)
                     && range(*predelay_ms, 0.0, 200.0)
+                    && decay_seconds.is_none_or(|value| range(value, 0.2, 12.0))
             }
             Self::Delay {
                 time_ms,
                 feedback,
                 mix,
+                repeats_low_pass_hz,
             } => {
-                range(*time_ms, 1.0, 2000.0) && range(*feedback, 0.0, 0.95) && range(*mix, 0.0, 1.0)
+                range(*time_ms, 1.0, 2000.0)
+                    && range(*feedback, 0.0, 0.95)
+                    && range(*mix, 0.0, 1.0)
+                    && repeats_low_pass_hz.is_none_or(|value| range(value, 500.0, 16000.0))
             }
             Self::Chorus {
                 rate_hz,

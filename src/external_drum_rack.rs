@@ -778,6 +778,7 @@ fn preset_settings(note: u8, preset: PadPreset) -> (f32, f32, Vec<AudioEffect>) 
             },
             damping: 0.6,
             predelay_ms: 18.0,
+            decay_seconds: None,
         }));
     }
     effects.push(effect(EffectSettings::Limiter {

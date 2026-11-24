@@ -873,6 +873,7 @@ mod tests {
             time_ms: 10.0,
             feedback: 0.5,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         };
         let gain = AudioEffect::new(EffectKind::Gain);
         let mut rack = AudioRack::new(48_000);

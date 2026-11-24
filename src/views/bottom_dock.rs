@@ -3854,6 +3854,7 @@ fn show_native_effect_editor(
             size,
             damping,
             predelay_ms,
+            decay_seconds,
         } => {
             let rv_presets = EffectSettings::presets(EffectKind::Reverb);
             let active_preset = rv_presets
@@ -3864,11 +3865,13 @@ fn show_native_effect_editor(
                         size: ps,
                         damping: pd,
                         predelay_ms: pp,
+                        decay_seconds: pt,
                     } => {
                         (pm - *mix).abs() < 0.015
                             && (ps - *size).abs() < 0.015
                             && (pd - *damping).abs() < 0.015
                             && (pp - *predelay_ms).abs() < 1.5
+                            && pt == *decay_seconds
                     }
                     _ => false,
                 })
@@ -3884,22 +3887,26 @@ fn show_native_effect_editor(
                             size: ps,
                             damping: pd,
                             predelay_ms: pp,
+                            decay_seconds: pt,
                         } = pr.settings
                             && ui.selectable_label(active_preset == pr.name, pr.name).clicked() {
                                 *mix = pm;
                                 *size = ps;
                                 *damping = pd;
                                 *predelay_ms = pp;
+                                *decay_seconds = pt;
                                 changed = true;
                             }
                     }
                 });
+            let room_decay = crate::effects::reverb_room_decay_seconds(*size) as f32;
+            let mut decay = decay_seconds.unwrap_or(room_decay);
             ui.add_space(6.0);
             widgets::draw_reverb_waveform_params(
                 ui,
                 inner_w,
                 58.0,
-                *size,
+                decay,
                 *damping,
                 *predelay_ms,
                 *mix,
@@ -3912,6 +3919,21 @@ fn show_native_effect_editor(
                 changed |= widgets::knob_f32(ui, ui.id().with(("rv_sz", eff_id)), k_w, "Room", size, 0.0, 1.0, 0.5, 13.0, |v| format!("{:.0}%", v * 100.0));
                 changed |= widgets::knob_f32(ui, ui.id().with(("rv_dmp", eff_id)), k_w, "Damp", damping, 0.0, 1.0, 0.4, 13.0, |v| format!("{:.0}%", v * 100.0));
                 changed |= widgets::knob_f32(ui, ui.id().with(("rv_pre", eff_id)), k_w, "Pre-dly", predelay_ms, 0.0, 200.0, 12.0, 13.0, |v| format!("{v:.0}ms"));
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::DragValue::new(&mut decay).prefix("Decay ").suffix(" s")
+                        .range(0.2..=12.0).speed(0.04).fixed_decimals(2))
+                    .on_hover_text("Nominal time for the reverb tail to fall by 60 dB")
+                    .changed()
+                {
+                    *decay_seconds = Some(decay);
+                    changed = true;
+                }
+                if decay_seconds.is_some() && ui.small_button("Link to Room").clicked() {
+                    *decay_seconds = None;
+                    changed = true;
+                }
             });
         }
         EffectSettings::Compressor {
@@ -3942,7 +3964,7 @@ fn show_native_effect_editor(
                 changed |= widgets::knob_f32(ui, ui.id().with(("cp_mk", eff_id)), k_w, "Makeup", makeup_db, -12.0, 24.0, 0.0, 12.0, |v| format!("{v:+.0}dB"));
             });
         }
-        EffectSettings::Delay { time_ms, feedback, mix } => {
+        EffectSettings::Delay { time_ms, feedback, mix, repeats_low_pass_hz } => {
             let tm = *time_ms;
             let fb = *feedback;
             let mx = *mix;
@@ -3980,6 +4002,19 @@ fn show_native_effect_editor(
                 changed |= widgets::knob_f32(ui, ui.id().with(("dl_t", eff_id)), k_w, "Time", time_ms, 1.0, 2000.0, 320.0, 13.5, |v| format!("{v:.0}ms"));
                 changed |= widgets::knob_f32(ui, ui.id().with(("dl_f", eff_id)), k_w, "Feedback", feedback, 0.0, 0.95, 0.35, 13.5, |v| format!("{:.0}%", v * 100.0));
                 changed |= widgets::knob_f32(ui, ui.id().with(("dl_m", eff_id)), k_w, "Mix", mix, 0.0, 1.0, 0.25, 13.5, |v| format!("{:.0}%", v * 100.0));
+            });
+            ui.horizontal(|ui| {
+                let mut active = repeats_low_pass_hz.is_some();
+                if ui.checkbox(&mut active, "Filter repeats").changed() {
+                    *repeats_low_pass_hz = active.then_some(4000.0);
+                    changed = true;
+                }
+                if let Some(hz) = repeats_low_pass_hz {
+                    changed |= ui
+                        .add(egui::DragValue::new(hz).range(500.0..=16000.0).speed(40.0).suffix(" Hz"))
+                        .on_hover_text("Low-pass cutoff in the delay feedback path")
+                        .changed();
+                }
             });
         }
         EffectSettings::Chorus { rate_hz, depth_ms, mix } => {

@@ -671,6 +671,7 @@ fn shared_export_ignores_lane_archival_caches_fx_and_source_duration() {
         time_ms: 2000.0,
         feedback: 0.95,
         mix: 1.0,
+        repeats_low_pass_hz: None,
     };
     project.find_track_mut(snare).unwrap().effects.push(delay);
     let destination = directory.path().join("existing.wav");
@@ -966,6 +967,7 @@ fn full_wet_delay(time_ms: f32, feedback: f32) -> crate::effects::AudioEffect {
         time_ms,
         feedback,
         mix: 1.0,
+        repeats_low_pass_hz: None,
     };
     effect
 }
@@ -1636,6 +1638,7 @@ fn native_shared_mt_keeps_one_loaded_instance_across_all_pad_taps_and_lane_edits
             time_ms: 25.0 + index as f32,
             feedback: 0.2,
             mix: 0.7,
+            repeats_low_pass_hz: None,
         };
         renderer
             .set_project(project.clone(), directory.path())

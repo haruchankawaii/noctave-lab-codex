@@ -918,6 +918,7 @@ mod tests {
             time_ms: 170.0,
             feedback: 0.3,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         };
         project
             .routing

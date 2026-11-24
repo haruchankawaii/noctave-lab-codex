@@ -295,6 +295,19 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
         ],
         EffectKind::GuitarFocus => vec![
             preset(
+                "Pick Detail",
+                "Clean / alternative",
+                "Clear the low mids and lift pick definition while leaving the clean guitar dynamics intact.",
+                S::GuitarFocus {
+                    low_cut_hz: 62.0,
+                    body_hz: 295.0,
+                    body_db: -2.5,
+                    definition: 0.78,
+                    input_trim_db: -2.0,
+                    mix: 0.85,
+                },
+            ),
+            preset(
                 "Shoegaze Separation",
                 "Shoegaze",
                 "Keep the wall texture while controlling low-mid buildup before drive. Follow with Glass Wall distortion.",
@@ -374,6 +387,34 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
             ),
         ],
         EffectKind::Distortion => vec![
+            preset(
+                "Parallel Crunch",
+                "Indie / alternative",
+                "Blend mid-gain grit with the clean attack for chords and arpeggios.",
+                S::Distortion {
+                    drive_db: 16.0,
+                    tightness: 0.38,
+                    tone_hz: 5250.0,
+                    presence: 0.28,
+                    gate_db: -80.0,
+                    output_db: -6.0,
+                    mix: 0.55,
+                },
+            ),
+            preset(
+                "Tight Attack",
+                "Modern metal",
+                "Trim low frequencies before clipping and retain some clean attack. Start here for defined rhythm parts.",
+                S::Distortion {
+                    drive_db: 27.0,
+                    tightness: 0.88,
+                    tone_hz: 6400.0,
+                    presence: 0.58,
+                    gate_db: -65.0,
+                    output_db: -8.0,
+                    mix: 0.88,
+                },
+            ),
             preset(
                 "Glass Wall",
                 "Shoegaze",
@@ -751,6 +792,30 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
         }
         EffectKind::Reverb => vec![
             preset(
+                "Bright Arpeggio Hall",
+                "Shoegaze / post rock",
+                "Bright stereo hall with a clear gap for the initial pick and a tail that leaves space for the next chord.",
+                S::Reverb {
+                    mix: 0.37,
+                    size: 0.79,
+                    damping: 0.19,
+                    predelay_ms: 48.0,
+                    decay_seconds: Some(3.4),
+                },
+            ),
+            preset(
+                "Long Bloom",
+                "Shoegaze",
+                "A long, damped wash that swells after the attack and links sustained chords.",
+                S::Reverb {
+                    mix: 0.67,
+                    size: 0.96,
+                    damping: 0.56,
+                    predelay_ms: 62.0,
+                    decay_seconds: Some(9.0),
+                },
+            ),
+            preset(
                 "Cloud Cathedral",
                 "Shoegaze",
                 "Large, dark space for sustained textures.",
@@ -759,6 +824,7 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                     size: 0.92,
                     damping: 0.62,
                     predelay_ms: 28.0,
+                    decay_seconds: None,
                 },
             ),
             preset(
@@ -770,10 +836,33 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                     size: 0.78,
                     damping: 0.38,
                     predelay_ms: 45.0,
+                    decay_seconds: None,
                 },
             ),
         ],
         EffectKind::Delay => vec![
+            preset(
+                "Soft Repeats",
+                "Shoegaze / post rock",
+                "Warm repeats that darken on each pass so the original guitar stays in front.",
+                S::Delay {
+                    time_ms: 370.0,
+                    feedback: 0.51,
+                    mix: 0.32,
+                    repeats_low_pass_hz: Some(3300.0),
+                },
+            ),
+            preset(
+                "Short Studio Echo",
+                "Indie / alternative",
+                "A short, quiet slap with little feedback to fill out a clean guitar.",
+                S::Delay {
+                    time_ms: 105.0,
+                    feedback: 0.13,
+                    mix: 0.20,
+                    repeats_low_pass_hz: Some(5200.0),
+                },
+            ),
             preset(
                 "Cascading Lines",
                 "Post rock",
@@ -782,6 +871,7 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                     time_ms: 480.0,
                     feedback: 0.56,
                     mix: 0.36,
+                    repeats_low_pass_hz: None,
                 },
             ),
             preset(
@@ -792,10 +882,21 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                     time_ms: 360.0,
                     feedback: 0.68,
                     mix: 0.45,
+                    repeats_low_pass_hz: None,
                 },
             ),
         ],
         EffectKind::Chorus => vec![
+            preset(
+                "Slow Double",
+                "Clean / shoegaze",
+                "A slow stereo double with shallow pitch movement that leaves arpeggios defined.",
+                S::Chorus {
+                    rate_hz: 0.19,
+                    depth_ms: 3.8,
+                    mix: 0.35,
+                },
+            ),
             preset(
                 "Silver Drift",
                 "Shoegaze",
@@ -918,6 +1019,21 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
 mod tests {
     use super::*;
     use crate::effects::{AudioEffect, validate_chain};
+
+    #[test]
+    fn old_reverb_and_delay_settings_keep_their_serialized_values() {
+        for legacy in [
+            r#"{"type":"Reverb","mix":0.25,"size":0.5,"damping":0.5,"predelay_ms":15.0}"#,
+            r#"{"type":"Delay","time_ms":300.0,"feedback":0.35,"mix":0.25}"#,
+        ] {
+            let settings: EffectSettings = serde_json::from_str(legacy).unwrap();
+            let legacy: serde_json::Value = serde_json::from_str(legacy).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+            assert_eq!(saved, legacy);
+            assert_eq!(settings, EffectSettings::new(settings.kind()));
+        }
+    }
 
     #[test]
     fn every_factory_preset_is_valid_unique_and_round_trips() {

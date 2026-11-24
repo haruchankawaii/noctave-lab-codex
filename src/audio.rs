@@ -8917,6 +8917,7 @@ mod tests {
                 time_ms: 100.0,
                 feedback: 0.0,
                 mix: 1.0,
+                repeats_low_pass_hz: None,
             }));
         project.tempo_map.push(crate::tempo::TempoPoint::new(
             0.25,
@@ -9278,6 +9279,7 @@ mod tests {
             time_ms: 20.0,
             feedback: 0.8,
             mix: 0.5,
+            repeats_low_pass_hz: None,
         })];
         let mut renderer = Renderer::new(project, directory.path(), 1_000).unwrap();
         let request = Uuid::new_v4();
@@ -9536,6 +9538,7 @@ mod tests {
                 time_ms: 10.0,
                 feedback: 0.0,
                 mix: 1.0,
+                repeats_low_pass_hz: None,
             }));
         let mut renderer = Renderer::new(project.clone(), Path::new("."), 1_000).unwrap();
         renderer.render(&[[0.5; 2]], &mut [[0.0; 2]; 1]).unwrap();
@@ -9588,6 +9591,7 @@ mod tests {
             time_ms: 300.0,
             feedback: 0.0,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         }));
         let mut delayed = Renderer::new(project.clone(), directory.path(), 1_000).unwrap();
         delayed.start_count_in(Uuid::new_v4(), 4.0).unwrap();
@@ -9643,6 +9647,7 @@ mod tests {
                 time_ms: 2_000.0,
                 feedback: 0.0,
                 mix: 1.0,
+                repeats_low_pass_hz: None,
             })
         };
         project.tracks[0].effects.push(delay());
@@ -9660,6 +9665,7 @@ mod tests {
             time_ms: 2_000.0,
             feedback: 0.95,
             mix: 1.0,
+            repeats_low_pass_hz: None,
         };
         let renderer = Renderer::new(project, directory.path(), 1_000).unwrap();
         assert_eq!(effect_render_tail_frames(&renderer), 30_000);
