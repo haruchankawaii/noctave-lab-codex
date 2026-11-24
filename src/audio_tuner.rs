@@ -160,7 +160,11 @@ impl TunerRuntime {
     }
 
     pub(super) fn configure(&self, settings: TunerSettings) {
-        let settings = settings.sanitized();
+        // Presets are targets for the UI. A string selection cannot change capture.
+        let settings = TunerSettings {
+            preset: Default::default(),
+            ..settings.sanitized()
+        };
         let mut published = self.shared.published.lock().unwrap();
         if settings == published.settings {
             return;

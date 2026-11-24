@@ -10,7 +10,7 @@ use crate::mix_assistant::{BAND_LABELS, MAX_ANALYSIS_SECONDS, MixMetrics};
 use crate::model::{Clip, ClipContent, HarmonyEvent, Note, TrackKind};
 use crate::phosphor;
 use crate::theme::{self, ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN};
-use crate::tuner::{self, TunerSource, TunerState};
+use crate::tuner::{self, TunerPreset, TunerSource, TunerState};
 use crate::ui::{
     AssistantModal, AudioView, DawUi, UiAction, UiSeparationStatus, UiTranscriptionStatus,
 };
@@ -419,7 +419,7 @@ fn show_tuner_modal(
     let mut settings = audio.tuner_settings;
     let mut changed = false;
 
-    egui::Window::new(format!("{} Chromatic Tuner", phosphor::regular::GUITAR))
+    egui::Window::new(format!("{} Guitar & Bass Tuner", phosphor::regular::GUITAR))
         .open(&mut open)
         .default_width(340.0)
         .resizable(false)
@@ -442,25 +442,61 @@ fn show_tuner_modal(
                     .changed();
             });
 
-            if changed {
+            ui.add_space(10.0);
+            let previous = settings.preset;
+            egui::ComboBox::from_id_salt("tuner_tuning_preset")
+                .width(ui.available_width())
+                .height(280.0)
+                .selected_text(settings.preset.label())
+                .show_ui(ui, |ui| {
+                    for &preset in TunerPreset::ALL {
+                        ui.selectable_value(&mut settings.preset, preset, preset.label());
+                    }
+                });
+            if changed || settings.preset != previous {
                 actions.push(UiAction::SetTunerSettings(settings));
             }
 
-            ui.add_space(10.0);
-            let reading = audio.tuner_reading.as_ref();
-            let tracking = reading.is_some_and(|r| r.state == TunerState::Tracking && r.frequency_hz > 0.0);
-            let note_lbl = if tracking {
-                tuner::note_name(reading.unwrap().midi_note)
-            } else {
-                "—".into()
+            let key = ui.make_persistent_id(("tuner_string_target", settings.preset));
+            let mut locked: Option<usize> = ui.data(|data| data.get_temp(key).flatten());
+            let reading = audio.tuner_reading.filter(|r| settings.enabled && r.state == TunerState::Tracking);
+            let midi_notes = settings.preset.notes();
+            let detected = reading.and_then(|r| settings.preset.target(r.frequency_hz, settings.reference_hz, None));
+            if !midi_notes.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    if theme::active_pill_button(ui, "Auto", locked.is_none(), 24.0).clicked() {
+                        locked = None;
+                    }
+                    for (i, &note) in midi_notes.iter().enumerate() {
+                        let text = format!("{} {}", midi_notes.len() - i, tuner::note_name(note));
+                        let active = locked.or(detected.as_ref().and_then(|t| t.string)) == Some(i);
+                        if theme::active_pill_button(ui, &text, active, 24.0).clicked() {
+                            locked = Some(i);
+                        }
+                    }
+                });
+                ui.data_mut(|data| data.insert_temp(key, locked));
+            }
+            let target = reading.and_then(|r| settings.preset.target(r.frequency_hz, settings.reference_hz, locked));
+            let note_lbl = target
+                .as_ref()
+                .map(|target| target.midi_note)
+                .or_else(|| locked.and_then(|i| midi_notes.get(i).copied()))
+                .map_or_else(|| "—".into(), tuner::note_name);
+            let freq_lbl = match (reading, target.as_ref()) {
+                (Some(reading), Some(target)) => format!(
+                    "{} · {:.2} Hz · {:+.1} cents",
+                    tuner::note_name(reading.midi_note),
+                    reading.frequency_hz,
+                    target.cents,
+                ),
+                _ if !settings.enabled => "Tuner off".into(),
+                _ if audio.tuner_reading.is_some_and(|r| r.state == TunerState::NoInput) => {
+                    "Selected input unavailable".into()
+                }
+                _ => "Pluck one open string".into(),
             };
-            let freq_lbl = if tracking {
-                format!("{:.1} Hz", reading.unwrap().frequency_hz)
-            } else {
-                "Waiting for signal...".into()
-            };
-            let cents = reading.map(|r| r.cents).unwrap_or(0.0);
-            let in_tune = tracking && cents.abs() < 5.0;
+            let in_tune = target.as_ref().is_some_and(|t| t.cents.abs() < 5.0);
 
             ui.vertical_centered(|ui| {
                 ui.label(theme::text_bold(
@@ -479,8 +515,8 @@ fn show_tuner_modal(
                 [Pos2::new(rect.center().x, rect.top()), Pos2::new(rect.center().x, rect.bottom())],
                 Stroke::new(2.0_f32, ACCENT_GREEN),
             );
-            if tracking {
-                let norm = (cents as f32 / 50.0_f32).clamp(-1.0, 1.0);
+            if let Some(target) = target {
+                let norm = (target.cents as f32 / 50.0).clamp(-1.0, 1.0);
                 let x = rect.center().x + norm * (rect.width() * 0.45);
                 let col = if in_tune { ACCENT_GREEN } else { ACCENT_AMBER };
                 p.circle_filled(Pos2::new(x, rect.center().y), 6.0, col);

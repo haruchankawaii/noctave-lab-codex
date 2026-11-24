@@ -12,9 +12,9 @@ use std::f64::consts::PI;
 const ANALYSIS_RATE: f64 = 12_000.0;
 const WINDOW: usize = 1536;
 const HOP: usize = 192;
-const MIN_HZ: f64 = 35.0;
+const MIN_HZ: f64 = 20.0;
 const MAX_HZ: f64 = 1400.0;
-const MAX_LAG: usize = 344;
+const MAX_LAG: usize = (ANALYSIS_RATE / MIN_HZ) as usize;
 const SILENCE_DBFS: f32 = -65.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,11 +24,117 @@ pub enum TunerSource {
     Input2,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TunerPreset {
+    #[default]
+    Chromatic,
+    Guitar6Standard,
+    Guitar6DropD,
+    Guitar6DropCSharp,
+    Guitar6DropC,
+    Guitar6DropB,
+    Guitar6DropA,
+    Guitar7Standard,
+    Guitar7DropA,
+    Guitar7DropGSharp,
+    Guitar7DropG,
+    Guitar7DropFSharp,
+    Bass4Standard,
+    Bass4DropD,
+    Bass4DropC,
+    Bass5Standard,
+    Bass5DropA,
+    Bass5DropG,
+    Bass5DropFSharp,
+}
+
+pub struct TunerTarget {
+    pub string: Option<usize>,
+    pub midi_note: i32,
+    pub cents: f64,
+}
+
+impl TunerPreset {
+    pub const ALL: &'static [Self] = &[
+        Self::Chromatic,
+        Self::Guitar6Standard, Self::Guitar6DropD, Self::Guitar6DropCSharp,
+        Self::Guitar6DropC, Self::Guitar6DropB, Self::Guitar6DropA,
+        Self::Guitar7Standard, Self::Guitar7DropA, Self::Guitar7DropGSharp,
+        Self::Guitar7DropG, Self::Guitar7DropFSharp,
+        Self::Bass4Standard, Self::Bass4DropD, Self::Bass4DropC,
+        Self::Bass5Standard, Self::Bass5DropA, Self::Bass5DropG, Self::Bass5DropFSharp,
+    ];
+
+    /// Open strings in MIDI pitches from lowest to highest.
+    pub fn notes(self) -> &'static [i32] {
+        match self {
+            Self::Chromatic => &[],
+            Self::Guitar6Standard => &[40, 45, 50, 55, 59, 64],
+            Self::Guitar6DropD => &[38, 45, 50, 55, 59, 64],
+            Self::Guitar6DropCSharp => &[37, 44, 49, 54, 58, 63],
+            Self::Guitar6DropC => &[36, 43, 48, 53, 57, 62],
+            Self::Guitar6DropB => &[35, 42, 47, 52, 56, 61],
+            Self::Guitar6DropA => &[33, 40, 45, 50, 54, 59],
+            Self::Guitar7Standard => &[35, 40, 45, 50, 55, 59, 64],
+            Self::Guitar7DropA => &[33, 40, 45, 50, 55, 59, 64],
+            Self::Guitar7DropGSharp => &[32, 39, 44, 49, 54, 58, 63],
+            Self::Guitar7DropG => &[31, 38, 43, 48, 53, 57, 62],
+            Self::Guitar7DropFSharp => &[30, 37, 42, 47, 52, 56, 61],
+            Self::Bass4Standard => &[28, 33, 38, 43],
+            Self::Bass4DropD => &[26, 33, 38, 43],
+            Self::Bass4DropC => &[24, 31, 36, 41],
+            Self::Bass5Standard => &[23, 28, 33, 38, 43],
+            Self::Bass5DropA => &[21, 28, 33, 38, 43],
+            Self::Bass5DropG => &[19, 26, 31, 36, 41],
+            Self::Bass5DropFSharp => &[18, 25, 30, 35, 40],
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Chromatic => "Chromatic",
+            Self::Guitar6Standard => "Guitar 6 · E Standard",
+            Self::Guitar6DropD => "Guitar 6 · Drop D",
+            Self::Guitar6DropCSharp => "Guitar 6 · Drop C#",
+            Self::Guitar6DropC => "Guitar 6 · Drop C",
+            Self::Guitar6DropB => "Guitar 6 · Drop B",
+            Self::Guitar6DropA => "Guitar 6 · Drop A",
+            Self::Guitar7Standard => "Guitar 7 · B Standard",
+            Self::Guitar7DropA => "Guitar 7 · Drop A",
+            Self::Guitar7DropGSharp => "Guitar 7 · Drop G#",
+            Self::Guitar7DropG => "Guitar 7 · Drop G",
+            Self::Guitar7DropFSharp => "Guitar 7 · Drop F#",
+            Self::Bass4Standard => "Bass 4 · E Standard",
+            Self::Bass4DropD => "Bass 4 · Drop D",
+            Self::Bass4DropC => "Bass 4 · Drop C",
+            Self::Bass5Standard => "Bass 5 · B Standard",
+            Self::Bass5DropA => "Bass 5 · Drop A",
+            Self::Bass5DropG => "Bass 5 · Drop G",
+            Self::Bass5DropFSharp => "Bass 5 · Drop F#",
+        }
+    }
+
+    pub fn target(self, frequency_hz: f64, reference_hz: f64, locked: Option<usize>) -> Option<TunerTarget> {
+        let (nearest, cents) = frequency_to_note(frequency_hz, reference_hz)?;
+        let notes = self.notes();
+        let deviation = |note| f64::from(nearest - note) * 100.0 + cents;
+        let string = locked.filter(|&i| i < notes.len()).or_else(|| {
+            (0..notes.len()).min_by(|&a, &b| {
+                deviation(notes[a]).abs().total_cmp(&deviation(notes[b]).abs())
+            })
+        });
+        let midi_note = string.map_or(nearest, |i| notes[i]);
+        Some(TunerTarget { string, midi_note, cents: deviation(midi_note) })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TunerSettings {
     pub enabled: bool,
     pub source: TunerSource,
     pub reference_hz: f64,
+    #[serde(default)]
+    pub preset: TunerPreset,
 }
 
 impl Default for TunerSettings {
@@ -37,6 +143,7 @@ impl Default for TunerSettings {
             enabled: false,
             source: TunerSource::Input1,
             reference_hz: 440.0,
+            preset: TunerPreset::Chromatic,
         }
     }
 }
@@ -341,7 +448,7 @@ impl TunerDetector {
             *sample = self.buffer[(self.write + index) % WINDOW];
         }
         let minimum_lag = (ANALYSIS_RATE / MAX_HZ).floor() as usize;
-        let maximum_lag = (ANALYSIS_RATE / MIN_HZ).ceil() as usize;
+        let maximum_lag = MAX_LAG;
         let count = WINDOW - maximum_lag - 1;
         self.difference[0] = 0.0;
         self.normalized[0] = 1.0;
@@ -512,6 +619,38 @@ mod tests {
             detector.process(samples);
         }
         detector.latest()
+    }
+
+    #[test]
+    fn extended_bass_strings_lock_below_the_previous_frequency_limit() {
+        for (rate, reference, note) in [(44_100, 440.0, 23), (48_000, 440.0, 21), (96_000, 400.0, 18)] {
+            let frequency = reference * ((f64::from(note) - 69.0) / 12.0).exp2();
+            let expected = frequency * (14.0 / 1200.0_f64).exp2();
+            let tone = harmonic_tone(rate, expected, 0.58, 1.5);
+            let reading = measure(rate, &tone, 127);
+            assert_eq!(reading.state, TunerState::Tracking, "{rate}Hz {reading:?}");
+            let measured = 1200.0 * (reading.frequency_hz / frequency).log2();
+            assert!((measured - 14.0).abs() < 2.0, "{rate} Hz, {measured} cents");
+        }
+    }
+
+    #[test]
+    fn string_targets_use_octaves_and_support_lock_and_legacy_chromatic_settings() {
+        let settings: TunerSettings = serde_json::from_str(
+            r#"{"enabled":false,"source":"Input2","reference_hz":442.0}"#,
+        ).unwrap();
+        assert_eq!(settings.preset, TunerPreset::Chromatic);
+        for preset in TunerPreset::ALL {
+            for (index, &note) in preset.notes().iter().enumerate() {
+                let hz = 442.0 * ((f64::from(note) - 69.0) / 12.0).exp2();
+                assert!(hz >= MIN_HZ && hz <= MAX_HZ);
+                let auto = preset.target(hz, 442.0, None).unwrap();
+                assert_eq!((auto.string, auto.midi_note), (Some(index), note));
+                assert!(auto.cents.abs() < 1e-6);
+                let locked = preset.target(hz * 2.0, 442.0, Some(index)).unwrap();
+                assert!((locked.cents - 1200.0).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]

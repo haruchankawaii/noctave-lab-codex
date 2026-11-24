@@ -4517,6 +4517,7 @@ fn tuner_screenshot_fixture(mut view: AudioView) -> AudioView {
         enabled: true,
         source: TunerSource::Input2,
         reference_hz: 440.0,
+        preset: Default::default(),
     };
     // Offline screenshots use the real detector on an explicitly synthetic
     // single-string fixture; they do not open an input device or fake a lock.
@@ -4860,6 +4861,9 @@ impl eframe::App for App {
             for action in actions {
                 self.perform(action);
             }
+        }
+        if !self.ui.tuner_open && self.tuner_settings.enabled {
+            self.set_tuner_settings(TunerSettings { enabled: false, ..self.tuner_settings });
         }
         if self.ui.dirty
             && self.last_autosave.elapsed() > Duration::from_secs(20)
@@ -5631,10 +5635,12 @@ mod tests {
             enabled: true,
             source: TunerSource::Input2,
             reference_hz: 432.0,
+            preset: noctave_lab::tuner::TunerPreset::Bass5DropA,
         }));
         assert!(app.tuner_settings.enabled);
         assert_eq!(app.tuner_settings.source, TunerSource::Input2);
         assert_eq!(app.tuner_settings.reference_hz, 432.0);
+        assert_eq!(app.tuner_settings.preset, noctave_lab::tuner::TunerPreset::Bass5DropA);
         assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
         assert_eq!(serde_json::to_value(&app.settings).unwrap(), audio);
         assert_eq!(app.playback_start, 8.0);

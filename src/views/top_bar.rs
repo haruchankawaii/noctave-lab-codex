@@ -724,7 +724,7 @@ pub fn show(
                             ui_state.transcription_dialog.open = true;
                             ui.close();
                         }
-                        if ui.button("Chromatic Tuner...").clicked() {
+                        if ui.button("Guitar & Bass Tuner...").clicked() {
                             ui_state.tuner_open = true;
                             ui.close();
                         }
