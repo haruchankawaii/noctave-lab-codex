@@ -31,6 +31,7 @@ pub mod pitch_shift;
 pub mod plugins;
 pub mod recording_mode;
 pub mod recording_timing;
+pub mod reference_audition;
 pub mod rhythm;
 pub mod routing;
 pub mod separation;

@@ -39,6 +39,16 @@ becomes stale when its mix, range, settings, locks, plugin state or source/cache
 metadata changes. Workers are cancellable. VST state is checked before analysis,
 A/B and Apply. Reports and candidates remain transient until explicit Apply.
 
+## Compare to a reference
+
+Load a file or select an audio clip in **Reference Track** in Auto Mix or
+Master Assistant. Choose **Compare at matched loudness**. Switch between **A ·
+Mix** and **B · Reference** while the excerpt loops. The comparison uses the
+timeline loop when set or the assistant's range, limited to the first 30
+seconds available on both sides. A clip reference begins at its selected source
+offset. The measured excerpts share one monitoring loudness in LUFS. Stop the
+comparison to return to the previous transport position.
+
 ## Export
 
 In **File**, select **High quality** or **Draft**, then choose stereo WAV, track

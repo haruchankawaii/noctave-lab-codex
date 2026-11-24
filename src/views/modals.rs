@@ -1569,6 +1569,37 @@ fn show_reference_track_panel(
         });
 
         if let Some(reference) = &ref_profile {
+            use crate::reference_audition::ReferenceSide;
+            let comparison = ui_state.reference_comparison.filter(|state| state.for_master == for_master);
+            ui.horizontal_wrapped(|ui| {
+                let label = match comparison.and_then(|state| state.playing) {
+                    Some((ReferenceSide::Mix, _)) => "Listen to B · Reference",
+                    Some((ReferenceSide::Reference, _)) => "Listen to A · Mix",
+                    None => "Compare at matched loudness",
+                };
+                let preparing = comparison.is_some_and(|state| state.playing.is_none());
+                if ui.add_enabled(!preparing && !ui_state.reference_pending_flag && reference.source_path.is_some(), egui::Button::new(label))
+                    .on_hover_text("Loop the same elapsed range while switching between the mix and the reference. Uses the timeline loop when set, for up to 30 seconds.")
+                    .clicked()
+                {
+                    actions.push(UiAction::CompareReference { for_master });
+                }
+                if let Some(state) = comparison {
+                    if theme::outline_button(ui, "Stop comparison", 26.0).clicked() {
+                        actions.push(UiAction::StopReferenceComparison);
+                    }
+                    match state.playing {
+                        Some((side, lufs)) => {
+                            let side = if side == ReferenceSide::Mix { "A · Mix" } else { "B · Reference" };
+                            ui.label(format!("{side} · {lufs:.1} LUFS"));
+                        }
+                        None => {
+                            ui.add(egui::Spinner::new().size(14.0));
+                            ui.label("Preparing comparison…");
+                        }
+                    }
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 ui.label(theme::text_semibold(&reference.name, 11.5, ACCENT_BLUE));
                 ui.label(theme::text_regular(

@@ -1144,6 +1144,7 @@ mod tests {
         let warm_wide_ref = ReferenceProfile {
             name: "Warm Wide Master".into(),
             source_path: None,
+            source_offset_seconds: None,
             source_sample_rate: 48_000,
             duration_seconds: 18.0,
             metrics: mix_assistant::MixMetrics {

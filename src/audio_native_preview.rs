@@ -154,6 +154,7 @@ pub(super) fn supersedes(command: &Command) -> bool {
         command,
         Command::Project(..)
             | Command::NativePreview(_)
+            | Command::ReferencePreview { .. }
             | Command::StopNativePreview
             | Command::Preview { .. }
             | Command::ChordMapPreview(_)

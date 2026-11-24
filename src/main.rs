@@ -44,6 +44,7 @@ mod master_app;
 mod midi_focus;
 mod mix_app;
 mod recording_count_in;
+mod reference_app;
 mod rhythm_app;
 mod separation_app;
 mod transcription_app;
@@ -99,6 +100,10 @@ enum JobResult {
         for_master: bool,
         result: Result<mix_assistant::ReferenceProfile, String>,
     },
+    ReferenceReady {
+        request: Uuid,
+        result: Result<noctave_lab::reference_audition::ReferenceAudition, String>,
+    },
     Freeze {
         session: Uuid,
         project: Uuid,
@@ -140,6 +145,7 @@ enum SnapshotAction {
     Master(bool),
     MasterPreview(Option<usize>, Vec<usize>),
     MasterApply(usize, Vec<usize>),
+    ReferenceComparison(Uuid),
     CancelledMix,
     AutoFreeze {
         track: Uuid,
@@ -481,6 +487,7 @@ struct App {
     last_midi_drops: u64,
     last_snapshot_error: Option<String>,
     idea_preview: Option<IdeaPreviewSession>,
+    reference_jobs: AnalysisJobs,
     analysis_jobs: AnalysisJobs,
     harmony_jobs: AnalysisJobs,
     bass_jobs: AnalysisJobs,
@@ -718,6 +725,7 @@ impl App {
             last_midi_drops: 0,
             last_snapshot_error: None,
             idea_preview: None,
+            reference_jobs: AnalysisJobs::default(),
             analysis_jobs: AnalysisJobs::default(),
             harmony_jobs: AnalysisJobs::default(),
             bass_jobs: AnalysisJobs::default(),
@@ -2046,6 +2054,8 @@ impl App {
     /// Restores current editorial state, never a stale pre-preview project copy.
     /// Return the original position for an immediately following recording action.
     fn stop_idea_preview(&mut self, resume: bool) -> Option<f64> {
+        self.reference_jobs.cancel();
+        self.ui.reference_comparison = None;
         let preview = self.idea_preview.take()?;
         self.ui.set_accompaniment_previewing(false);
         if preview.harmony {
@@ -2733,6 +2743,16 @@ impl App {
 
     fn perform(&mut self, action: UiAction) {
         match &action {
+            UiAction::CompareReference { for_master } => {
+                self.compare_reference(*for_master);
+                return;
+            }
+            UiAction::StopReferenceComparison => {
+                if self.ui.reference_comparison.is_some() {
+                    self.stop_idea_preview(true);
+                }
+                return;
+            }
             UiAction::SaveSignatureTone { track } => {
                 self.save_guitar_tone(*track);
                 return;
@@ -3695,6 +3715,8 @@ impl App {
                 }
             }
             UiAction::SaveSignatureTone { .. }
+            | UiAction::CompareReference { .. }
+            | UiAction::StopReferenceComparison
             | UiAction::PreviewChordMap { .. }
             | UiAction::StopChordMap => {
                 unreachable!("Handled before project actions")
@@ -4241,6 +4263,9 @@ impl App {
                                     self.ui.set_master_pending(false);
                                     self.apply_master(candidate, &selected);
                                 }
+                                SnapshotAction::ReferenceComparison(request) => {
+                                    self.prepare_reference_comparison(request)
+                                }
                                 SnapshotAction::Recovery(path) => {
                                     if let Err(e) = self.ui.project.save_recovery(path) {
                                         self.message = e
@@ -4281,6 +4306,10 @@ impl App {
                         }
                     }
                     Err(e) => {
+                        if matches!(self.snapshot, Some(SnapshotAction::ReferenceComparison(_))) {
+                            self.stop_idea_preview(true);
+                            self.ui.reference_message_text = format!("Could not read plugin state: {e}");
+                        }
                         if matches!(
                             self.snapshot,
                             Some(
@@ -4458,6 +4487,9 @@ impl App {
                     for_master,
                     result,
                 } => self.finish_reference_analysis(project, for_master, result),
+                JobResult::ReferenceReady { request, result } => {
+                    self.finish_reference_comparison(request, result);
+                }
                 JobResult::Mix {
                     request,
                     project,
@@ -4825,7 +4857,7 @@ impl eframe::App for App {
                     self.snapshot,
                     Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _))
                 ),
-            idea_preview: self.idea_preview.map(|preview| UiIdeaPreview {
+            idea_preview: self.idea_preview.filter(|_| self.ui.reference_comparison.is_none()).map(|preview| UiIdeaPreview {
                 source: preview.source,
                 mode: preview.mode,
             }),
@@ -4867,6 +4899,15 @@ impl eframe::App for App {
         }
         if !self.ui.tuner_open && self.tuner_settings.enabled {
             self.set_tuner_settings(TunerSettings { enabled: false, ..self.tuner_settings });
+        }
+        if self.ui.reference_comparison.is_some_and(|comparison| {
+            self.ui.assistant_modal != if comparison.for_master {
+                noctave_lab::ui::AssistantModal::Master
+            } else {
+                noctave_lab::ui::AssistantModal::AutoMix
+            }
+        }) {
+            self.stop_idea_preview(true);
         }
         if self.ui.dirty
             && self.last_autosave.elapsed() > Duration::from_secs(20)
@@ -5596,6 +5637,7 @@ mod tests {
             last_midi_drops: 0,
             last_snapshot_error: None,
             idea_preview: None,
+            reference_jobs: AnalysisJobs::default(),
             analysis_jobs: AnalysisJobs::default(),
             harmony_jobs: AnalysisJobs::default(),
             bass_jobs: AnalysisJobs::default(),

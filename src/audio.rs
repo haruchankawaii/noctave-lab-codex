@@ -595,6 +595,11 @@ enum Command {
     StopChordMapPreview,
     NativePreview(Box<native_audition::NativePreview>),
     StopNativePreview,
+    ReferencePreview {
+        request: Uuid,
+        audio: crate::reference_audition::ReferenceAudition,
+    },
+    ReferenceSide(Uuid, crate::reference_audition::ReferenceSide),
     #[cfg(test)]
     ProbeNativePreview(Sender<native_audition::OriginalSnapshot>),
     Play,
@@ -1701,6 +1706,30 @@ impl Engine {
                 end,
             })
             .map_err(|error| error.to_string())
+    }
+
+    pub fn preview_reference(
+        &self,
+        request: Uuid,
+        audio: crate::reference_audition::ReferenceAudition,
+    ) -> Result<(), String> {
+        if self.shared.recording.load(Ordering::Relaxed)
+            || f64::from_bits(self.shared.count_in_beats_remaining.load(Ordering::Relaxed)) > 0.0
+            || audio.sample_rate != self.settings.sample_rate
+        {
+            return Err("Finish recording and check the audio rate before comparing".into());
+        }
+        let _route = self.shared.monitor_route_write.lock().unwrap();
+        self.shared.monitor_matrix.store([[0.0; 2]; 2]);
+        self.shared.monitor_route_revision.fetch_add(1, Ordering::SeqCst);
+        self.shared.monitor_direct_active.store(false, Ordering::Relaxed);
+        self.commands
+            .send(Command::ReferencePreview { request, audio })
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn select_reference_side(&self, request: Uuid, side: crate::reference_audition::ReferenceSide) {
+        let _ = self.commands.send(Command::ReferenceSide(request, side));
     }
     /// Start a sample-clock preroll with mandatory clicks without moving the timeline.
     pub fn start_count_in(&self, request: Uuid, beats: f64) -> Result<(), String> {
@@ -5509,6 +5538,7 @@ fn render_worker(
     renderer.live_inputs_active = true;
     let mut chord_map_preview: Option<Box<chord_map_audition::ChordPreview>> = None;
     let mut native_preview: Option<Box<native_audition::NativePreview>> = None;
+    let mut reference_preview: Option<(Uuid, crate::reference_audition::ReferenceAudition)> = None;
     let mut recording: Option<Recording> = None;
     let mut output = [[0.0; 2]; BLOCK];
     let mut captured = [[0.0; 2]; BLOCK];
@@ -5536,6 +5566,7 @@ fn render_worker(
                 | Command::RecordMany(..)
                 | Command::Preview { .. }
                 | Command::NativePreview(..)
+                | Command::ReferencePreview { .. }
                 | Command::ChordMapPreview(..)
                 | Command::Shutdown
         )
@@ -5597,12 +5628,17 @@ fn render_worker(
                     "Loopback latency test aborted.".into(),
                 )));
             }
-            if native_preview.is_some() && native_audition::supersedes(&command) {
+            if (native_preview.is_some() || reference_preview.is_some())
+                && native_audition::supersedes(&command)
+            {
                 if let Some(mut preview) = native_preview.take() {
                     preview.silence();
                     if let Some(request) = preview.complete_once() {
                         let _ = events.send(EngineEvent::PreviewFinished { request });
                     }
+                }
+                if let Some((request, _)) = reference_preview.take() {
+                    let _ = events.send(EngineEvent::PreviewFinished { request });
                 }
                 preview_finish = None;
                 shared.playing.store(renderer.playing, Ordering::Relaxed);
@@ -5734,6 +5770,51 @@ fn render_worker(
                     shared.playing.store(true, Ordering::Relaxed);
                 }
                 Command::StopNativePreview => {}
+                Command::ReferencePreview { request, audio } => {
+                    if recording.is_some()
+                        || renderer.count_in.is_some()
+                        || !renderer.midi_recording_tracks.is_empty()
+                        || renderer.playing
+                    {
+                        let _ = events.send(EngineEvent::Message(
+                            "Pause playback and finish recording before comparing reference audio".into(),
+                        ));
+                        let _ = events.send(EngineEvent::PreviewFinished { request });
+                        publish_monitor_graph(
+                            &shared,
+                            &renderer,
+                            producer.buffer().capacity() - producer.slots(),
+                            live_project_revision,
+                        );
+                        continue;
+                    }
+                    if let Some(preview) = &mut chord_map_preview {
+                        preview.panic();
+                    }
+                    preview_finish = None;
+                    let previous_mask = shared.worker_monitor_mask.load(Ordering::SeqCst) as u8;
+                    if previous_mask != 0 {
+                        drain_wet_monitor_tail(
+                            &shared,
+                            producer.buffer().capacity() - producer.slots(),
+                            previous_mask,
+                        );
+                    }
+                    write_monitor_matrix(&shared, [[0.0; 2]; 2]);
+                    shared.monitor_direct_active.store(false, Ordering::Relaxed);
+                    shared.worker_monitor_mask.store(0, Ordering::SeqCst);
+                    capture.wet_monitoring = false;
+                    capture.monitor.reset_routing();
+                    reference_preview = Some((request, audio));
+                    shared.playing.store(true, Ordering::Relaxed);
+                }
+                Command::ReferenceSide(request, side) => {
+                    if let Some((active, audio)) = &mut reference_preview
+                        && *active == request
+                    {
+                        audio.select(side);
+                    }
+                }
                 #[cfg(test)]
                 Command::ProbeNativePreview(done) => {
                     let _ = done.send(native_audition::OriginalSnapshot::capture(&renderer));
@@ -6076,6 +6157,7 @@ fn render_worker(
                         || renderer.playing
                         || renderer.count_in.is_some()
                         || native_preview.is_some()
+                        || reference_preview.is_some()
                     {
                         let _ = events.send(EngineEvent::LoopbackMeasured(request, Err(
                             "Stop transport and recording before running the loopback test.".into(),
@@ -6459,6 +6541,9 @@ fn render_worker(
         let processing_result = if loopback_probe.is_some() {
             output.fill([0.0; 2]);
             Ok(())
+        } else if let Some((_, audio)) = &mut reference_preview {
+            audio.render(&mut output);
+            Ok(())
         } else if let Some(preview) = &mut native_preview {
             preview.renderer.render(&[], &mut output)
         } else {
@@ -6519,7 +6604,7 @@ fn render_worker(
             if let Some(preview) = &mut chord_map_preview {
                 preview.panic();
             }
-        } else if native_preview.is_none()
+        } else if native_preview.is_none() && reference_preview.is_none()
             && let Some(preview) = &mut chord_map_preview
         {
             preview.mix(&mut output, renderer.project.master_gain);

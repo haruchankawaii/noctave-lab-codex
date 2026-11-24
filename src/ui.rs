@@ -471,6 +471,8 @@ pub enum UiAction {
     LoadReferenceTrack { for_master: bool },
     AnalyzeClipAsReference { clip: Uuid, for_master: bool },
     ClearReferenceTrack { for_master: bool },
+    CompareReference { for_master: bool },
+    StopReferenceComparison,
     AnalyzeMaster,
     GenerateAutoMaster,
     CancelMaster,
@@ -732,6 +734,12 @@ pub enum AssistantModal {
     Master,
 }
 
+#[derive(Clone, Copy)]
+pub struct ReferenceComparison {
+    pub for_master: bool,
+    pub playing: Option<(crate::reference_audition::ReferenceSide, f32)>,
+}
+
 pub struct DawUi {
     pub project: Project,
     pub project_path: Option<PathBuf>,
@@ -859,6 +867,7 @@ pub struct DawUi {
 
     pub reference_pending_flag: bool,
     pub reference_message_text: String,
+    pub reference_comparison: Option<ReferenceComparison>,
 
     pub show_tempo_lane: bool,
     pub clip_clipboard: Option<crate::model::Clip>,
@@ -992,6 +1001,7 @@ impl DawUi {
             master_applied_flag: false,
             reference_pending_flag: false,
             reference_message_text: String::new(),
+            reference_comparison: None,
             show_tempo_lane: true,
             clip_clipboard: None,
             note_clipboard: Vec::new(),
@@ -1039,6 +1049,7 @@ impl DawUi {
         self.idea_audition = None;
         self.reference_pending_flag = false;
         self.reference_message_text.clear();
+        self.reference_comparison = None;
     }
 
     pub fn invalidate_freeze_badges(&mut self) {

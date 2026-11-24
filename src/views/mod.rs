@@ -2646,6 +2646,7 @@ mod tests {
         let ref_profile = crate::mix_assistant::ReferenceProfile {
             name: "Studio Reference".into(),
             source_path: None,
+            source_offset_seconds: None,
             source_sample_rate: 48_000,
             duration_seconds: 12.5,
             metrics: crate::mix_assistant::MixMetrics {

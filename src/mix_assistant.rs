@@ -102,6 +102,8 @@ pub struct MixMetrics {
 pub struct ReferenceProfile {
     pub name: String,
     pub source_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_offset_seconds: Option<f64>,
     pub source_sample_rate: u32,
     pub duration_seconds: f64,
     pub metrics: MixMetrics,
@@ -115,6 +117,9 @@ impl ReferenceProfile {
         }
         if !self.duration_seconds.is_finite() || self.duration_seconds <= 0.0 {
             return Err("Reference duration must be finite and positive".into());
+        }
+        if self.source_offset_seconds.is_some_and(|offset| !offset.is_finite() || offset < 0.0) {
+            return Err("Reference source offset must be finite and nonnegative".into());
         }
         if !self.metrics.stereo_width.is_finite()
             || self.metrics.bands.iter().any(|v| !v.is_finite() || *v < 0.0)
@@ -601,11 +606,14 @@ pub fn blend_f32(base: f32, target: f32, strength: f32) -> f32 {
 /// Windowed-sinc stereo resampler targeting 48 kHz so non-48 kHz reference
 /// recordings obtain accurate BS.1770 LUFS, 8-band energy, and 4x true-peak metrics.
 pub fn resample_stereo_to_48k(samples: &[[f32; 2]], src_rate: u32) -> Vec<[f32; 2]> {
-    const DST_RATE: u32 = 48_000;
-    if src_rate == DST_RATE || src_rate == 0 || samples.is_empty() {
+    resample_stereo(samples, src_rate, 48_000)
+}
+
+pub(crate) fn resample_stereo(samples: &[[f32; 2]], src_rate: u32, dst_rate: u32) -> Vec<[f32; 2]> {
+    if src_rate == dst_rate || src_rate == 0 || samples.is_empty() {
         return samples.to_vec();
     }
-    let ratio = src_rate as f64 / f64::from(DST_RATE);
+    let ratio = src_rate as f64 / f64::from(dst_rate);
     let radius = (12.0 * ratio.max(1.0)).ceil() as isize;
     let cutoff = 0.45 * (1.0 / ratio).min(1.0);
     let output_count = (samples.len() as f64 / ratio).ceil().max(1.0) as usize;
@@ -732,33 +740,8 @@ pub fn analyze_reference_wave(
     source_path: Option<String>,
     wave: &crate::model::WaveData,
 ) -> Result<ReferenceProfile, String> {
-    if !(8_000..=384_000).contains(&wave.sample_rate) {
-        return Err("Reference audio sample rate must be between 8 and 384 kHz".into());
-    }
-    if wave.samples.is_empty() {
-        return Err("Reference audio file contains no samples".into());
-    }
-    if wave
-        .samples
-        .iter()
-        .flatten()
-        .any(|sample| !sample.is_finite())
-    {
-        return Err("Reference audio contains non-finite samples".into());
-    }
+    let (metrics, estimated_true_peak_db) = measure_reference(&wave.samples, wave.sample_rate)?;
     let duration_seconds = wave.samples.len() as f64 / f64::from(wave.sample_rate);
-    if !duration_seconds.is_finite() || duration_seconds > 1200.0 {
-        return Err("Reference audio exceeds the 20-minute offline analysis limit".into());
-    }
-    let frames_48k = resample_stereo_to_48k(&wave.samples, wave.sample_rate);
-    let mut acc = Accumulator::new(48_000);
-    let mut tp = TruePeakEstimator::default();
-    for frame in &frames_48k {
-        acc.sample(*frame);
-        tp.push(*frame);
-    }
-    let metrics = acc.metrics();
-    let estimated_true_peak_db = tp.finish();
     let raw_name = name.into();
     let clean_name = if raw_name.trim().is_empty() {
         "Reference Audio".to_string()
@@ -768,6 +751,7 @@ pub fn analyze_reference_wave(
     let profile = ReferenceProfile {
         name: clean_name,
         source_path,
+        source_offset_seconds: None,
         source_sample_rate: wave.sample_rate,
         duration_seconds,
         metrics,
@@ -777,13 +761,46 @@ pub fn analyze_reference_wave(
     Ok(profile)
 }
 
+pub(crate) fn measure_reference(
+    samples: &[[f32; 2]],
+    sample_rate: u32,
+) -> Result<(MixMetrics, Option<f32>), String> {
+    if !(8_000..=384_000).contains(&sample_rate) {
+        return Err("Reference audio sample rate must be between 8 and 384 kHz".into());
+    }
+    if samples.is_empty() {
+        return Err("Reference audio file contains no samples".into());
+    }
+    if samples
+        .iter()
+        .flatten()
+        .any(|sample| !sample.is_finite())
+    {
+        return Err("Reference audio contains non-finite samples".into());
+    }
+    let duration_seconds = samples.len() as f64 / f64::from(sample_rate);
+    if !duration_seconds.is_finite() || duration_seconds > 1200.0 {
+        return Err("Reference audio exceeds the 20-minute offline analysis limit".into());
+    }
+    let frames_48k = resample_stereo_to_48k(samples, sample_rate);
+    let mut acc = Accumulator::new(48_000);
+    let mut tp = TruePeakEstimator::default();
+    for frame in &frames_48k {
+        acc.sample(*frame);
+        tp.push(*frame);
+    }
+    Ok((acc.metrics(), tp.finish()))
+}
+
 /// Offline loader + analyzer entry point for reference files on disk.
 pub fn analyze_reference_clip(path: &Path, name: String, offset: f64, duration: f64) -> Result<ReferenceProfile, String> {
     if duration > 1200.0 {
         return Err("Reference audio exceeds the 20-minute offline analysis limit".into());
     }
     let wave = crate::model::load_wave_window(path, Some((offset, duration)))?;
-    analyze_reference_wave(name, Some(path.to_string_lossy().into_owned()), &wave)
+    let mut profile = analyze_reference_wave(name, Some(path.to_string_lossy().into_owned()), &wave)?;
+    profile.source_offset_seconds = Some(offset);
+    Ok(profile)
 }
 
 pub fn analyze_reference_file(path: impl AsRef<Path>) -> Result<ReferenceProfile, String> {

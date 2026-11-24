@@ -1059,6 +1059,7 @@ mod tests {
         let brickwalled_ref = ReferenceProfile {
             name: "Bright Loud Ref".into(),
             source_path: None,
+            source_offset_seconds: None,
             source_sample_rate: 48_000,
             duration_seconds: 15.0,
             metrics: MixMetrics {
