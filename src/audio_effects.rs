@@ -518,6 +518,16 @@ impl AudioRack {
             })
     }
 
+    pub fn is_enabled(&self, id: Uuid) -> bool {
+        self.entries.iter().any(|entry| entry.effect.id == id && entry.effect.enabled)
+    }
+
+    pub fn snapshot_pending(&self) -> bool {
+        self.entries.iter().any(|entry| {
+            matches!(&entry.processor, Insert::External(external) if external.pending.is_some())
+        })
+    }
+
     pub fn plugin_mut(&mut self, id: Uuid) -> Option<&mut PluginEffect> {
         self.entries
             .iter_mut()

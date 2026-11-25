@@ -252,8 +252,11 @@ impl EffectSnapshot {
                 failures.push("A configured VST3 effect has no saved reference; retry save".into());
                 continue;
             };
+            let enabled = rack.is_enabled(target.effect);
             let Some(plugin) = rack.plugin_mut(target.effect) else {
-                failures.push(format!("{}: wait for the VST3 effect to load, or remove the failed insert, before saving/rendering", reference.name));
+                if enabled {
+                    failures.push(format!("{}: wait for the VST3 effect to finish loading, or bypass the failed insert, before saving/rendering", reference.name));
+                }
                 continue;
             };
             let guard = match plugin.suspend_automation_for_snapshot().and_then(|guard| {
@@ -399,6 +402,26 @@ mod tests {
     }
 
     #[test]
+    fn an_unloaded_bypassed_insert_retains_its_saved_state_without_blocking_capture() {
+        let mut project = crate::model::Project::new();
+        project.version = crate::model::MIXER_ROUTING_PROJECT_VERSION;
+        let mut effect = crate::effects::AudioEffect::vst3(PluginRef {
+            path: "Unavailable.vst3".into(), name: "Saved bypassed effect".into(),
+            class_id: "00112233445566778899AABBCCDDEEFF".into(),
+            state: vec![7, 5, 9], parameters: Default::default(),
+        });
+        effect.enabled = false;
+        project.master_effects.push(effect);
+        let directory = tempfile::tempdir().unwrap();
+        let mut renderer = Renderer::new(project.clone(), directory.path(), 48_000).unwrap();
+        let mut failures = Vec::new();
+        let snapshot = EffectSnapshot::begin(&mut renderer, &mut failures, None);
+        assert!(snapshot.queries.is_empty());
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(renderer.project.master_effects, project.master_effects);
+    }
+
+    #[test]
     #[ignore = "Requires installed NOCTAVE_TEST_VST3_FX; no device or native editor is opened"]
     fn installed_effect_snapshot_acknowledges_same_live_instance_including_bypass() {
         let path = std::env::var("NOCTAVE_TEST_VST3_FX").expect("Set NOCTAVE_TEST_VST3_FX");
@@ -442,6 +465,14 @@ mod tests {
             .plugin(target.effect)
             .unwrap()
             .instance_id();
+        renderer.stop();
+        assert!(renderer.snapshot_waits_for_effects(None));
+        assert!(!renderer.snapshot_waits_for_effects(Some(Uuid::new_v4())));
+        while renderer.snapshot_waits_for_effects(None) {
+            assert!(Instant::now() < deadline, "Effect did not finish resetting after Stop");
+            renderer.effect_rack_mut(target.node).unwrap().poll_loads();
+            std::thread::sleep(Duration::from_millis(2));
+        }
         // Bypass preserves the loaded component and must not lose native editor
         // state merely because its audio processor is not currently audible.
         renderer.project.master_effects[0].enabled = false;

@@ -3496,6 +3496,16 @@ impl Renderer {
             track.instrument_startup.take();
         }
     }
+
+    fn snapshot_waits_for_effects(&self, selected_track: Option<Uuid>) -> bool {
+        if let Some(track) = selected_track {
+            return self.tracks.iter().find(|candidate| candidate.track.id == track)
+                .is_some_and(|track| track.effects.snapshot_pending());
+        }
+        self.master_effects.snapshot_pending()
+            || self.tracks.iter().any(|track| track.effects.snapshot_pending())
+            || self.bus_effects.iter().any(|(_, rack)| rack.snapshot_pending())
+    }
     fn update_latency_compensation(&mut self, audition: bool) -> Result<(), String> {
         if let Some(routing) = &mut self.routing {
             let count = routing.plan.nodes.len();
@@ -5530,7 +5540,7 @@ fn render_worker(
     let mut output = [[0.0; 2]; BLOCK];
     let mut captured = [[0.0; 2]; BLOCK];
     let mut capture = InputCapture::new(rate);
-    let mut pending_snapshots = std::collections::VecDeque::new();
+    let mut pending_snapshots = std::collections::VecDeque::<(Option<Uuid>, std::time::Instant)>::new();
     let mut snapshots: Vec<StateSnapshot> = Vec::new();
     let mut parameter_queries: Vec<ControllerQuery<Vec<ParameterInfo>>> = Vec::new();
     let mut effect_controls = effect_control::EffectControl::default();
@@ -5995,6 +6005,7 @@ fn render_worker(
                     if let Some(preview) = &mut chord_map_preview {
                         preview.panic();
                     }
+                    shared.chord_map_preview_index.store(0, Ordering::Relaxed);
                 }
                 Command::AuditionNote(id, note, velocity) => {
                     renderer.route_live_note(id, note, velocity, true, true);
@@ -6085,9 +6096,9 @@ fn render_worker(
                 }
                 Command::GetState => {
                     // Apply queued controller changes to DSP before asking for its state.
-                    pending_snapshots.push_back(None);
+                    pending_snapshots.push_back((None, std::time::Instant::now()));
                 }
-                Command::GetEffectState(track) => pending_snapshots.push_back(Some(track)),
+                Command::GetEffectState(track) => pending_snapshots.push_back((Some(track), std::time::Instant::now())),
                 Command::RecordMany(targets, start) => {
                     if let Some(preview) = &mut chord_map_preview {
                         preview.panic();
@@ -6261,7 +6272,11 @@ fn render_worker(
             }
             false
         });
-        if snapshots.is_empty() && let Some(effect_track) = pending_snapshots.pop_front() {
+        if snapshots.is_empty()
+            && let Some(&(effect_track, queued)) = pending_snapshots.front()
+            && (queued.elapsed() >= std::time::Duration::from_secs(10) || !renderer.snapshot_waits_for_effects(effect_track))
+        {
+            pending_snapshots.pop_front();
             // A stopped/reset device may leave the backing ring full forever.
             // Flush VST parameters with zero samples instead of discarding a
             // rendered block or advancing the transport/count-in to save state.
