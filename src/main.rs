@@ -112,6 +112,7 @@ enum JobResult {
         result: Result<noctave_lab::audio_warp::PreparedWarp, String>,
     },
     Bounce(PathBuf, Result<bounce_app::PreparedBounce, String>),
+    WarpSnap { request: Uuid, marker: usize, result: Result<f64, String> },
     Freeze {
         session: Uuid,
         project: Uuid,
@@ -3266,9 +3267,10 @@ impl App {
                     }
                 }
             }
-            UiAction::FitAudioTempo { clip, target_beats } => {
-                self.fit_audio_tempo(clip, target_beats);
+            UiAction::FitAudioTempo { clip, target_beats, markers } => {
+                self.fit_audio_tempo(clip, target_beats, markers);
             }
+            UiAction::SnapWarpMarker { clip, marker } => self.snap_warp_marker(clip, marker),
             UiAction::CancelAudioTempoFit => self.cancel_audio_tempo_fit(),
             UiAction::BounceAudioClip { clip } => self.request_clip_bounce(clip),
             UiAction::ExportStems | UiAction::ExportGeneratedParts => {
@@ -4581,6 +4583,7 @@ impl App {
                     };
                 }
                 JobResult::Bounce(directory, result) => self.finish_clip_bounce(directory, result),
+                JobResult::WarpSnap { request, marker, result } => self.finish_warp_snap(request, marker, result),
                 JobResult::Analysis {
                     request,
                     project,

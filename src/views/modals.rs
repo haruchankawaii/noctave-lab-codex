@@ -31,7 +31,7 @@ pub fn show(
     if ui_state.tuner_open {
         show_tuner_modal(ui_state, ctx, audio, actions);
     }
-    if let Some(draft) = ui_state.tempo_fit_dialog {
+    if let Some(draft) = ui_state.tempo_fit_dialog.take() {
         show_tempo_fit_modal(ui_state, ctx, audio, actions, draft);
     }
     if ui_state.chord_map.open {
@@ -422,10 +422,11 @@ fn show_tempo_fit_modal(
     let mut open = true;
     let clip = ui_state.project.find_clip(draft.clip);
     let pending = ui_state.tempo_fit_pending;
+    let snapping = draft.snap_request.is_some();
     egui::Window::new("Fit Audio to Tempo")
         .open(&mut open)
         .resizable(false)
-        .default_width(330.0)
+        .default_width(454.0)
         .frame(theme::main_card_frame().inner_margin(Margin::same(16)))
         .show(ctx, |ui| {
             let Some(clip) = clip else {
@@ -433,9 +434,10 @@ fn show_tempo_fit_modal(
                 return;
             };
             ui.label(format!("{} · {:.2} beats", clip.name, clip.length_beats));
-            ui.add_enabled_ui(!pending, |ui| {
+            ui.add_enabled_ui(!pending && !snapping, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Target length");
+                    let old_target = draft.target_beats;
                     ui.add(egui::DragValue::new(&mut draft.target_beats)
                         .range(0.01..=10_000.0).speed(0.1).max_decimals(4).suffix(" beats"));
                     if let Some([start, end]) = ui_state.project.loop_region
@@ -443,9 +445,48 @@ fn show_tempo_fit_modal(
                     {
                         draft.target_beats = end - start;
                     }
+                    if old_target != draft.target_beats {
+                        for marker in &mut draft.markers { marker.target_beats *= draft.target_beats / old_target; }
+                    }
                 });
+                ui.separator();
+                ui.label(format!("Source audio · {:.3} s", draft.source_seconds));
+                let mut remove = None;
+                egui::ScrollArea::vertical().max_height(226.0).show(ui, |ui| {
+                    for (index, marker) in draft.markers.iter_mut().enumerate() {
+                        ui.push_id(index, |ui| ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut marker.source_seconds).range(0.0..=draft.source_seconds)
+                                .speed(0.002).fixed_decimals(3).suffix(" s"));
+                            ui.label("→");
+                            ui.add(egui::DragValue::new(&mut marker.target_beats).range(0.0..=draft.target_beats)
+                                .speed(0.02).fixed_decimals(3).suffix(" beats"));
+                            if ui.button("Snap to Transient").clicked() {
+                                actions.push(UiAction::SnapWarpMarker { clip: draft.clip, marker: index });
+                            }
+                            if ui.button("Remove").clicked() { remove = Some(index); }
+                        }));
+                    }
+                });
+                if let Some(index) = remove { draft.markers.remove(index); }
+                if ui.add_enabled(draft.markers.len() < crate::audio_warp::MAX_WARP_MARKERS,
+                    egui::Button::new("Add Warp Marker")).clicked()
+                {
+                    let mut left = (0.0, 0.0);
+                    let mut widest = (0.0, 0, (0.0, 0.0));
+                    for (index, (right, beat)) in draft.markers.iter().map(|m| (m.source_seconds, m.target_beats))
+                        .chain([(draft.source_seconds, draft.target_beats)]).enumerate()
+                    {
+                        if right - left.0 > widest.0 {
+                            widest = (right - left.0, index, ((left.0 + right) * 0.5, (left.1 + beat) * 0.5));
+                        }
+                        left = (right, beat);
+                    }
+                    draft.markers.insert(widest.1, crate::audio_warp::WarpMarker {
+                        source_seconds: widest.2.0, target_beats: widest.2.1,
+                    });
+                }
             });
-            let error = crate::audio_warp::WarpRequest::new(&ui_state.project, draft.clip, draft.target_beats).err();
+            let error = crate::audio_warp::WarpRequest::with_markers(&ui_state.project, draft.clip, draft.target_beats, draft.markers.clone()).err();
             if pending {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
@@ -454,15 +495,18 @@ fn show_tempo_fit_modal(
                         actions.push(UiAction::CancelAudioTempoFit);
                     }
                 });
+            } else if snapping {
+                ui.label("Finding the nearby transient…");
             } else {
                 if let Some(error) = &error {
                     ui.label(error);
                 }
                 if ui.add_enabled(
-                    error.is_none() && !audio.recording && (draft.target_beats - clip.length_beats).abs() > 1e-6,
+                    error.is_none() && !audio.recording
+                        && (!draft.markers.is_empty() || clip.warp_source.is_some() || (draft.target_beats - clip.length_beats).abs() > 1e-6),
                     egui::Button::new("Fit and keep pitch"),
                 ).clicked() {
-                    actions.push(UiAction::FitAudioTempo { clip: draft.clip, target_beats: draft.target_beats });
+                    actions.push(UiAction::FitAudioTempo { clip: draft.clip, target_beats: draft.target_beats, markers: draft.markers.clone() });
                 }
             }
             if !ui_state.tempo_fit_message.is_empty() {

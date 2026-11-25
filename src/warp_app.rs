@@ -1,14 +1,19 @@
 use super::*;
-use noctave_lab::audio_warp::{PreparedWarp, WarpRequest};
+use noctave_lab::audio_warp::{PreparedWarp, WarpMarker, WarpRequest};
 
 impl App {
-    pub(super) fn fit_audio_tempo(&mut self, clip: Uuid, target_beats: f64) {
+    pub(super) fn fit_audio_tempo(
+        &mut self,
+        clip: Uuid,
+        target_beats: f64,
+        markers: Vec<WarpMarker>,
+    ) {
         if self.mix_busy() || self.mix_jobs.pending() {
             self.ui.tempo_fit_message =
                 "Finish recording or the active render before fitting audio".into();
             return;
         }
-        let fit = match WarpRequest::new(&self.ui.project, clip, target_beats) {
+        let fit = match WarpRequest::with_markers(&self.ui.project, clip, target_beats, markers) {
             Ok(fit) => fit,
             Err(error) => {
                 self.ui.tempo_fit_message = error;
@@ -29,6 +34,61 @@ impl App {
                 result,
             });
         });
+    }
+
+    pub(super) fn snap_warp_marker(&mut self, clip: Uuid, marker: usize) {
+        let Some(draft) = self
+            .ui
+            .tempo_fit_dialog
+            .as_mut()
+            .filter(|draft| draft.clip == clip && draft.snap_request.is_none())
+        else {
+            return;
+        };
+        let Some(point) = draft.markers.get(marker) else {
+            return;
+        };
+        let seconds = point.source_seconds;
+        let request = Uuid::new_v4();
+        draft.snap_request = Some(request);
+        self.ui.tempo_fit_message.clear();
+        let project = self.ui.project.clone();
+        let directory = self.directory.clone();
+        let (tx, rx) = mpsc::channel();
+        self.jobs.push(rx);
+        std::thread::spawn(move || {
+            let result = noctave_lab::audio_warp::snap_marker(&project, &directory, clip, seconds);
+            let _ = tx.send(JobResult::WarpSnap {
+                request,
+                marker,
+                result,
+            });
+        });
+    }
+
+    pub(super) fn finish_warp_snap(
+        &mut self,
+        request: Uuid,
+        marker: usize,
+        result: Result<f64, String>,
+    ) {
+        let Some(draft) = self
+            .ui
+            .tempo_fit_dialog
+            .as_mut()
+            .filter(|draft| draft.snap_request == Some(request))
+        else {
+            return;
+        };
+        draft.snap_request = None;
+        match result {
+            Ok(seconds) if marker < draft.markers.len() => {
+                draft.markers[marker].source_seconds = seconds;
+                self.ui.tempo_fit_message = format!("Marker snapped to {seconds:.3} s");
+            }
+            Ok(_) => {}
+            Err(error) => self.ui.tempo_fit_message = error,
+        }
     }
 
     pub(super) fn cancel_audio_tempo_fit(&mut self) {

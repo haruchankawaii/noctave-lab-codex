@@ -487,7 +487,8 @@ pub enum UiAction {
     ClearReferenceTrack { for_master: bool },
     CompareReference { for_master: bool },
     StopReferenceComparison,
-    FitAudioTempo { clip: Uuid, target_beats: f64 },
+    FitAudioTempo { clip: Uuid, target_beats: f64, markers: Vec<crate::audio_warp::WarpMarker> },
+    SnapWarpMarker { clip: Uuid, marker: usize },
     CancelAudioTempoFit,
     BounceAudioClip { clip: Uuid },
     AnalyzeMaster,
@@ -766,10 +767,13 @@ pub enum GuitarToneAction {
     Delete(Uuid),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct TempoFitDialog {
     pub clip: Uuid,
     pub target_beats: f64,
+    pub source_seconds: f64,
+    pub markers: Vec<crate::audio_warp::WarpMarker>,
+    pub snap_request: Option<Uuid>,
 }
 
 pub struct DawUi {

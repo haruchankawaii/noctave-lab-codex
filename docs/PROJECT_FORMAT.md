@@ -272,6 +272,10 @@ the visible source range and writes a derived WAV. The start position stays on
 the beat grid. Time fitting supports 0.5× to 2× the original duration, from 40 ms
 to two minutes. The source link supports repeated fits from the original
 material and portable Save As. Undo restores the previous clip.
+Use **Add Warp Marker** to pin a source time to a beat offset within the clip.
+**Snap to Transient** moves the marker to a nearby attack in the original WAV.
+Each interval between markers supports a 0.5× to 2× duration change. Saved
+markers keep their source positions when a fitted clip is trimmed or fitted again.
 For audio, `source_offset_beats` encodes source seconds at the base `bpm`, not
 the local automated BPM. Trims and splits use elapsed musical time to advance
 the source offset; moves and pastes preserve the visible duration in seconds.

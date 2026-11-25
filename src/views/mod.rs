@@ -686,8 +686,15 @@ fn delete_selected_notes_or_clip(ui_state: &mut DawUi, actions: &mut Vec<UiActio
 fn open_tempo_fit(ui_state: &mut DawUi, clip: &crate::model::Clip) {
     if !ui_state.tempo_fit_pending {
         let target_beats = ui_state.project.loop_region.map_or(clip.length_beats, |[start, end]| end - start);
-        ui_state.tempo_fit_dialog = Some(crate::ui::TempoFitDialog { clip: clip.id, target_beats });
-        ui_state.tempo_fit_message.clear();
+        match crate::audio_warp::editable_markers(&ui_state.project, clip, target_beats) {
+            Ok((source_seconds, markers)) => {
+                ui_state.tempo_fit_dialog = Some(crate::ui::TempoFitDialog {
+                    clip: clip.id, target_beats, source_seconds, markers, snap_request: None,
+                });
+                ui_state.tempo_fit_message.clear();
+            }
+            Err(error) => ui_state.status_toast = error,
+        }
     }
 }
 

@@ -9,12 +9,28 @@ use uuid::Uuid;
 
 const MAX_SECONDS: f64 = 120.0;
 const RATIO: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+pub const MAX_WARP_MARKERS: usize = 24;
+const MIN_SEGMENT_SECONDS: f64 = 0.04;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WarpMarker {
+    pub source_seconds: f64,
+    pub target_beats: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct WarpAnchor {
+    source_seconds: f64,
+    output_fraction: f64,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WarpSource {
     pub path: String,
     pub offset_seconds: f64,
     pub duration_seconds: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    anchors: Vec<WarpAnchor>,
 }
 
 impl WarpSource {
@@ -27,7 +43,48 @@ impl WarpSource {
         {
             return Err("Invalid original source for a tempo-fitted clip".into());
         }
+        let mut previous = [0.0, 0.0];
+        if self.anchors.len() > MAX_WARP_MARKERS
+            || self.anchors.iter().any(|anchor| {
+                let valid = anchor.source_seconds > previous[0]
+                    && anchor.source_seconds < self.duration_seconds
+                    && anchor.output_fraction > previous[1]
+                    && anchor.output_fraction < 1.0;
+                previous = [anchor.source_seconds, anchor.output_fraction];
+                !valid
+            })
+        {
+            return Err("Invalid tempo-fit marker positions".into());
+        }
         Ok(())
+    }
+
+    fn translate(&self, position: f64, source_to_output: bool) -> f64 {
+        let pair = |point: WarpAnchor| {
+            if source_to_output {
+                [point.source_seconds, point.output_fraction]
+            } else {
+                [point.output_fraction, point.source_seconds]
+            }
+        };
+        let index = self
+            .anchors
+            .partition_point(|anchor| pair(*anchor)[0] <= position);
+        let [left, start] = index
+            .checked_sub(1)
+            .map_or([0.0; 2], |i| pair(self.anchors[i]));
+        let [right, end] = self
+            .anchors
+            .get(index)
+            .copied()
+            .map(pair)
+            .unwrap_or_else(|| {
+                pair(WarpAnchor {
+                    source_seconds: self.duration_seconds,
+                    output_fraction: 1.0,
+                })
+            });
+        start + (position - left) / (right - left) * (end - start)
     }
 }
 
@@ -39,12 +96,24 @@ pub struct WarpRequest {
     authored_start: f64,
     playback_path: String,
     playback_span: [f64; 2],
+    playback_duration: f64,
+    prior_warp: Option<WarpSource>,
     source: WarpSource,
+    markers: Vec<WarpMarker>,
     target_seconds: f64,
 }
 
 impl WarpRequest {
     pub fn new(project: &Project, clip_id: Uuid, target_beats: f64) -> Result<Self, String> {
+        Self::with_markers(project, clip_id, target_beats, Vec::new())
+    }
+
+    pub fn with_markers(
+        project: &Project,
+        clip_id: Uuid,
+        target_beats: f64,
+        markers: Vec<WarpMarker>,
+    ) -> Result<Self, String> {
         let clip = project
             .find_clip(clip_id)
             .ok_or("Select an audio clip to fit its tempo")?;
@@ -65,25 +134,16 @@ impl WarpRequest {
         let target_seconds =
             project.seconds_between(clip.start_beat, clip.start_beat + target_beats);
         let playback_span = project.clip_audio_span(clip);
-        let playback_duration = playback_span[1] - playback_span[0];
-        let source = if let Some(original) = &clip.warp_source {
-            let scale = original.duration_seconds / source_duration_seconds;
-            // A trim of the derived file identifies the corresponding window
-            // of the original. Always fit from that source on repeated edits.
-            let start = playback_span[0].clamp(0.0, *source_duration_seconds);
-            let end = playback_span[1].clamp(start, *source_duration_seconds);
-            WarpSource {
-                path: original.path.clone(),
-                offset_seconds: original.offset_seconds + start * scale,
-                duration_seconds: (end - start) * scale,
-            }
-        } else {
-            WarpSource {
-                path: path.clone(),
-                offset_seconds: playback_span[0],
-                duration_seconds: playback_duration,
-            }
-        };
+        let mut source = original_window(project, clip)?;
+        source.anchors = markers
+            .iter()
+            .map(|marker| WarpAnchor {
+                source_seconds: marker.source_seconds,
+                output_fraction: project
+                    .seconds_between(clip.start_beat, clip.start_beat + marker.target_beats)
+                    / target_seconds,
+            })
+            .collect();
         source.validate()?;
         if !(0.04..=MAX_SECONDS).contains(&source.duration_seconds)
             || !(0.04..=MAX_SECONDS).contains(&target_seconds)
@@ -92,8 +152,20 @@ impl WarpRequest {
                 "Tempo fit supports clips and destinations from 40 ms to two minutes".into(),
             );
         }
-        if !RATIO.contains(&(target_seconds / source.duration_seconds)) {
-            return Err("Choose a length between 0.5× and 2× the original audio duration".into());
+        let mut previous = [0.0, 0.0];
+        for anchor in source.anchors.iter().copied().chain([WarpAnchor {
+            source_seconds: source.duration_seconds,
+            output_fraction: 1.0,
+        }]) {
+            let input = anchor.source_seconds - previous[0];
+            let output = (anchor.output_fraction - previous[1]) * target_seconds;
+            if input < MIN_SEGMENT_SECONDS
+                || output < MIN_SEGMENT_SECONDS
+                || !RATIO.contains(&(output / input))
+            {
+                return Err("Keep each warp segment at least 40 ms and between 0.5× and 2× its original length".into());
+            }
+            previous = [anchor.source_seconds, anchor.output_fraction];
         }
         Ok(Self {
             project_id: project.id,
@@ -102,7 +174,10 @@ impl WarpRequest {
             authored_start: clip.start_beat,
             playback_path: path.clone(),
             playback_span,
+            playback_duration: *source_duration_seconds,
+            prior_warp: clip.warp_source.clone(),
             source,
+            markers,
             target_seconds,
         })
     }
@@ -127,10 +202,30 @@ impl WarpRequest {
             return Err("The selected span extends beyond its source WAV".into());
         }
         let frames = (self.target_seconds * f64::from(wave.sample_rate)).round() as usize;
-        let fitted = WaveData {
-            samples: stretch(&wave.samples, wave.sample_rate, frames, cancelled)?,
+        let mut fitted = WaveData {
+            samples: Vec::with_capacity(frames),
             sample_rate: wave.sample_rate,
         };
+        let mut input_start = 0;
+        let mut output_start = 0;
+        for anchor in &self.source.anchors {
+            let input_end = (anchor.source_seconds * f64::from(wave.sample_rate)).round() as usize;
+            let output_end = (anchor.output_fraction * frames as f64).round() as usize;
+            fitted.samples.extend(stretch(
+                &wave.samples[input_start..input_end],
+                wave.sample_rate,
+                output_end - output_start,
+                cancelled,
+            )?);
+            input_start = input_end;
+            output_start = output_end;
+        }
+        fitted.samples.extend(stretch(
+            &wave.samples[input_start..],
+            wave.sample_rate,
+            frames - output_start,
+            cancelled,
+        )?);
         check_cancel(cancelled)?;
         let relative = format!("assets/audio/warp-{}.wav", Uuid::new_v4());
         let path = directory.join(&relative);
@@ -180,7 +275,13 @@ pub struct PreparedWarp {
 
 impl PreparedWarp {
     pub fn apply(mut self, project: &mut Project) -> Result<(), String> {
-        if WarpRequest::new(project, self.request.clip_id, self.request.target_beats).as_ref()
+        if WarpRequest::with_markers(
+            project,
+            self.request.clip_id,
+            self.request.target_beats,
+            self.request.markers.clone(),
+        )
+        .as_ref()
             != Ok(&self.request)
         {
             return Err(
@@ -188,11 +289,22 @@ impl PreparedWarp {
             );
         }
         let clip = project.find_clip_mut(self.request.clip_id).unwrap();
-        let [start, end] = self.request.playback_span;
-        let scale = self.request.target_seconds / (end - start);
+        let [start, _] = self.request.playback_span;
+        let map = |seconds: f64| {
+            let original = self
+                .request
+                .prior_warp
+                .as_ref()
+                .map_or(seconds - start, |prior| {
+                    prior.offset_seconds
+                        + prior.translate(seconds / self.request.playback_duration, false)
+                        - self.request.source.offset_seconds
+                });
+            self.request.source.translate(original, true) * self.request.target_seconds
+        };
         let move_fade = |fade: ClipFade| ClipFade {
-            start_seconds: (fade.start_seconds - start) * scale,
-            end_seconds: (fade.end_seconds - start) * scale,
+            start_seconds: map(fade.start_seconds),
+            end_seconds: map(fade.end_seconds),
         };
         let mut edit = clip.audio_edit;
         edit.fade_in = edit.fade_in.map(move_fade);
@@ -206,6 +318,122 @@ impl PreparedWarp {
         self.temporary = None;
         Ok(())
     }
+}
+
+fn original_window(project: &Project, clip: &crate::model::Clip) -> Result<WarpSource, String> {
+    let ClipContent::Audio {
+        path,
+        source_duration_seconds,
+        ..
+    } = &clip.content
+    else {
+        return Err("Tempo fit requires an audio clip".into());
+    };
+    let [start, end] = project.clip_audio_span(clip);
+    let (path, offset_seconds, duration_seconds) = if let Some(prior) = &clip.warp_source {
+        if *source_duration_seconds <= 0.0 {
+            return Err("The warped WAV is missing its duration".into());
+        }
+        let at = |seconds: f64| {
+            prior.translate((seconds / source_duration_seconds).clamp(0.0, 1.0), false)
+        };
+        let from = at(start);
+        (
+            prior.path.clone(),
+            prior.offset_seconds + from,
+            at(end) - from,
+        )
+    } else {
+        (path.clone(), start, end - start)
+    };
+    let source = WarpSource {
+        path,
+        offset_seconds,
+        duration_seconds,
+        anchors: Vec::new(),
+    };
+    source.validate()?;
+    Ok(source)
+}
+
+/// Recover the interior anchors that are still inside the visible source window.
+pub fn editable_markers(
+    project: &Project,
+    clip: &crate::model::Clip,
+    target_beats: f64,
+) -> Result<(f64, Vec<WarpMarker>), String> {
+    let window = original_window(project, clip)?;
+    let [start, end] = project.clip_audio_span(clip);
+    let ClipContent::Audio {
+        source_duration_seconds,
+        ..
+    } = clip.content
+    else {
+        unreachable!()
+    };
+    let mut markers = Vec::new();
+    if let Some(prior) = &clip.warp_source {
+        for anchor in &prior.anchors {
+            let seconds = anchor.output_fraction * source_duration_seconds;
+            if seconds > start && seconds < end {
+                let beat =
+                    project.advance_beats(clip.start_beat, seconds - start) - clip.start_beat;
+                markers.push(WarpMarker {
+                    source_seconds: prior.offset_seconds + anchor.source_seconds
+                        - window.offset_seconds,
+                    target_beats: beat * target_beats / clip.length_beats,
+                });
+            }
+        }
+    }
+    Ok((window.duration_seconds, markers))
+}
+
+pub fn snap_marker(
+    project: &Project,
+    directory: &Path,
+    clip_id: Uuid,
+    seconds: f64,
+) -> Result<f64, String> {
+    let clip = project
+        .find_clip(clip_id)
+        .ok_or("The audio clip is no longer available")?;
+    let window = original_window(project, clip)?;
+    if !seconds.is_finite() || seconds <= 0.0 || seconds >= window.duration_seconds {
+        return Err("Place the marker inside the source audio before snapping".into());
+    }
+    let start = (seconds - 0.090).max(0.0);
+    let end = (seconds + 0.090).min(window.duration_seconds);
+    let path = Project::resolve_audio_path(&window.path, directory);
+    let wave = load_wave_window(&path, Some((window.offset_seconds + start, end - start)))?;
+    find_onset(&wave, seconds - start)
+        .map(|onset| onset + start)
+        .ok_or_else(|| "No clear transient within 75 ms of this marker".into())
+}
+
+fn find_onset(wave: &WaveData, near: f64) -> Option<f64> {
+    let rate = f64::from(wave.sample_rate);
+    let hop = (wave.sample_rate as usize / 1000).max(1);
+    let energy: Vec<_> = wave
+        .samples
+        .chunks_exact(hop)
+        .map(|chunk| {
+            let sum: f32 = chunk.iter().flatten().map(|sample| sample * sample).sum();
+            (sum / (hop * 2) as f32).sqrt()
+        })
+        .collect();
+    let peak = energy.iter().copied().fold(0.0_f32, f32::max);
+    (4..energy.len().saturating_sub(2))
+        .filter_map(|index| {
+            let time = index as f64 * hop as f64 / rate;
+            let distance = (time - near).abs();
+            let before = energy[index - 4..index].iter().sum::<f32>() * 0.25;
+            let after = energy[index..index + 3].iter().sum::<f32>() / 3.0;
+            let rise = (after - before) * (1.0 - (distance / 0.095) as f32);
+            (distance <= 0.075 && rise > (peak * 0.085).max(0.00008)).then_some((time, rise))
+        })
+        .max_by(|left, right| left.1.total_cmp(&right.1))
+        .map(|(seconds, _)| seconds)
 }
 
 impl Drop for PreparedWarp {
@@ -426,5 +654,72 @@ mod tests {
             6_000
         );
         assert_eq!(fs::read(original).unwrap(), original_bytes);
+    }
+
+    #[test]
+    fn marker_snaps_to_attack_pins_it_to_a_beat_and_maps_a_later_trim_to_the_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let rate = 8_000;
+        let original = directory.path().join("attack.wav");
+        let mut writer = hound::WavWriter::create(
+            &original,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: rate,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for i in 0..rate {
+            let value = if i >= rate / 2 && i < rate / 2 + 800 {
+                15_000_i16
+            } else {
+                0_i16
+            };
+            writer.write_sample(value).unwrap();
+        }
+        writer.finalize().unwrap();
+        let mut project = Project::new();
+        project.bpm = 120.0;
+        let track = project.add_track(TrackKind::Audio);
+        let clip = project
+            .add_recorded_audio(&original, track, 0.0, None)
+            .unwrap();
+        let attack = snap_marker(&project, directory.path(), clip, 0.53).unwrap();
+        assert!((attack - 0.5).abs() <= 0.003, "{attack}");
+        let request = WarpRequest::with_markers(
+            &project,
+            clip,
+            2.0,
+            vec![WarpMarker {
+                source_seconds: attack,
+                target_beats: 1.4,
+            }],
+        )
+        .unwrap();
+        request
+            .prepare(directory.path(), &AtomicBool::new(false))
+            .unwrap()
+            .apply(&mut project)
+            .unwrap();
+        let checked = project.find_clip(clip).unwrap();
+        let ClipContent::Audio { path, .. } = &checked.content else {
+            panic!("Expected warped WAV")
+        };
+        let wave = load_wave(directory.path().join(path)).unwrap();
+        let first = wave
+            .samples
+            .iter()
+            .position(|frame| frame[0] > 0.1)
+            .unwrap();
+        assert!((first as f64 / f64::from(rate) - 0.7).abs() < 0.006);
+        let (_, restored) = editable_markers(&project, checked, 2.0).unwrap();
+        assert!((restored[0].target_beats - 1.4).abs() < 1e-8);
+        let checked = project.find_clip_mut(clip).unwrap();
+        checked.source_offset_beats = 1.4;
+        checked.length_beats = 0.6;
+        let repeat = WarpRequest::new(&project, clip, 0.9).unwrap();
+        assert!((repeat.source.offset_seconds - attack).abs() < 1e-8);
     }
 }
