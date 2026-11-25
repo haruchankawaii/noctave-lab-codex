@@ -99,6 +99,7 @@ fn track_eligible_base(project: &Project, track: &Track, selected: Option<Uuid>)
     project.cache_settings.enabled
         && track.kind == TrackKind::Midi
         && track.has_instrument()
+        && !project.routing.has_instrument_outputs(track.id)
         && !track
             .external_drum_rack
             .as_ref()

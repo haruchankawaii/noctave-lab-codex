@@ -542,6 +542,7 @@ pub enum EngineEvent {
         track_id: Uuid,
         path: String,
         class_id: String,
+        outputs: Vec<crate::plugins::InstrumentOutputPort>,
     },
     InstrumentFailed {
         track_id: Uuid,
@@ -3408,6 +3409,7 @@ impl Renderer {
             let request = pending.request.clone();
             match result {
                 Ok(loaded) => {
+                    let outputs = loaded.plugin.output_ports();
                     track.base_state = loaded.base_state;
                     track.plugin = Some(loaded.plugin);
                     track.instrument_failure = None;
@@ -3424,6 +3426,7 @@ impl Renderer {
                         track_id: request.track_id,
                         path: request.reference.path,
                         class_id: request.reference.class_id,
+                        outputs,
                     });
                     changed = true;
                 }
@@ -3459,6 +3462,7 @@ impl Renderer {
                 track_id,
                 ref path,
                 ref class_id,
+                ..
             } = event
                 && self.tracks.iter().any(|track| {
                     track.track.id == track_id
@@ -4190,6 +4194,9 @@ impl Renderer {
                             plugin.output_bus_count(),
                             |bus, left, right| plugin.copy_output_bus(bus, left, right),
                         )?;
+                        track.source_peak = track.source_peak.max(peak);
+                    } else if let Some(routing) = &mut self.routing {
+                        let peak = routing.capture_instrument_outputs(track_index, frames, plugin)?;
                         track.source_peak = track.source_peak.max(peak);
                     }
                 } else if let Some(synth) = &mut track.synth {
@@ -5667,13 +5674,14 @@ fn render_worker(
                     // The UI publishes current dry-monitor gains immediately.
                     // A slow project/plugin load must never restore stale gains.
                     for track in &renderer.tracks {
-                        if track.plugin.is_some()
+                        if let Some(plugin) = &track.plugin
                             && let Some(reference) = &track.track.plugin
                         {
                             let _ = events.send(EngineEvent::InstrumentReady {
                                 track_id: track.track.id,
                                 path: reference.path.clone(),
                                 class_id: reference.class_id.clone(),
+                                outputs: plugin.output_ports(),
                             });
                         }
                     }

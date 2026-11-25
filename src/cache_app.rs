@@ -334,6 +334,10 @@ impl App {
         let Some(track) = self.ui.project.find_track(id) else {
             return;
         };
+        if self.ui.project.routing.has_instrument_outputs(id) {
+            self.message = "Freeze requires a single stereo output. Export the instrument buses as stems to print them separately.".into();
+            return;
+        }
         if track.kind != TrackKind::Midi
             || !track.has_instrument()
             || (track.clips.is_empty()

@@ -211,6 +211,7 @@ pub struct AudioView {
     pub underruns: u64,
     pub plugins: Vec<UiPlugin>,
     pub parameters: Vec<UiParameter>,
+    pub instrument_outputs: Vec<crate::plugins::InstrumentOutputPort>,
     pub effect_parameters: Vec<UiParameter>,
     pub effect_parameter_target: Option<EffectTarget>,
     pub effect_editor_open: bool,
@@ -298,6 +299,7 @@ impl Default for AudioView {
             underruns: 0,
             plugins: Vec::new(),
             parameters: Vec::new(),
+            instrument_outputs: Vec::new(),
             effect_parameters: Vec::new(),
             effect_parameter_target: None,
             effect_editor_open: false,
@@ -396,6 +398,11 @@ pub enum UiAction {
     ApplyMetalcoreTone { track: Uuid },
     UnloadPlugin { track: Uuid },
     SetParameter { track: Uuid, id: u32, value: f64 },
+    RouteInstrumentOutput {
+        source: crate::routing::InstrumentOutput,
+        bus: Option<Uuid>,
+        name: Option<String>,
+    },
     SetHostRelease {
         track: Uuid,
         settings: HostReleaseSettings,

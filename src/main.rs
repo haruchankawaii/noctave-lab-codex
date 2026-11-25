@@ -453,6 +453,7 @@ struct App {
     audio_restart_last: Option<Instant>,
     plugins: Vec<plugins::PluginDescriptor>,
     parameters: Vec<UiParameter>,
+    instrument_outputs: HashMap<Uuid, Vec<plugins::InstrumentOutputPort>>,
     parameter_track: Option<Uuid>,
     effect_controls: effect_app::EffectRuntime,
     jobs: Vec<Receiver<JobResult>>,
@@ -712,6 +713,7 @@ impl App {
             audio_restart_last: None,
             plugins,
             parameters: Vec::new(),
+            instrument_outputs: HashMap::new(),
             parameter_track: None,
             effect_controls: effect_app::EffectRuntime::default(),
             jobs: Vec::new(),
@@ -1128,6 +1130,7 @@ impl App {
                 self.ui.set_bass_pending(false);
                 self.ui.set_harmony_pending(false);
                 self.reset_live_notes();
+                self.instrument_outputs.clear();
                 self.reset_cache_runtime();
                 self.directory = path.parent().unwrap_or(Path::new(".")).to_path_buf();
                 self.ui.replace_project(project, Some(path.to_owned()));
@@ -2472,6 +2475,10 @@ impl App {
         });
     }
     fn request_freeze(&mut self, track: Uuid, region: Option<cache_app::RegionJobMeta>) {
+        if self.ui.project.routing.has_instrument_outputs(track) {
+            self.message = "Freeze requires a single stereo output. Export the instrument buses as stems to print them separately.".into();
+            return;
+        }
         if !self.takes.is_empty()
             || self
                 .engine
@@ -2661,7 +2668,13 @@ impl App {
     }
     fn assign_instrument(&mut self, track: Uuid, plugin: model::PluginRef) {
         self.release_track_notes(track);
+        self.instrument_outputs.remove(&track);
         let identity = (plugin.path.clone(), plugin.class_id.clone());
+        if self.ui.project.find_track(track).and_then(|track| track.plugin.as_ref())
+            .is_none_or(|previous| previous.path != identity.0 || previous.class_id != identity.1)
+        {
+            self.ui.project.routing.disconnect_instrument_outputs(track);
+        }
         for candidate in &mut self.ui.project.tracks {
             if candidate.kind == TrackKind::Midi && candidate.id != track {
                 candidate.armed = false;
@@ -2785,6 +2798,8 @@ impl App {
             id
         });
         self.release_track_notes(id);
+        self.instrument_outputs.remove(&id);
+        self.ui.project.routing.disconnect_instrument_outputs(id);
         self.pending_editors.remove(&id);
         for candidate in &mut self.ui.project.tracks {
             if candidate.kind == TrackKind::Midi && candidate.id != id {
@@ -3452,9 +3467,11 @@ impl App {
                 }
             }
             UiAction::UnloadPlugin { track } => {
+                self.instrument_outputs.remove(&track);
                 self.release_track_notes(track);
                 self.pending_editors.remove(&track);
                 self.ui.checkpoint();
+                self.ui.project.routing.disconnect_instrument_outputs(track);
                 if let Some(target) = self.ui.project.find_track_mut(track) {
                     target.plugin = None;
                     target.native_instrument = None;
@@ -3474,6 +3491,19 @@ impl App {
                 }
                 self.sync_needed = true;
                 self.message = format!("Updated instrument parameter on track {track}");
+            }
+            UiAction::RouteInstrumentOutput { source, bus, name } => {
+                let mut candidate = self.ui.project.clone();
+                match noctave_lab::routing::route_instrument_output(&mut candidate, source, bus, name.as_deref()) {
+                    Ok(()) => {
+                        self.ui.checkpoint();
+                        self.ui.project = candidate;
+                        self.ui.project_changed();
+                        self.sync_needed = true;
+                        self.message = "Updated VST3 instrument output routing".into();
+                    }
+                    Err(error) => self.message = error,
+                }
             }
             UiAction::SetHostRelease { track, settings } => {
                 if settings.validate().is_err()
@@ -4225,6 +4255,7 @@ impl App {
                     track_id,
                     path,
                     class_id,
+                    outputs,
                 } => {
                     if let Some(track) = self.ui.project.find_track_mut(track_id)
                         && track.plugin.as_ref().is_some_and(|plugin| {
@@ -4232,6 +4263,7 @@ impl App {
                         })
                     {
                         refresh_noctave_layout(track);
+                        self.instrument_outputs.insert(track_id, outputs);
                     }
                     if self
                         .pending_editors
@@ -4260,6 +4292,7 @@ impl App {
                     class_id,
                     error,
                 } => {
+                    self.instrument_outputs.remove(&track_id);
                     self.instrument_failed(track_id, path, class_id, error);
                 }
                 EngineEvent::EditorState { track_id, open } => {
@@ -4948,6 +4981,8 @@ impl eframe::App for App {
             } else {
                 Vec::new()
             },
+            instrument_outputs: self.ui.selected_track.and_then(|track| self.instrument_outputs.get(&track))
+                .cloned().unwrap_or_default(),
             effect_parameters: if self.ui.show_bottom_dock
                 && self.ui.bottom_tab == noctave_lab::ui::BottomTab::Efek
             {
@@ -5761,6 +5796,7 @@ mod tests {
             audio_restart_last: None,
             plugins: Vec::new(),
             parameters: Vec::new(),
+            instrument_outputs: HashMap::new(),
             parameter_track: None,
             effect_controls: effect_app::EffectRuntime::default(),
             jobs: Vec::new(),

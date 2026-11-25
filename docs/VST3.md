@@ -38,6 +38,17 @@ Drag a browser instrument onto a MIDI header/lane, or drop it into empty arrange
 
 Saving plugin state calls the actual VST3 component/controller state interfaces. Restoring the state first releases held notes, restores the state, and refreshes bus buffer layout. Latency and tail values are exposed to the engine through `latency_samples()` and `tail_samples()`.
 
+## Instrument multi-output
+
+Choose the output for each sound in the instrument's native mixer. Then open
+**Instrument → Instrument Outputs** and assign each mono/stereo auxiliary output
+to a Mixer bus. Use **Create Mixer Bus…** to give that output its own fader,
+inserts, pan, mute and solo. The main output still uses the instrument track.
+One MIDI track and one VST3 instance drive all of its assigned outputs. The
+bindings are saved with the project, and terminal buses are included in stem
+export. Freeze requires a single stereo output. To print separate channels,
+export the buses as stems.
+
 ## Audio-effect insert hosting (0.28)
 
 Scan results distinguish instrument classes from `Fx` classes using the VST3

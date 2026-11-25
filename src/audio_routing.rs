@@ -16,6 +16,7 @@ struct AudioLink {
     tap: SendTap,
     enabled: bool,
     is_output: bool,
+    instrument_output: Option<(usize, Box<Block>)>,
     delay: VecDeque<[f32; 2]>,
 }
 struct KeyLink {
@@ -56,6 +57,7 @@ impl RoutingRuntime {
                     && a.sends.len() == b.sends.len()
                     && a.sends.iter().zip(&b.sends).all(|(a, b)| {
                         a.id == b.id && a.destination == b.destination && a.tap == b.tap
+                            && a.instrument_output == b.instrument_output
                     })
             })
             && self.plan.sidechains.len() == next.sidechains.len()
@@ -115,6 +117,7 @@ impl RoutingRuntime {
                     tap: SendTap::PostFader,
                     enabled: true,
                     is_output: true,
+                    instrument_output: None,
                     delay: VecDeque::new(),
                 });
             }
@@ -126,6 +129,7 @@ impl RoutingRuntime {
                     tap: send.tap,
                     enabled: send.enabled,
                     is_output: false,
+                    instrument_output: send.instrument_output.map(|bus| (bus, Box::new([[0.0; 2]; BLOCK]))),
                     delay: VecDeque::new(),
                 });
             }
@@ -221,6 +225,9 @@ impl RoutingRuntime {
         for block in &mut self.post {
             block[..frames].fill([0.0; 2]);
         }
+        for (_, samples) in self.links.iter_mut().filter_map(|edge| edge.instrument_output.as_mut()) {
+            samples[..frames].fill([0.0; 2]);
+        }
     }
 
     pub fn configure_latency(
@@ -237,7 +244,7 @@ impl RoutingRuntime {
                 .iter()
                 .filter(|edge| edge.enabled && edge.destination == node)
             {
-                input = input.max(self.output_latency[edge.source]);
+                input = input.max(edge.arrival(source, &self.output_latency));
             }
             for key in self
                 .keys
@@ -265,7 +272,7 @@ impl RoutingRuntime {
         for edge in &self.links {
             storage = storage.saturating_add(
                 self.input_latency[edge.destination]
-                    .saturating_sub(self.output_latency[edge.source]),
+                    .saturating_sub(edge.arrival(source, &self.output_latency)),
             );
         }
         for key in &mut self.keys {
@@ -288,10 +295,11 @@ impl RoutingRuntime {
             );
         }
         for edge in &mut self.links {
+            let arrival = edge.arrival(source, &self.output_latency);
             resize_delay(
                 &mut edge.delay,
                 self.input_latency[edge.destination]
-                    .saturating_sub(self.output_latency[edge.source]),
+                    .saturating_sub(arrival),
             );
         }
         for key in &mut self.keys {
@@ -311,6 +319,29 @@ impl RoutingRuntime {
             self.input[track][index][0] += frame[0];
             self.input[track][index][1] += frame[1];
         }
+    }
+
+    pub fn capture_instrument_outputs(
+        &mut self,
+        track: usize,
+        frames: usize,
+        plugin: &crate::plugins::PluginInstrument,
+    ) -> Result<f32, String> {
+        let mut left = [0.0; BLOCK];
+        let mut right = [0.0; BLOCK];
+        let mut peak = 0.0_f32;
+        for edge in self.links.iter_mut().filter(|edge| edge.source == track && edge.enabled) {
+            if let Some((port, samples)) = &mut edge.instrument_output
+                && *port < plugin.output_bus_count()
+            {
+                plugin.copy_output_bus(*port, &mut left[..frames], &mut right[..frames])?;
+                for index in 0..frames {
+                    samples[index] = [left[index], right[index]];
+                    peak = peak.max(left[index].abs()).max(right[index].abs());
+                }
+            }
+        }
+        Ok(peak)
     }
     pub fn input(&self, node: usize, frames: usize) -> Block {
         let mut result = [[0.0; 2]; BLOCK];
@@ -373,22 +404,25 @@ impl RoutingRuntime {
             let selected = !self.solo
                 || (self.before_solo[node] && self.before_solo[edge.destination])
                 || (self.after_solo[node] && self.after_solo[edge.destination]);
-            let has_send_auto = !edge.is_output
+            let has_send_auto = !edge.is_output && edge.instrument_output.is_none()
                 && matches!(self.plan.nodes[edge.destination], MixerNode::Bus(_))
                 && if let MixerNode::Bus(bus_id) = self.plan.nodes[edge.destination] {
                     fill_send_gain(bus_id, edge.gain, &mut send_buf[..count])
                 } else {
                     false
                 };
-            let source = match edge.tap {
-                SendTap::PreFader => &self.pre[node],
-                SendTap::PostFader => &self.post[node],
+            let source = match &edge.instrument_output {
+                Some((_, samples)) => samples.as_ref(),
+                None => match edge.tap {
+                    SendTap::PreFader => &self.pre[node],
+                    SendTap::PostFader => &self.post[node],
+                },
             };
             for (index, frame) in source[..count].iter().enumerate() {
                 let g = if has_send_auto { send_buf[index] } else { edge.gain };
                 let contribution = delayed(
                     &mut edge.delay,
-                    if selected {
+                    if selected && audible {
                         [frame[0] * g, frame[1] * g]
                     } else {
                         [0.0; 2]
@@ -469,6 +503,16 @@ impl RoutingRuntime {
             key.delay.iter_mut().for_each(|frame| *frame = [0.0; 2]);
         }
         self.begin(BLOCK);
+    }
+}
+
+impl AudioLink {
+    fn arrival(&self, source: &[usize], output: &[usize]) -> usize {
+        if self.instrument_output.is_some() {
+            source.get(self.source).copied().unwrap_or(0)
+        } else {
+            output[self.source]
+        }
     }
 }
 
@@ -606,6 +650,37 @@ mod tests {
         runtime
             .configure_latency(&vec![0; count], &vec![0; count], 48_000, |_, _| 0)
             .unwrap();
+    }
+
+    #[test]
+    fn instrument_aux_uses_its_own_strip_and_clears_between_blocks() {
+        let mut project = Project::new();
+        let track = project.add_track(TrackKind::Midi);
+        let source = project.find_track_mut(track).unwrap();
+        source.gain = 0.5;
+        source.plugin = Some(crate::model::PluginRef {
+            path: "Kit.vst3".into(), class_id: "0123456789ABCDEF0123456789ABCDEF".into(),
+            name: "Kit".into(), state: Vec::new(), parameters: Default::default(),
+        });
+        let port = routing::InstrumentOutput { track, index: 1 };
+        routing::route_instrument_output(&mut project, port, None, Some("Snare")).unwrap();
+        let bus = &mut project.routing.buses[0];
+        bus.gain = 0.25;
+        bus.solo = true;
+        let mut runtime = RoutingRuntime::new(&project).unwrap();
+        no_latency(&mut runtime);
+        runtime.begin(1);
+        runtime.links.iter_mut().find_map(|link| link.instrument_output.as_mut()).unwrap().1[0] = [0.8, 0.4];
+        runtime.finish(0, &[[0.6; 2]]);
+        runtime.finish(1, &runtime.input(1, 1)[..1]);
+        assert_eq!(runtime.input(runtime.plan.master, 1)[0], [0.2, 0.1]);
+        runtime.begin(1);
+        runtime.finish(0, &[[0.6; 2]]);
+        runtime.finish(1, &runtime.input(1, 1)[..1]);
+        assert_eq!(runtime.input(runtime.plan.master, 1)[0], [0.0; 2]);
+        let saved = serde_json::to_string(&project).unwrap();
+        let restored: Project = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.routing.buses[0].instrument_input, Some(port));
     }
 
     #[test]

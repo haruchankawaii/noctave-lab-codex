@@ -13,6 +13,7 @@ pub const MAX_SENDS_PER_NODE: usize = 16;
 pub const MAX_TRACK_ROUTES: usize = 4096;
 pub const MAX_SIDECHAINS: usize = 128;
 pub const MAX_VST_EFFECTS: usize = 32;
+pub const MAX_INSTRUMENT_OUTPUTS: usize = 64;
 
 pub fn vst_effect_count(project: &Project) -> usize {
     project
@@ -125,6 +126,15 @@ pub struct MixerBus {
     pub sends: Vec<MixerSend>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<crate::automation::AutomationLane>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instrument_input: Option<InstrumentOutput>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InstrumentOutput {
+    pub track: Uuid,
+    /// Zero-based VST3 bus index. Bus zero remains on the source track.
+    pub index: usize,
 }
 
 impl MixerBus {
@@ -140,6 +150,7 @@ impl MixerBus {
             effects: Vec::new(),
             sends: Vec::new(),
             automation: Vec::new(),
+            instrument_input: None,
         }
     }
 }
@@ -246,6 +257,23 @@ impl MixerRouting {
             !matches!(route.source, MixerNode::Track(id) if !tracks.contains(&id))
                 && !matches!(route.target.node, MixerNode::Track(id) if !tracks.contains(&id))
         });
+        for bus in &mut self.buses {
+            if bus.instrument_input.is_some_and(|source| !tracks.contains(&source.track)) {
+                bus.instrument_input = None;
+            }
+        }
+    }
+
+    pub fn has_instrument_outputs(&self, track: Uuid) -> bool {
+        self.buses.iter().any(|bus| bus.instrument_input.is_some_and(|source| source.track == track))
+    }
+
+    pub fn disconnect_instrument_outputs(&mut self, track: Uuid) {
+        for bus in &mut self.buses {
+            if bus.instrument_input.is_some_and(|source| source.track == track) {
+                bus.instrument_input = None;
+            }
+        }
     }
 }
 
@@ -276,6 +304,7 @@ pub struct CompiledSend {
     pub gain: f32,
     pub tap: SendTap,
     pub enabled: bool,
+    pub instrument_output: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -471,12 +500,36 @@ pub fn compile(project: &Project) -> Result<CompiledRouting, String> {
                 gain: send.gain,
                 tap: send.tap,
                 enabled: send.enabled,
+                instrument_output: None,
             });
         }
         routes[index] = CompiledRoute {
             output,
             sends: compiled_sends,
         };
+    }
+    let mut instrument_inputs = HashSet::new();
+    for bus in &routing.buses {
+        let Some(source) = bus.instrument_input else { continue };
+        if source.index == 0 || source.index >= MAX_INSTRUMENT_OUTPUTS || !instrument_inputs.insert(source) {
+            return Err("Invalid or duplicate VST3 instrument output binding".into());
+        }
+        let track = project.find_track(source.track).ok_or("Instrument output refers to a missing track")?;
+        // A saved strip may outlive an instrument. Its controls stay editable.
+        if track.plugin.is_none() || crate::external_drum_rack::is_mt_track(track) {
+            continue;
+        }
+        let index = indices[&MixerNode::Track(source.track)];
+        let destination = indices[&MixerNode::Bus(bus.id)];
+        graph[index].insert(destination);
+        routes[index].sends.push(CompiledSend {
+            id: bus.id,
+            destination,
+            gain: 1.0,
+            tap: SendTap::PreFader,
+            enabled: true,
+            instrument_output: Some(source.index),
+        });
     }
     let mut targets = HashSet::new();
     let mut sidechains = Vec::with_capacity(routing.sidechains.len());
@@ -579,6 +632,42 @@ pub fn add_bus(project: &mut Project, name: impl Into<String>) -> Result<Uuid, S
         let id = bus.id;
         candidate.routing.buses.push(bus);
         Ok(id)
+    })
+}
+
+pub fn route_instrument_output(
+    project: &mut Project,
+    source: InstrumentOutput,
+    destination: Option<Uuid>,
+    new_bus: Option<&str>,
+) -> Result<(), String> {
+    transaction(project, |candidate| {
+        let track = candidate.find_track(source.track).ok_or("Instrument track no longer exists")?;
+        if track.plugin.is_none() || crate::external_drum_rack::is_mt_track(track) {
+            return Err("Choose a VST3 instrument with assignable audio outputs".into());
+        }
+        for bus in &mut candidate.routing.buses {
+            if bus.instrument_input == Some(source) {
+                bus.instrument_input = None;
+            }
+        }
+        if let Some(name) = new_bus {
+            let mut bus = MixerBus::new(name);
+            bus.instrument_input = Some(source);
+            candidate.routing.buses.push(bus);
+        } else if let Some(id) = destination {
+            let bus = candidate.routing.find_bus_mut(id).ok_or("Mixer bus no longer exists")?;
+            if bus.instrument_input.is_some() {
+                return Err("This mixer bus already receives another VST3 output".into());
+            }
+            bus.instrument_input = Some(source);
+        }
+        if destination.is_some() || new_bus.is_some() {
+            let track = candidate.find_track_mut(source.track).unwrap();
+            track.render_cache = None;
+            track.region_caches.clear();
+        }
+        Ok(())
     })
 }
 

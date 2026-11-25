@@ -352,6 +352,13 @@ pub struct PluginInstrument {
     host_events: Vec<(PluginNoteEvent, i32)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct InstrumentOutputPort {
+    pub index: usize,
+    pub name: String,
+    pub channels: usize,
+}
+
 /// Copy a completed output without flattening buses, allocating, or advancing DSP.
 fn copy_audio_output_bus(
     outputs: &[AudioBusBuffer],
@@ -473,6 +480,23 @@ impl PluginInstrument {
     /// Stable VST3 bus slots, including any inactive auxiliary outputs.
     pub(crate) fn output_bus_count(&self) -> usize {
         self.buffers.outputs.len()
+    }
+
+    pub(crate) fn output_ports(&self) -> Vec<InstrumentOutputPort> {
+        let layout = self.plugin.as_ref().and_then(|plugin| plugin.try_lock().ok())
+            .and_then(|plugin| plugin.bus_info().ok());
+        self.buffers.outputs.iter().enumerate()
+            .take(crate::routing::MAX_INSTRUMENT_OUTPUTS).skip(1)
+            .filter(|(_, bus)| bus.active && (1..=2).contains(&bus.channels.len()))
+            .filter_map(|(index, bus)| {
+                let info = layout.as_ref().and_then(|layout| layout.audio_outputs.get(index));
+                if info.is_some_and(|info| info.flags & 2 != 0) {
+                    return None;
+                }
+                let name = info.map(|info| info.name.trim()).filter(|name| !name.is_empty())
+                    .map_or_else(|| format!("Output {}", index + 1), str::to_owned);
+                Some(InstrumentOutputPort { index, name, channels: bus.channels.len() })
+            }).collect()
     }
 
     /// Read one output produced by the last process call; no additional DSP runs.

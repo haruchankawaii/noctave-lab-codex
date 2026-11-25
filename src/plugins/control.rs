@@ -700,7 +700,7 @@ fn load(
 
 fn configure_role_buses(plugin: &mut Plugin, role: ControlRole) -> Result<(), String> {
     match role {
-        ControlRole::Instrument => activate_mt_outputs(plugin),
+        ControlRole::Instrument => activate_instrument_outputs(plugin),
         ControlRole::Effect => configure_effect_buses(plugin),
     }
 }
@@ -797,33 +797,29 @@ fn effect_bus_selection(info: &vst3_host::discovery::BusLayout) -> Result<Option
         }))
 }
 
-/// MT's one instance supplies separate stereo outputs for its drum mixer. Keep
-/// every advertised output available when a preset or native I/O request changes
-/// the component, while leaving other instruments' bus policy unchanged.
-fn activate_mt_outputs(plugin: &mut Plugin) -> Result<(), String> {
-    if !plugin.info().uid.eq_ignore_ascii_case(MT_OUTPUT_CLASS_ID) {
+fn activate_instrument_outputs(plugin: &mut Plugin) -> Result<(), String> {
+    use vst3_host::audio::{BusDirection, MediaType};
+    let mt = plugin.info().uid.eq_ignore_ascii_case(MT_OUTPUT_CLASS_ID);
+    let layout = plugin.bus_info().map_err(|error| error.to_string())?;
+    let mut outputs = layout.audio_outputs.iter().enumerate()
+        .take(crate::routing::MAX_INSTRUMENT_OUTPUTS)
+        .filter(|&(index, bus)| mt || (index > 0 && (1..=2).contains(&bus.channel_count) && bus.flags & 2 == 0))
+        .map(|(index, _)| index).peekable();
+    if outputs.peek().is_none() {
         return Ok(());
     }
-    let output_count = plugin
-        .audio_bus_layout()
-        .map_err(|e| e.to_string())?
-        .outputs
-        .len();
     let was_processing = plugin.is_processing();
     if was_processing {
         plugin.stop_processing().map_err(|e| e.to_string())?;
     }
-    let activation = (0..output_count).try_for_each(|index| {
-        plugin
-            .set_bus_active(
-                vst3_host::audio::MediaType::Audio,
-                vst3_host::audio::BusDirection::Output,
-                index as i32,
-                true,
-            )
-            .map_err(|e| e.to_string())
-    });
-    // Resume the same component even if one vendor activation call failed.
+    let mut activation = Ok(());
+    for index in outputs {
+        let result = plugin.set_bus_active(MediaType::Audio, BusDirection::Output, index as i32, true);
+        if mt && let Err(error) = result {
+            activation = Err(error.to_string());
+            break;
+        }
+    }
     let resume = if was_processing {
         plugin.start_processing().map_err(|e| e.to_string())
     } else {

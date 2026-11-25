@@ -2806,6 +2806,36 @@ fn show_vst_instrument_editor(
         show_external_drum_rack(ui_state, ui, audio, actions, track);
         ui.add_space(6.0);
     }
+    if !external_drum_rack::is_mt_track(track) && !audio.instrument_outputs.is_empty() {
+        egui::CollapsingHeader::new("Instrument Outputs").id_salt(track.id).show(ui, |ui| {
+            let buses = &ui_state.project.routing.buses;
+            for port in &audio.instrument_outputs {
+                let source = crate::routing::InstrumentOutput { track: track.id, index: port.index };
+                let connected = buses.iter().find(|bus| bus.instrument_input == Some(source));
+                ui.horizontal(|ui| {
+                    let channels = if port.channels == 1 { "Mono" } else { "Stereo" };
+                    ui.label(format!("{} · {channels}", port.name));
+                    egui::ComboBox::from_id_salt((track.id, port.index))
+                        .selected_text(connected.map_or("Unassigned", |bus| bus.name.as_str()))
+                        .show_ui(ui, |ui| {
+                            if connected.is_some() && ui.selectable_label(false, "Disconnect").clicked() {
+                                actions.push(UiAction::RouteInstrumentOutput { source, bus: None, name: None });
+                            }
+                            for bus in buses.iter().filter(|bus| bus.instrument_input.is_none() || bus.instrument_input == Some(source)) {
+                                let selected = bus.instrument_input == Some(source);
+                                if ui.selectable_label(selected, &bus.name).clicked() && !selected {
+                                    actions.push(UiAction::RouteInstrumentOutput { source, bus: Some(bus.id), name: None });
+                                }
+                            }
+                            if ui.selectable_label(false, "Create Mixer Bus…").clicked() {
+                                let name = format!("{} · {}", track.name, port.name);
+                                actions.push(UiAction::RouteInstrumentOutput { source, bus: None, name: Some(name) });
+                            }
+                        });
+                });
+            }
+        });
+    }
 
     // Parameter grid
     let query = ui_state.param_search.trim().to_lowercase();
