@@ -446,6 +446,7 @@ struct App {
     outputs: Vec<String>,
     audio_browser_backend: AudioBackend,
     asio_panel_device: Option<cpal::Device>,
+    opening_audio: Option<Receiver<Result<Engine, String>>>,
     audio_restart: Option<CloseRequest>,
     audio_error: Option<String>,
     audio_restart_attempts: u8,
@@ -638,8 +639,28 @@ impl App {
         let audio_browser_backend = settings.backend;
         let offline_screenshot =
             cfg!(feature = "ui-screenshot") && std::env::var_os("DAW_SCREENSHOT_OFFLINE").is_some();
+        #[cfg(windows)]
+        let opening_audio = if offline_screenshot
+            || (cfg!(feature = "ui-screenshot")
+                && ["DAW_TEST_CLOSE", "DAW_TEST_AUDIO_SETTINGS", "DAW_SCREENSHOT_VIEW"]
+                    .iter().any(|key| std::env::var_os(key).is_some()))
+        {
+            None
+        } else {
+            let (ready, receiver) = mpsc::sync_channel(1);
+            let requested = settings.clone();
+            let ctx = _cc.egui_ctx.clone();
+            std::thread::Builder::new().name("Audio device startup".into()).spawn(move || {
+                let _ = ready.send(Engine::new(requested));
+                ctx.request_repaint();
+            }).ok().map(|_| receiver)
+        };
+        #[cfg(not(windows))]
+        let opening_audio = None;
         let (engine, message): (Option<Engine>, String) = if offline_screenshot {
             (None, "Offline UI validation fixture".into())
+        } else if opening_audio.is_some() {
+            (None, "Opening audio devices… You can edit while audio starts.".into())
         } else {
             match Engine::new(settings.clone()) {
                 Ok(e) => (
@@ -664,7 +685,8 @@ impl App {
             .and_then(|b| serde_json::from_slice::<plugins::PluginScanReport>(&b).ok())
             .map(|r| r.plugins)
             .unwrap_or_default();
-        let audio_error = (engine.is_none() && !offline_screenshot).then(|| message.clone());
+        let audio_error = (engine.is_none() && opening_audio.is_none() && !offline_screenshot)
+            .then(|| message.clone());
         let mut app = Self {
             ui: DawUi::new(),
             engine,
@@ -682,6 +704,7 @@ impl App {
             outputs,
             audio_browser_backend,
             asio_panel_device: None,
+            opening_audio,
             audio_restart: None,
             audio_error,
             audio_restart_attempts: 0,
@@ -928,6 +951,35 @@ impl App {
             .as_ref()
             .map(|e| e.status().position_beats)
             .unwrap_or(0.0)
+    }
+
+    fn poll_opening_audio(&mut self) {
+        let result = match self.opening_audio.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => return,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => Err("Audio startup worker stopped".into()),
+            Some(Ok(result)) => result,
+        };
+        self.opening_audio = None;
+        if self.closing || self.close_request.is_some() {
+            return;
+        }
+        match result {
+            Ok(engine) => {
+                engine.set_tuner(self.tuner_settings);
+                self.settings = engine.settings.clone();
+                self.engine = Some(engine);
+                self.audio_error = None;
+                self.sync_needed = true;
+                if self.message.starts_with("Opening audio devices") {
+                    self.message = "Audio ready".into();
+                }
+            }
+            Err(error) => {
+                let message = format!("Audio unavailable: {error}. Open Audio settings to retry.");
+                self.audio_error = Some(message.clone());
+                self.message = message;
+            }
+        }
     }
     fn sync(&mut self) {
         self.ui.invalidate_freeze_badges();
@@ -3567,6 +3619,10 @@ impl App {
                 }
             }
             UiAction::OpenAudioControlPanel => {
+                if self.opening_audio.is_some() {
+                    self.message = "Audio devices are still opening.".into();
+                    return;
+                }
                 if self.settings.backend != AudioBackend::Asio || !self.finish_recording_now() {
                     return;
                 }
@@ -3610,7 +3666,7 @@ impl App {
                 buffer_size,
                 playback_buffer_periods,
             } => {
-                if self.audio_restart.is_some() {
+                if self.audio_restart.is_some() || self.opening_audio.is_some() {
                     self.message =
                         "Finalizing the previous ASIO stream; Apply again when it stops.".into();
                     return;
@@ -4731,6 +4787,7 @@ impl eframe::App for App {
                 return;
             }
         }
+        self.poll_opening_audio();
         self.events();
         let restart_required = self.engine.as_ref().is_some_and(|engine| {
             noctave_lab::asio_audio::needs_restart(&engine.control_panel_device())
@@ -5307,6 +5364,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn slow_device_startup_leaves_the_editor_available_and_reports_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = offline_app(directory.path());
+        let (ready, response) = mpsc::channel();
+        app.opening_audio = Some(response);
+        app.poll_opening_audio();
+        let track = app.ui.project.add_track(TrackKind::Audio);
+        app.ui.project_changed();
+        app.sync();
+        assert!(app.ui.project.find_track(track).is_some());
+        assert!(app.opening_audio.is_some() && app.engine.is_none());
+        ready.send(Err("Device unavailable".into())).unwrap();
+        app.poll_opening_audio();
+        assert!(app.audio_error.as_deref().unwrap().contains("Device unavailable"));
+        assert!(app.opening_audio.is_none());
+        assert!(app.ui.project.find_track(track).is_some());
+    }
+
+    #[test]
     fn auto_mix_and_assistant_snapshots_are_cancelled_on_new_and_open() {
         for action in [
             SnapshotAction::AutoMix,
@@ -5658,6 +5734,7 @@ mod tests {
             outputs: Vec::new(),
             audio_browser_backend: AudioBackend::System,
             asio_panel_device: None,
+            opening_audio: None,
             audio_restart: None,
             audio_error: None,
             audio_restart_attempts: 0,
