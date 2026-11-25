@@ -16,6 +16,8 @@ No third-party instruments or sample libraries are bundled. Install a Windows x6
 - Older plugins without this metadata are inspected by a hidden child executable using `--vst3-probe PATH`. Each child has a 10-second timeout. Factory crashes and failed license checks are recorded as scan issues while the application continues.
 - Scan traversal avoids duplicate directories and symlink cycles. Plugin bundles are treated as candidates and not recursively scanned for duplicate inner binaries.
 - A failed scan is available as `PluginScanReport.issues`. Failed or timed-out plugin files are not advertised as successfully loaded instruments.
+- Startup reuses the last scan. Use **Rescan VST3 plugins** in the Library to find
+  newly installed plugins or to refresh the list after removal.
 
 ## Native processing and parameters
 

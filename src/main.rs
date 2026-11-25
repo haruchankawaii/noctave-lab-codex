@@ -687,11 +687,11 @@ impl App {
             .join("sessions")
             .join(Uuid::new_v4().to_string());
         let _ = std::fs::create_dir_all(directory.join("assets/audio"));
-        let plugins = std::fs::read(runtime_root.join("plugins-cache.json"))
+        let cached_scan = std::fs::read(runtime_root.join("plugins-cache.json"))
             .ok()
-            .and_then(|b| serde_json::from_slice::<plugins::PluginScanReport>(&b).ok())
-            .map(|r| r.plugins)
-            .unwrap_or_default();
+            .and_then(|b| serde_json::from_slice::<plugins::PluginScanReport>(&b).ok());
+        let needs_initial_scan = cached_scan.is_none();
+        let plugins = cached_scan.map_or_else(Vec::new, |report| report.plugins);
         let audio_error = (engine.is_none() && opening_audio.is_none() && !offline_screenshot)
             .then(|| message.clone());
         let mut app = Self {
@@ -916,7 +916,7 @@ impl App {
                 }
             }
         }
-        if !offline_screenshot && std::env::var_os("DAW_SCREENSHOT_VIEW").is_none() {
+        if needs_initial_scan && !offline_screenshot && std::env::var_os("DAW_SCREENSHOT_VIEW").is_none() {
             app.perform(UiAction::ScanPlugins);
         }
         app
