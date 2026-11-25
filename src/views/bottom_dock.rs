@@ -2914,6 +2914,7 @@ fn show_vst_instrument_editor(
                             &param.display,
                             param.value as f32,
                             param.default_value as f32,
+                            param.step_count,
                             param.read_only,
                             param.pending,
                         );
@@ -3525,15 +3526,17 @@ fn show_effect_tab(
                                             egui::ScrollArea::vertical()
                                                 .id_salt(("vst_fx_card_params", eff_id))
                                                 .max_height(155.0)
-                                                .show(ui, |ui| {
+                                                .show_rows(ui, 58.0, audio.effect_parameters.len().div_ceil(2), |ui, rows| {
                                                     egui::Grid::new(("vst_fx_grid", eff_id))
                                                         .num_columns(2)
                                                         .spacing([8.0, 8.0])
+                                                        .start_row(rows.start)
                                                         .show(ui, |ui| {
                                                             for (i, param) in audio
                                                                 .effect_parameters
                                                                 .iter()
-                                                                .take(16)
+                                                                .skip(rows.start * 2)
+                                                                .take(rows.len() * 2)
                                                                 .enumerate()
                                                             {
                                                                 let (nv, _) =
@@ -3547,6 +3550,7 @@ fn show_effect_tab(
                                                                         &param.display,
                                                                         param.value as f32,
                                                                         param.default_value as f32,
+                                                                        param.step_count,
                                                                         param.read_only,
                                                                         param.pending,
                                                                     );

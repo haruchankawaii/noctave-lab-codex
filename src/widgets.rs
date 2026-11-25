@@ -58,12 +58,20 @@ pub fn draw_interactive_param_card(
     value: &str,
     progress: f32,
     default_progress: f32,
+    steps: i32,
     read_only: bool,
     pending: bool,
 ) -> (Option<f32>, Response) {
     let height = 58.0;
-    let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(width, height),
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let entry = Rect::from_min_size(
+        Pos2::new(rect.right() - 66.0, rect.top() + 23.0),
+        Vec2::new(60.0, 23.0),
+    );
+    let drag_rect = Rect::from_min_size(rect.min, Vec2::new(width, 21.0));
+    let resp = ui.interact(
+        drag_rect,
+        id.with("drag"),
         if read_only {
             Sense::hover()
         } else {
@@ -99,7 +107,6 @@ pub fn draw_interactive_param_card(
             }
         }
     }
-    let _ = id;
     let p = ui.painter();
     let bg = if pending {
         Color32::from_rgb(240, 247, 255)
@@ -151,35 +158,14 @@ pub fn draw_interactive_param_card(
         TEXT_MUTED,
     );
 
-    let gauge_center = Pos2::new(rect.left() + 18.0, rect.top() + 33.0);
-    let gauge_r = 7.0;
-    let start_a = 135.0_f32.to_radians();
-    let total_sweep = 270.0_f32.to_radians();
-    draw_arc(
-        p,
-        gauge_center,
-        gauge_r,
-        start_a,
-        start_a + total_sweep,
-        Stroke::new(2.2_f32, BORDER_SUBTLE),
-        20,
-    );
     let display_progress = updated.unwrap_or(progress).clamp(0.0, 1.0);
-    if display_progress > 0.01 {
-        draw_arc(
-            p,
-            gauge_center,
-            gauge_r,
-            start_a,
-            start_a + total_sweep * display_progress,
-            Stroke::new(2.3_f32, ACCENT_BLUE),
-            20,
-        );
-    }
-
-    p.text(
-        Pos2::new(rect.right() - 10.0, rect.top() + 34.0),
-        Align2::RIGHT_CENTER,
+    let value_rect = Rect::from_min_max(
+        Pos2::new(rect.left() + 9.0, rect.top() + 24.0),
+        Pos2::new(if read_only { rect.right() - 8.0 } else { entry.left() - 3.0 }, rect.top() + 44.0),
+    );
+    p.with_clip_rect(value_rect).text(
+        Pos2::new(value_rect.left(), rect.top() + 34.0),
+        Align2::LEFT_CENTER,
         value,
         theme::font_mono(10.5),
         TEXT_PRIMARY,
@@ -195,24 +181,98 @@ pub fn draw_interactive_param_card(
         let fill_rect = Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
         p.rect_filled(fill_rect, CornerRadius::same(2), ACCENT_BLUE);
     }
+    if !read_only {
+        let mut normalized = display_progress;
+        ui.push_id(id, |ui| {
+            if numeric_pill(ui, entry, &mut normalized, 0.0..=1.0, |v| format!("{:.2}%", v * 100.0))
+                .on_hover_text("Type a value from 0 to 100% of the plug-in parameter's range")
+                .changed()
+            {
+                updated = Some(normalized);
+            }
+        });
+    }
+    if steps > 0 {
+        updated = updated.map(|value| (value * steps as f32).round() / steps as f32);
+    }
+    updated = updated.filter(|&value| (value - progress).abs() > f32::EPSILON);
     (updated, resp)
 }
 
+fn parse_knob_value(text: &str, display: &str) -> Option<f64> {
+    let input = text.trim().to_ascii_lowercase();
+    let display = display.trim().to_ascii_lowercase();
+    let mut scale = 1.0;
+    let mut number = input.as_str();
+    for suffix in [":1", "khz", "hz", "ms", "db", "%", "st", "c", "x", "k"] {
+        if let Some(value) = number.strip_suffix(suffix) {
+            let expected = display.ends_with(suffix)
+                || (matches!(suffix, "hz" | "khz" | "k") && (display.ends_with("hz") || display.ends_with('k')));
+            if !expected {
+                return None;
+            }
+            number = value.trim_end();
+            if matches!(suffix, "k" | "khz") {
+                scale = 1000.0;
+            }
+            break;
+        }
+    }
+    if display.ends_with('%') {
+        scale /= 100.0;
+    }
+    number.replace(',', ".").parse::<f64>().ok()
+        .map(|value| value * scale)
+        .filter(|value| value.is_finite())
+}
+
+fn numeric_pill(
+    ui: &mut Ui,
+    rect: Rect,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    format: impl Fn(f32) -> String,
+) -> Response {
+    let display = format(*value);
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(3.0, 2.0);
+        ui.spacing_mut().interact_size = rect.size();
+        ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, theme::font_mono(10.0));
+        ui.put(rect, egui::DragValue::new(value)
+            .range(range.clone())
+            .clamp_existing_to_range(false)
+            .speed(f64::from(*range.end() - *range.start()) / 300.0)
+            .update_while_editing(false)
+            .custom_formatter(|value, _| {
+                let label = format(value as f32);
+                if parse_knob_value(&label, &label).is_some_and(|shown| (shown - value).abs() < 1e-6) {
+                    return label;
+                }
+                let split = label.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').len();
+                let (number, unit) = label.split_at(split);
+                let (number, unit) = number.strip_suffix(":1").map_or((number, unit), |n| (n, ":1"));
+                let value = if unit == "%" { value * 100.0 } else { value };
+                let value = if number.starts_with('+') { format!("{value:+.3}") } else { format!("{value:.3}") };
+                format!("{}{unit}", value.trim_end_matches('0').trim_end_matches('.'))
+            })
+            .custom_parser(|text| parse_knob_value(text, &display)))
+    }).inner
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn draw_interactive_knob(
+fn draw_interactive_knob(
     ui: &mut Ui,
     id: Id,
     col_width: f32,
     label: &str,
-    value_pill: &str,
     normalized: f32,
     knob_radius: f32,
     default_normalized: f32,
-) -> (Option<f32>, Response) {
+) -> (Option<f32>, Rect) {
     let total_height = 24.0 + knob_radius * 2.0 + 30.0;
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(col_width, total_height), Sense::click_and_drag());
-    let _ = id;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(col_width, total_height), Sense::hover());
+    let drag_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), total_height - 24.0));
+    let resp = ui.interact(drag_rect, id.with("knob"), Sense::click_and_drag());
     let mut updated = None;
     if resp.double_clicked() {
         updated = Some(default_normalized.clamp(0.0, 1.0));
@@ -295,21 +355,7 @@ pub fn draw_interactive_knob(
         Pos2::new(rect.center().x, rect.bottom() - 11.0),
         Vec2::new(pill_w, 20.0),
     );
-    p.rect_filled(pill_rect, CornerRadius::same(5), SURFACE_SUBTLE);
-    p.rect_stroke(
-        pill_rect,
-        CornerRadius::same(5),
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
-        StrokeKind::Inside,
-    );
-    p.text(
-        pill_rect.center(),
-        Align2::CENTER_CENTER,
-        value_pill,
-        theme::font_mono(9.5),
-        TEXT_PRIMARY,
-    );
-    (updated, resp)
+    (updated, pill_rect)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -327,14 +373,15 @@ pub fn knob_f32(
 ) -> bool {
     let norm = ((*value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
     let def_norm = ((default - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
-    let text = fmt(*value);
-    let (changed_norm, _resp) =
-        draw_interactive_knob(ui, id, col_width, label, &text, norm, radius, def_norm);
+    let before = *value;
+    let (changed_norm, pill) =
+        draw_interactive_knob(ui, id, col_width, label, norm, radius, def_norm);
     if let Some(n) = changed_norm {
         *value = min + (max - min) * n;
-        return true;
     }
-    false
+    ui.push_id(id, |ui| numeric_pill(ui, pill, value, min..=max, fmt)
+        .on_hover_text(format!("Click to type {label}")));
+    before != *value
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -354,18 +401,17 @@ pub fn knob_log_hz(
     let norm = ((freq.clamp(min_hz, max_hz).ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
     let def_norm =
         ((default_hz.clamp(min_hz, max_hz).ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
-    let text = if *freq >= 1000.0 {
-        format!("{:.1}k", *freq / 1000.0)
-    } else {
-        format!("{:.0} Hz", *freq)
-    };
-    let (changed_norm, _resp) =
-        draw_interactive_knob(ui, id, col_width, label, &text, norm, radius, def_norm);
+    let before = *freq;
+    let (changed_norm, pill) =
+        draw_interactive_knob(ui, id, col_width, label, norm, radius, def_norm);
     if let Some(n) = changed_norm {
         *freq = (log_min + (log_max - log_min) * n).exp();
-        return true;
     }
-    false
+    ui.push_id(id, |ui| {
+        numeric_pill(ui, pill, freq, min_hz..=max_hz, |v| format!("{v:.1} Hz"))
+            .on_hover_text(format!("Click to type {label} in Hz. kHz also accepted."))
+    });
+    before != *freq
 }
 
 fn eval_eq_response_db(bands: &[EqBand; 8], freq: f32) -> f32 {

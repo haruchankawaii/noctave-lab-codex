@@ -2884,6 +2884,37 @@ mod tests {
     }
 
     #[test]
+    fn pitch_shift_number_can_be_typed_in_display_units() {
+        use crate::effects::{AudioEffect, EffectKind, EffectSettings};
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.show_library = false;
+        ui.show_inspector = false;
+        ui.show_bottom_dock = true;
+        ui.bottom_tab = BottomTab::Efek;
+        let track = ui.project.add_track(TrackKind::Audio);
+        ui.select_track(track);
+        ui.project.find_track_mut(track).unwrap().effects.push(AudioEffect::new(EffectKind::PitchShift));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("workspace_bottom_dock_h"), 390.0_f32));
+        run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let formant = find_rendered_text(&frame, "70%").0.expect("Formant value pill");
+        click_at(&ctx, &mut ui, &audio, formant);
+        run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::Text("37,25%".into())]);
+        let actions = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::Key {
+            key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]).0;
+        let (later, view) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let effect = &ui.project.find_track(track).unwrap().effects[0];
+        assert!(matches!(effect.settings, EffectSettings::PitchShift { tone_preserve, .. }
+            if (tone_preserve - 0.3725).abs() < 1e-6));
+        assert!(actions.contains(&UiAction::ProjectChanged) || later.contains(&UiAction::ProjectChanged));
+        assert!(find_rendered_text(&view, "37.25%").0.is_some());
+    }
+
+    #[test]
     fn effect_rack_drag_inserts_on_drop_and_undo_restores_effect_ids() {
         use crate::effects::{AudioEffect, EffectKind};
         let ctx = egui::Context::default();
