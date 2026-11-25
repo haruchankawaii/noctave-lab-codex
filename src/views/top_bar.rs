@@ -58,7 +58,7 @@ pub fn show(
                         ui_state.project.name.clone()
                     };
                     let status_suffix = if ui_state.dirty { "Unsaved" } else { "Saved" };
-                    let sub_text = format!("{session_name} · {status_suffix} ▾");
+                    let sub_text = format!("{session_name} · {status_suffix}");
                     let sub_w = ui
                         .painter()
                         .layout_no_wrap(sub_text.clone(), theme::font_regular(10.5), TEXT_MUTED)

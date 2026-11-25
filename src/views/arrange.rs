@@ -170,7 +170,7 @@ pub fn show(
                         ui_state.show_tempo_lane = !ui_state.show_tempo_lane;
                     }
 
-                    let import_resp = toolbar_pill(ui, &format!("{} Import ▾", icons::FOLDER_OPEN), false);
+                    let import_resp = toolbar_pill(ui, &format!("{} Import", icons::FOLDER_OPEN), false);
                     let import_id = ui.make_persistent_id("arr_import_menu");
                     egui::Popup::menu(&import_resp).id(import_id).show(|ui| {
                         if ui.button("Import Audio (WAV / MP3)...").clicked() {
