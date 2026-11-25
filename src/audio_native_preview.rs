@@ -154,7 +154,7 @@ pub(super) fn supersedes(command: &Command) -> bool {
         command,
         Command::Project(..)
             | Command::NativePreview(_)
-            | Command::ReferencePreview { .. }
+            | Command::SamplePreview { .. }
             | Command::StopNativePreview
             | Command::Preview { .. }
             | Command::ChordMapPreview(_)
@@ -503,6 +503,32 @@ mod tests {
             7.0
         );
         assert!(!worker.events.try_iter().any(|event| matches!(event, EngineEvent::PreviewFinished { request: completed } if completed == request)));
+    }
+
+    #[test]
+    fn sample_audition_finishes_once_without_moving_or_rebuilding_the_project() {
+        let mut worker = Worker::new(&project());
+        let before = worker.snapshot();
+        let request = Uuid::new_v4();
+        let audio = crate::reference_audition::SampleAudition::single(
+            vec![[0.25, -0.2]; BLOCK * 3 + 17],
+            16_000,
+        )
+        .unwrap();
+        worker.commands.send(Command::SamplePreview { request, audio }).unwrap();
+        worker.barrier();
+        let mut peak = 0.0_f32;
+        for _ in 0..10 {
+            let block = worker.block();
+            peak = peak.max(block.iter().map(|frame| frame[0].abs()).fold(0.0, f32::max));
+        }
+        assert!(peak > 0.20);
+        assert!(worker.block().iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(worker.snapshot(), before);
+        assert_eq!(f64::from_bits(worker.shared.position.load(Ordering::Relaxed)), 7.0);
+        assert_eq!(worker.events.try_iter().filter(|event|
+            matches!(event, EngineEvent::PreviewFinished { request: completed } if *completed == request)
+        ).count(), 1);
     }
 
     #[test]

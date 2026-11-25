@@ -738,6 +738,19 @@ pub fn show(
                         }
                         ui.separator();
                         ui.label(theme::text_semibold("AUDIO TOOLS", 10.0, TEXT_FAINT));
+                        let selected_audio = ui_state.selected_clip.filter(|id| {
+                            ui_state.project.find_clip(*id).is_some_and(|clip|
+                                matches!(clip.content, crate::model::ClipContent::Audio { .. }))
+                        });
+                        if ui
+                            .add_enabled(selected_audio.is_some() && !audio.recording, egui::Button::new("Detect Tempo & Downbeat…"))
+                            .on_disabled_hover_text("Select an audio clip and finish any active take.")
+                            .clicked()
+                            && let Some(clip) = selected_audio
+                        {
+                            actions.push(UiAction::DetectTempo { clip });
+                            ui.close();
+                        }
                         if ui.button("AI Stem Separation...").clicked() {
                             ui_state.separation_dialog.open = true;
                             ui.close();

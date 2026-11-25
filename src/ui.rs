@@ -487,6 +487,11 @@ pub enum UiAction {
     ClearReferenceTrack { for_master: bool },
     CompareReference { for_master: bool },
     StopReferenceComparison,
+    DetectTempo { clip: Uuid },
+    PreviewDetectedTempo,
+    StopTempoPreview,
+    ApplyDetectedTempo,
+    CloseTempoDetector,
     FitAudioTempo { clip: Uuid, target_beats: f64, markers: Vec<crate::audio_warp::WarpMarker> },
     SnapWarpMarker { clip: Uuid, marker: usize },
     CancelAudioTempoFit,
@@ -776,6 +781,23 @@ pub struct TempoFitDialog {
     pub snap_request: Option<Uuid>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TempoDetectPhase {
+    Analyzing,
+    Ready,
+    PreparingPreview,
+    Previewing,
+}
+
+pub struct TempoDetectDialog {
+    pub source: crate::tempo_detection::TempoSource,
+    pub analysis: Option<crate::tempo_detection::TempoAnalysis>,
+    pub grid: crate::tempo_detection::TempoGrid,
+    pub phase: TempoDetectPhase,
+    pub message: String,
+    pub tempo_map: Vec<crate::tempo::TempoPoint>,
+}
+
 pub struct DawUi {
     pub project: Project,
     pub project_path: Option<PathBuf>,
@@ -910,6 +932,7 @@ pub struct DawUi {
     pub tempo_fit_dialog: Option<TempoFitDialog>,
     pub tempo_fit_pending: bool,
     pub tempo_fit_message: String,
+    pub tempo_detect_dialog: Option<TempoDetectDialog>,
 
     pub show_tempo_lane: bool,
     pub clip_clipboard: Option<crate::model::Clip>,
@@ -1050,6 +1073,7 @@ impl DawUi {
             tempo_fit_dialog: None,
             tempo_fit_pending: false,
             tempo_fit_message: String::new(),
+            tempo_detect_dialog: None,
             show_tempo_lane: true,
             clip_clipboard: None,
             note_clipboard: Vec::new(),
@@ -1101,6 +1125,7 @@ impl DawUi {
         self.tempo_fit_dialog = None;
         self.tempo_fit_pending = false;
         self.tempo_fit_message.clear();
+        self.tempo_detect_dialog = None;
     }
 
     pub fn invalidate_freeze_badges(&mut self) {

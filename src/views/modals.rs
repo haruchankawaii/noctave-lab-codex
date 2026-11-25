@@ -34,6 +34,7 @@ pub fn show(
     if let Some(draft) = ui_state.tempo_fit_dialog.take() {
         show_tempo_fit_modal(ui_state, ctx, audio, actions, draft);
     }
+    super::tempo_detect::show(ui_state, ctx, audio, actions);
     if ui_state.chord_map.open {
         show_chord_map_modal(ui_state, ctx, audio, actions);
     }

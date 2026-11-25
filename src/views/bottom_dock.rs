@@ -1295,38 +1295,37 @@ fn show_audio_clip_editor(
     let duration = ui_state.project.seconds_between(clip.start_beat, clip.end_beat());
     let peaks = widgets::clip_waveform_peaks(&clip, ui_state.project.bpm, duration);
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(&clip.name, 13.0, theme::TEXT_PRIMARY));
         ui.label(theme::text_mono(
             format!("• Duration {:.2}s  • Length {:.1} beats", duration, clip.length_beats),
             11.5,
             theme::TEXT_MUTED,
         ));
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(!audio.recording, egui::Button::new("Detect Tempo…")).clicked() {
+            actions.push(UiAction::DetectTempo { clip: clip.id });
+        }
         if ui.add_enabled(!clip.locked && !audio.recording && !ui_state.tempo_fit_pending, egui::Button::new("Fit to Tempo…")).clicked() {
             super::open_tempo_fit(ui_state, &clip);
         }
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            if theme::outline_button(
-                ui,
-                &format!("{} Audio → MIDI", phosphor::regular::PIANO_KEYS),
-                28.0,
-            )
-            .clicked()
-            {
-                ui_state.transcription_dialog.source_clip = Some(clip.id);
-                ui_state.transcription_dialog.open = true;
-            }
-            if theme::outline_button(
-                ui,
-                &format!("{} AI Stem Separation", phosphor::regular::WAVEFORM),
-                28.0,
-            )
-            .clicked()
-            {
-                ui_state.separation_dialog.source_clip = Some(clip.id);
-                ui_state.separation_dialog.open = true;
-            }
-        });
+        if theme::outline_button(
+            ui,
+            &format!("{} AI Stem Separation", phosphor::regular::WAVEFORM),
+            26.0,
+        ).clicked() {
+            ui_state.separation_dialog.source_clip = Some(clip.id);
+            ui_state.separation_dialog.open = true;
+        }
+        if theme::outline_button(
+            ui,
+            &format!("{} Audio → MIDI", phosphor::regular::PIANO_KEYS),
+            26.0,
+        ).clicked() {
+            ui_state.transcription_dialog.source_clip = Some(clip.id);
+            ui_state.transcription_dialog.open = true;
+        }
     });
 
     ui.add_space(6.0);

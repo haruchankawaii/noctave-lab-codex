@@ -24,9 +24,15 @@ impl ReferenceSide {
 }
 
 pub struct ReferenceAudition {
-    mix: Vec<[f32; 2]>,
-    reference: Vec<[f32; 2]>,
+    pub playback: SampleAudition,
     pub loudness_lufs: f32,
+}
+
+/// Isolated playback on the device sample clock. Reference comparisons loop
+/// two streams on that same clock so switching sides never restarts playback.
+pub struct SampleAudition {
+    primary: Vec<[f32; 2]>,
+    alternate: Option<Vec<[f32; 2]>>,
     pub sample_rate: u32,
     cursor: usize,
     blend: f32,
@@ -134,10 +140,28 @@ impl ReferenceAudition {
             }
         }
         Ok(Self {
-            mix,
-            reference,
+            playback: SampleAudition {
+                primary: mix,
+                alternate: Some(reference),
+                sample_rate: rate,
+                cursor: 0,
+                blend: 0.0,
+                side: ReferenceSide::Mix,
+            },
             loudness_lufs,
-            sample_rate: rate,
+        })
+    }
+}
+
+impl SampleAudition {
+    pub(crate) fn single(samples: Vec<[f32; 2]>, sample_rate: u32) -> Result<Self, String> {
+        if samples.is_empty() || sample_rate == 0 {
+            return Err("The preview contains no audio".into());
+        }
+        Ok(Self {
+            primary: samples,
+            alternate: None,
+            sample_rate,
             cursor: 0,
             blend: 0.0,
             side: ReferenceSide::Mix,
@@ -148,22 +172,35 @@ impl ReferenceAudition {
         self.side = side;
     }
 
-    pub(super) fn render(&mut self, output: &mut [[f32; 2]]) {
+    pub(super) fn render(&mut self, output: &mut [[f32; 2]]) -> bool {
         let ramp = (self.sample_rate as usize / 200).max(1);
         let target = if self.side == ReferenceSide::Mix {
             0.0
         } else {
             1.0
         };
-        let length = self.mix.len();
+        let length = self.primary.len();
+        let was_playing = self.cursor < length;
         for frame in output {
-            let a = self.mix[self.cursor];
-            let b = self.reference[self.cursor];
+            if self.cursor == length {
+                *frame = [0.0; 2];
+                continue;
+            }
+            let a = self.primary[self.cursor];
             let edge = self.cursor.min(length - 1 - self.cursor).min(ramp) as f32 / ramp as f32;
-            self.blend += (target - self.blend).clamp(-1.0 / ramp as f32, 1.0 / ramp as f32);
-            *frame = [0, 1].map(|ch| edge * (a[ch] + self.blend * (b[ch] - a[ch])));
-            self.cursor = (self.cursor + 1) % length;
+            *frame = if let Some(alternate) = &self.alternate {
+                let b = alternate[self.cursor];
+                self.blend += (target - self.blend).clamp(-1.0 / ramp as f32, 1.0 / ramp as f32);
+                [0, 1].map(|ch| edge * (a[ch] + self.blend * (b[ch] - a[ch])))
+            } else {
+                a.map(|sample| edge * sample)
+            };
+            self.cursor += 1;
+            if self.cursor == length && self.alternate.is_some() {
+                self.cursor = 0;
+            }
         }
+        was_playing && self.cursor == length
     }
 }
 
@@ -184,18 +221,19 @@ mod tests {
         };
         let mut compare =
             ReferenceAudition::match_levels(sine(1.0, 330.0), sine(0.2, 503.0), rate).unwrap();
-        for samples in [&compare.mix, &compare.reference] {
+        let alternate = compare.playback.alternate.as_ref().unwrap();
+        for samples in [&compare.playback.primary, alternate] {
             let (metrics, peak) = mix_assistant::measure_reference(samples, rate).unwrap();
             assert!((metrics.loudness_lufs.unwrap() - compare.loudness_lufs).abs() < 0.02);
             assert!(peak.unwrap() <= HEADROOM_DBTP + 1e-3);
         }
         let mut first = [[0.0; 2]; 333];
-        compare.render(&mut first);
-        compare.select(ReferenceSide::Reference);
+        compare.playback.render(&mut first);
+        compare.playback.select(ReferenceSide::Reference);
         let mut second = [[0.0; 2]; 511];
-        compare.render(&mut second);
-        assert_eq!(compare.cursor, first.len() + second.len());
-        assert!((second[510][0] - compare.reference[843][0]).abs() < 1e-6);
+        compare.playback.render(&mut second);
+        assert_eq!(compare.playback.cursor, first.len() + second.len());
+        assert!((second[510][0] - compare.playback.alternate.as_ref().unwrap()[843][0]).abs() < 1e-6);
         assert!((second[0][0] - first[332][0]).abs() < 0.03);
     }
 }

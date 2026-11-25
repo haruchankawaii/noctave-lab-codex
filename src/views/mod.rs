@@ -5,6 +5,7 @@ pub mod library;
 pub mod mixing;
 pub mod modals;
 pub mod top_bar;
+mod tempo_detect;
 
 use crate::effects::{AudioEffect, EffectKind};
 use crate::model::{AudioInputSource, TrackKind};
@@ -1852,6 +1853,65 @@ mod tests {
         ui.project.ensure_raw_idea(clip_id).settings.locked = false;
         ui.project.find_track_mut(idea_tid).unwrap().role = Some("Drums / beatbox".into());
         let _ = run_frame(&ctx, &mut ui, &audio, None);
+    }
+
+    #[test]
+    fn detect_tempo_opens_from_the_clip_editor_and_auditions_the_edited_grid() {
+        use crate::tempo_detection::{TempoAnalysis, TempoCandidate, TempoGrid, TempoSource};
+        use crate::ui::{TempoDetectDialog, TempoDetectPhase};
+
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.show_library = false;
+        ui.show_inspector = false;
+        let audio = AudioView::default();
+        let track = ui.project.add_track(TrackKind::Audio);
+        let clip = Uuid::new_v4();
+        ui.project.find_track_mut(track).unwrap().clips.push(Clip {
+            id: clip,
+            name: "Guitar phrase".into(),
+            start_beat: 0.0,
+            length_beats: 8.0,
+            source_offset_beats: 0.0,
+            locked: false,
+            source_clip: None,
+            audio_edit: Default::default(),
+            warp_source: None,
+            content: ClipContent::Audio {
+                path: "guitar.wav".into(),
+                peaks: vec![0.2, 0.5, 0.3],
+                source_duration_seconds: 4.0,
+            },
+        });
+        ui.select_clip(clip);
+        ui.show_bottom_dock = true;
+        ui.bottom_tab = BottomTab::Clip;
+        run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let detector = find_rendered_text(&frame, "Detect Tempo…").0.expect("clip editor entry");
+        assert!(click_at(&ctx, &mut ui, &audio, detector).contains(&UiAction::DetectTempo { clip }));
+        ui.tempo_detect_dialog = Some(TempoDetectDialog {
+            source: TempoSource::from_clip(&ui.project, clip).unwrap(),
+            grid: TempoGrid { bpm: 160.0, downbeat_seconds: 0.21, bar: None, set_project_tempo: true },
+            phase: TempoDetectPhase::Ready,
+            analysis: Some(TempoAnalysis {
+                candidates: vec![TempoCandidate { bpm: 160.0, downbeat_seconds: 0.21 }],
+                weak_pulse: false,
+                first_attack_seconds: 0.0,
+                seconds: 4.0,
+                peaks: vec![0.2, 0.5, 0.3],
+            }),
+            message: String::new(),
+            tempo_map: Vec::new(),
+        });
+        run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let half = find_rendered_text(&frame, "Half-time").0.expect("half-time control");
+        click_at(&ctx, &mut ui, &audio, half);
+        assert_eq!(ui.tempo_detect_dialog.as_ref().unwrap().grid.bpm, 80.0);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let preview = find_rendered_text(&frame, "Preview with Click").0.expect("preview action");
+        assert!(click_at(&ctx, &mut ui, &audio, preview).contains(&UiAction::PreviewDetectedTempo));
     }
 
     #[test]

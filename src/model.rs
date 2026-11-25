@@ -1206,6 +1206,10 @@ impl Project {
         self.set_timing(bpm, self.tempo_map.clone())
     }
 
+    pub(crate) fn set_constant_tempo(&mut self, bpm: f64) -> Result<(), String> {
+        self.set_timing(bpm, Vec::new())
+    }
+
     fn set_timing(&mut self, bpm: f64, points: Vec<TempoPoint>) -> Result<(), String> {
         let old = crate::tempo::TempoTimeline::new(self.bpm, &self.tempo_map)?;
         let new = crate::tempo::TempoTimeline::new(bpm, &points)?;

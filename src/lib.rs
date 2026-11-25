@@ -45,6 +45,7 @@ pub mod song;
 pub mod strings;
 pub mod synth;
 pub mod tempo;
+pub mod tempo_detection;
 pub mod theme;
 pub mod transcription;
 pub mod tuner;

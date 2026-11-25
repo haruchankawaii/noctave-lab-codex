@@ -142,7 +142,7 @@ impl App {
         self.reset_live_notes();
         let engine = self.engine.as_ref().unwrap();
         engine.pause();
-        match engine.preview_reference(request, audio) {
+        match engine.preview_samples(request, audio.playback) {
             Ok(()) => {
                 self.idea_preview = Some(IdeaPreviewSession {
                     request,

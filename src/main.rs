@@ -47,6 +47,7 @@ mod recording_count_in;
 mod reference_app;
 mod rhythm_app;
 mod separation_app;
+mod tempo_detection_app;
 mod transcription_app;
 mod warp_app;
 mod bounce_app;
@@ -110,6 +111,14 @@ enum JobResult {
         request: Uuid,
         directory: PathBuf,
         result: Result<noctave_lab::audio_warp::PreparedWarp, String>,
+    },
+    TempoDetected {
+        request: Uuid,
+        result: Result<noctave_lab::tempo_detection::TempoAnalysis, String>,
+    },
+    TempoPreviewReady {
+        request: Uuid,
+        result: Result<noctave_lab::reference_audition::SampleAudition, String>,
     },
     Bounce(PathBuf, Result<bounce_app::PreparedBounce, String>),
     WarpSnap { request: Uuid, marker: usize, result: Result<f64, String> },
@@ -503,6 +512,7 @@ struct App {
     idea_preview: Option<IdeaPreviewSession>,
     reference_jobs: AnalysisJobs,
     tempo_fit_jobs: AnalysisJobs,
+    tempo_detection_jobs: AnalysisJobs,
     analysis_jobs: AnalysisJobs,
     harmony_jobs: AnalysisJobs,
     bass_jobs: AnalysisJobs,
@@ -766,6 +776,7 @@ impl App {
             idea_preview: None,
             reference_jobs: AnalysisJobs::default(),
             tempo_fit_jobs: AnalysisJobs::default(),
+            tempo_detection_jobs: AnalysisJobs::default(),
             analysis_jobs: AnalysisJobs::default(),
             harmony_jobs: AnalysisJobs::default(),
             bass_jobs: AnalysisJobs::default(),
@@ -1112,6 +1123,7 @@ impl App {
         };
         match Project::load_with_recovery(&path) {
             Ok((mut project, loaded)) => {
+                self.close_tempo_detector();
                 self.reset_separation();
                 self.reset_transcription();
                 let input = self.default_audio_input();
@@ -2131,6 +2143,7 @@ impl App {
     /// Restores current editorial state, never a stale pre-preview project copy.
     /// Return the original position for an immediately following recording action.
     fn stop_idea_preview(&mut self, resume: bool) -> Option<f64> {
+        self.clear_tempo_preview_state();
         self.reference_jobs.cancel();
         self.ui.reference_comparison = None;
         let preview = self.idea_preview.take()?;
@@ -2837,6 +2850,26 @@ impl App {
 
     fn perform(&mut self, action: UiAction) {
         match &action {
+            UiAction::DetectTempo { clip } => {
+                self.detect_clip_tempo(*clip);
+                return;
+            }
+            UiAction::PreviewDetectedTempo => {
+                self.preview_detected_tempo();
+                return;
+            }
+            UiAction::StopTempoPreview => {
+                self.stop_tempo_preview();
+                return;
+            }
+            UiAction::ApplyDetectedTempo => {
+                self.apply_detected_tempo();
+                return;
+            }
+            UiAction::CloseTempoDetector => {
+                self.close_tempo_detector();
+                return;
+            }
             UiAction::GuitarTones(action) => {
                 self.manage_guitar_tones(action);
                 return;
@@ -3074,6 +3107,7 @@ impl App {
             UiAction::SaveAs => self.request_save(true),
             UiAction::New => {
                 if self.safe_to_replace(UiAction::New) {
+                    self.close_tempo_detector();
                     self.reset_separation();
                     self.reset_transcription();
                     self.analysis_jobs.cancel();
@@ -3874,6 +3908,11 @@ impl App {
             | UiAction::GuitarTones(_)
             | UiAction::CompareReference { .. }
             | UiAction::StopReferenceComparison
+            | UiAction::DetectTempo { .. }
+            | UiAction::PreviewDetectedTempo
+            | UiAction::StopTempoPreview
+            | UiAction::ApplyDetectedTempo
+            | UiAction::CloseTempoDetector
             | UiAction::PreviewChordMap { .. }
             | UiAction::StopChordMap => {
                 unreachable!("Handled before project actions")
@@ -4669,6 +4708,12 @@ impl App {
                 JobResult::TempoFitReady { request, directory, result } => {
                     self.finish_audio_tempo_fit(request, &directory, result);
                 }
+                JobResult::TempoDetected { request, result } => {
+                    self.finish_tempo_detection(request, result);
+                }
+                JobResult::TempoPreviewReady { request, result } => {
+                    self.finish_tempo_preview(request, result);
+                }
                 JobResult::Mix {
                     request,
                     project,
@@ -5039,10 +5084,11 @@ impl eframe::App for App {
                     self.snapshot,
                     Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _) | SnapshotAction::Bounce { .. })
                 ),
-            idea_preview: self.idea_preview.filter(|_| self.ui.reference_comparison.is_none()).map(|preview| UiIdeaPreview {
-                source: preview.source,
-                mode: preview.mode,
-            }),
+            idea_preview: self.idea_preview
+                .filter(|_| self.ui.reference_comparison.is_none()
+                    && !self.ui.tempo_detect_dialog.as_ref().is_some_and(|draft|
+                        draft.phase == noctave_lab::ui::TempoDetectPhase::Previewing))
+                .map(|preview| UiIdeaPreview { source: preview.source, mode: preview.mode }),
             loopback_running: self.loopback_request.is_some(),
             loopback_result: self.loopback_result.clone(),
         };
@@ -5864,6 +5910,7 @@ mod tests {
             idea_preview: None,
             reference_jobs: AnalysisJobs::default(),
             tempo_fit_jobs: AnalysisJobs::default(),
+            tempo_detection_jobs: AnalysisJobs::default(),
             analysis_jobs: AnalysisJobs::default(),
             harmony_jobs: AnalysisJobs::default(),
             bass_jobs: AnalysisJobs::default(),
