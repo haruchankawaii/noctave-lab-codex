@@ -105,7 +105,7 @@ pub fn show(
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button("Import Audio (WAV)...").clicked() {
+                        if ui.button("Import Audio (WAV / MP3)...").clicked() {
                             actions.push(UiAction::ImportAudio);
                             ui.close();
                         }

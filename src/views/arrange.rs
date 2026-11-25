@@ -173,7 +173,7 @@ pub fn show(
                     let import_resp = toolbar_pill(ui, &format!("{} Import ▾", icons::FOLDER_OPEN), false);
                     let import_id = ui.make_persistent_id("arr_import_menu");
                     egui::Popup::menu(&import_resp).id(import_id).show(|ui| {
-                        if ui.button("Import Audio (WAV)...").clicked() {
+                        if ui.button("Import Audio (WAV / MP3)...").clicked() {
                             actions.push(UiAction::ImportAudio);
                             ui.close();
                         }
@@ -2507,7 +2507,7 @@ pub(super) fn track_header_context_menu(
             create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
             ui.close();
         }
-        if ui.button("Import Audio (WAV)...").clicked() {
+        if ui.button("Import Audio (WAV / MP3)...").clicked() {
             ui_state.select_track(tid);
             actions.push(UiAction::ImportAudio);
             ui.close();
@@ -2623,7 +2623,7 @@ fn lane_context_menu(
             ui.close();
         }
         ui.separator();
-        if ui.button("Import Audio (WAV) Here...").clicked() {
+        if ui.button("Import Audio (WAV / MP3) Here...").clicked() {
             ui_state.select_track(tid);
             actions.push(UiAction::ImportAudioAt { track: tid, beat: bar_start });
             ui.close();

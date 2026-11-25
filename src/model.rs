@@ -2120,38 +2120,64 @@ impl Project {
         start_beat: f64,
         project_dir: impl AsRef<Path>,
     ) -> Result<Uuid, String> {
+        self.import_audio_asset(path.as_ref(), track_id, start_beat, project_dir.as_ref(), false)
+    }
+
+    pub fn import_audio(
+        &mut self,
+        path: &Path,
+        track_id: Uuid,
+        start_beat: f64,
+        project_dir: &Path,
+    ) -> Result<Uuid, String> {
+        let mp3 = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mp3"));
+        self.import_audio_asset(path, track_id, start_beat, project_dir, mp3)
+    }
+
+    fn import_audio_asset(
+        &mut self,
+        path: &Path,
+        track_id: Uuid,
+        start_beat: f64,
+        project_dir: &Path,
+        mp3: bool,
+    ) -> Result<Uuid, String> {
         finite_nonnegative(start_beat, "Clip start")?;
         let track = self
             .find_track(track_id)
             .ok_or("Select a track before importing audio")?;
         if track.kind == TrackKind::Midi {
-            return Err("Select an audio or idea track for a WAV file".into());
+            return Err("Select an audio or idea track to import audio".into());
         }
-        let path = path.as_ref();
-        let wave = load_wave(path)?;
-        if wave.samples.is_empty() {
+        let wave = if mp3 { None } else { Some(load_wave(path)?) };
+        if wave.as_ref().is_some_and(|wave| wave.samples.is_empty()) {
             return Err("WAV source contains no audio frames".into());
         }
-        let asset_dir = project_dir.as_ref().join("assets").join("audio");
+        let asset_dir = project_dir.join("assets").join("audio");
         fs::create_dir_all(&asset_dir)
             .map_err(|e| format!("Cannot create audio assets directory: {e}"))?;
         let clip_id = Uuid::new_v4();
         let asset = asset_dir.join(format!("{clip_id}.wav"));
         // create_new makes accidental source overwrite impossible.
-        let mut source =
-            fs::File::open(path).map_err(|e| format!("Cannot read audio source: {e}"))?;
-        let mut destination = fs::OpenOptions::new()
+        let destination = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&asset)
             .map_err(|e| format!("Cannot create audio asset: {e}"))?;
-        if let Err(error) =
-            std::io::copy(&mut source, &mut destination).and_then(|_| destination.sync_all())
-        {
-            drop(destination);
-            let _ = fs::remove_file(&asset);
-            return Err(format!("Cannot copy audio asset: {error}"));
-        }
+        let imported = (|| {
+            let Some(wave) = wave else {
+                crate::mp3::decode_to_wav(path, destination)?;
+                return load_wave(&asset);
+            };
+            let mut destination = destination;
+            let mut source =
+                fs::File::open(path).map_err(|error| format!("Cannot read audio source: {error}"))?;
+            std::io::copy(&mut source, &mut destination)
+                .and_then(|_| destination.sync_all())
+                .map_err(|error| format!("Cannot copy audio asset: {error}"))?;
+            Ok(wave)
+        })();
+        let wave = imported.inspect_err(|_| { let _ = fs::remove_file(&asset); })?;
         let relative = format!("assets/audio/{clip_id}.wav");
         let clip = Clip {
             id: clip_id,

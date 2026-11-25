@@ -278,6 +278,11 @@ the source offset; moves and pastes preserve the visible duration in seconds.
 
 ## Audio sources and portable saving
 
+**Import Audio** accepts WAV and MP3. Imported MP3 is decoded into a float
+WAV project asset with gapless trimming when the encoder provides delay and
+padding metadata. The asset takes the same playback, effects, editing and
+Save As paths as imported WAV. The decoder is [Symphonia](https://docs.rs/symphonia/0.5.5/).
+
 WAV import reads mono/stereo integer PCM up to 32 bits or 32-bit float, retains
 the source sample rate and duplicates mono into stereo playback frames. It
 rejects unsupported layouts, incomplete frames and non-finite sample values.

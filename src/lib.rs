@@ -27,6 +27,7 @@ pub mod master_assistant;
 pub mod midi_io;
 pub mod mix_assistant;
 pub mod model;
+mod mp3;
 pub mod performance;
 pub mod phosphor;
 pub mod pitch_shift;

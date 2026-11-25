@@ -26,7 +26,7 @@ impl App {
                 TrackKind::Audio
             })
         });
-        match candidate.import_wav(path, track, start, &self.directory) {
+        match candidate.import_audio(path, track, start, &self.directory) {
             Ok(clip) => {
                 self.stop_idea_preview(true);
                 self.ui.checkpoint();
@@ -35,7 +35,7 @@ impl App {
                 self.ui.reveal_selected_track();
                 self.ui.project_changed();
                 self.sync_needed = true;
-                self.message = "Audio imported; source copied into the project".into();
+                self.message = "Audio imported into project assets".into();
             }
             Err(error) => self.message = error,
         }
@@ -71,6 +71,31 @@ mod tests {
 
     fn project_bytes(app: &App) -> Vec<u8> {
         serde_json::to_vec(&app.ui.project).unwrap()
+    }
+
+    #[test]
+    fn mp3_import_is_gapless_and_reopens_as_a_portable_audio_clip() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("riff.MP3");
+        let encoded = include_bytes!("../assets/test/tone-330hz-250ms.mp3");
+        std::fs::write(&source, encoded).unwrap();
+        let mut app = offline_app(directory.path());
+        let track = app.ui.project.add_track(TrackKind::Audio);
+        app.import_audio_path_at(&source, Some(track), 4.0);
+        let clip = &app.ui.project.find_track(track).unwrap().clips[0];
+        assert_eq!(clip.start_beat, 4.0);
+        let ClipContent::Audio { path, .. } = &clip.content else { panic!("Expected decoded audio") };
+        assert!(path.ends_with(".wav"));
+        let wave = model::load_wave(app.directory.join(path)).unwrap();
+        assert_eq!(wave.sample_rate, 44_100);
+        assert_eq!(wave.samples.len(), 11_025);
+        assert!(wave.samples.iter().any(|sample| sample[0].abs() > 0.08));
+        let portable = tempfile::tempdir().unwrap();
+        let file = portable.path().join("demo.noctave.json");
+        let copied = app.ui.project.save_as(&file, &app.directory).unwrap();
+        let ClipContent::Audio { path: copied_path, .. } = &copied.find_track(track).unwrap().clips[0].content else { panic!("Expected copied WAV") };
+        assert_eq!(wave.samples, model::load_wave(portable.path().join(copied_path)).unwrap().samples);
+        assert_eq!(std::fs::read(source).unwrap(), encoded);
     }
 
     #[test]

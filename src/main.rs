@@ -3036,7 +3036,7 @@ impl App {
             UiAction::ImportAudio | UiAction::ImportAudioAt { .. } => {
                 if let Some(path) = self
                     .file_dialog()
-                    .add_filter("WAV audio", &["wav"])
+                    .add_filter("Audio (WAV, MP3)", &["wav", "mp3"])
                     .pick_file()
                 {
                     match action {

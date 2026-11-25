@@ -420,8 +420,8 @@ pub fn show(
                     if show_media {
                         for (title, sub, icon, tint_bg, tint_fg, kind_idx) in [
                             (
-                                "Import Audio (WAV)",
-                                "Load audio clip to track",
+                                "Import Audio (WAV / MP3)",
+                                "Load a WAV or MP3 clip to track",
                                 icons::WAVEFORM,
                                 Color32::from_rgb(220, 252, 231),
                                 ACCENT_GREEN,
@@ -534,7 +534,7 @@ pub fn show(
                     }
                 });
                 ui.separator();
-                if ui.button("Import Audio (WAV)...").clicked() {
+                if ui.button("Import Audio (WAV / MP3)...").clicked() {
                     actions.push(UiAction::ImportAudio);
                     ui.close();
                 }

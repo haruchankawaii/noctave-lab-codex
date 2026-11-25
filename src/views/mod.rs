@@ -2468,7 +2468,7 @@ mod tests {
         assert!(!click_at(&ctx, &mut ui, &audio, copy).contains(&UiAction::ProjectChanged));
         assert_eq!(ui.clip_clipboard.as_ref().unwrap().name, "Riff");
         for (label, action) in [
-            ("Import Audio (WAV) Here...", UiAction::ImportAudioAt { track: tid, beat: 12.0 }),
+            ("Import Audio (WAV / MP3) Here...", UiAction::ImportAudioAt { track: tid, beat: 12.0 }),
             ("Import MIDI Here...", UiAction::ImportMidiAt { track: Some(tid), beat: 12.0 }),
         ] {
             let menu = open_context_menu(&ctx, &mut ui, &audio, lane);
