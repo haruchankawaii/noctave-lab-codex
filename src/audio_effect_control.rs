@@ -445,7 +445,9 @@ mod tests {
             effect: effect.id,
         };
         project.master_effects.push(effect);
-        let mut renderer = Renderer::new(project, directory.path(), 48_000).unwrap();
+        let mut renderer = Renderer::new(crate::model::Project::new(), directory.path(), 48_000).unwrap();
+        renderer.live_inputs_active = true;
+        renderer.set_project(project, directory.path()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let rack = renderer.effect_rack_mut(target.node).unwrap();
