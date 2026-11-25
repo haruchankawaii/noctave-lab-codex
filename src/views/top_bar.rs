@@ -48,7 +48,7 @@ pub fn show(
                     let (logo_rect, logo_resp) =
                         ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
                     widgets::draw_brand_logo(ui.painter(), logo_rect);
-                    if logo_resp.on_hover_text("Noctave Lab").clicked() {
+                    if logo_resp.on_hover_text(crate::branding::NAME).clicked() {
                         ui_state.help_open = !ui_state.help_open;
                     }
 
@@ -71,7 +71,7 @@ pub fn show(
                     p_brand.text(
                         Pos2::new(brand_rect.left(), brand_rect.center().y - 6.5),
                         Align2::LEFT_CENTER,
-                        "Noctave Lab",
+                        crate::branding::NAME,
                         theme::font_bold(13.5),
                         TEXT_PRIMARY,
                     );

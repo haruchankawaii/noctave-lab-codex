@@ -14,9 +14,13 @@ try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
-    Copy-Item -LiteralPath 'target\release\noctave-lab.exe' -Destination 'dist\DAW.exe' -Force
+    $application = 'dist\Noctave Lab.exe'
+    Copy-Item -LiteralPath 'target\release\noctave-lab.exe' -Destination $application -Force
     Copy-Item -LiteralPath 'README.md' -Destination 'dist\README.md' -Force
-    Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open DAW.cmd' -Force
+    Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open Noctave Lab.cmd' -Force
+    if (Test-Path -LiteralPath 'dist\Open DAW.cmd' -PathType Leaf) {
+        Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open DAW.cmd' -Force
+    }
     New-Item -ItemType Directory -Force -Path 'dist\docs' | Out-Null
     $questionnaire = 'KUESIONER_PREFERENSI_DAW.md'
     $oldPackagedCopy = Join-Path 'dist/docs' $questionnaire
@@ -61,7 +65,7 @@ try {
     foreach ($transcriptionFile in $transcriptionFiles) {
         Copy-Item -LiteralPath (Join-Path 'scripts\transcription' $transcriptionFile) -Destination (Join-Path 'dist\scripts\transcription' $transcriptionFile) -Force
     }
-    Write-Output (Join-Path (Get-Location) 'dist\DAW.exe')
+    Write-Output (Join-Path (Get-Location) $application)
 } finally {
     Pop-Location
 }

@@ -5411,7 +5411,8 @@ fn main() {
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(window_size)
-            .with_min_inner_size([1024.0, 640.0]),
+            .with_min_inner_size([1024.0, 640.0])
+            .with_icon(noctave_lab::branding::icon()),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -5419,15 +5420,15 @@ fn main() {
         &mut options,
         std::env::var("NOCTAVE_UI_RENDERER").ok().as_deref(),
     ) {
-        eprintln!("Cannot configure DAW graphics: {error}");
+        eprintln!("Cannot configure {} graphics: {error}", noctave_lab::branding::NAME);
         std::process::exit(1);
     }
     if let Err(e) = eframe::run_native(
-        "DAW — working title",
+        noctave_lab::branding::NAME,
         options,
         Box::new(move |cc| Ok(Box::new(App::new(cc, initial)))),
     ) {
-        eprintln!("Cannot start DAW: {e}");
+        eprintln!("Cannot start {}: {e}", noctave_lab::branding::NAME);
     }
 }
 

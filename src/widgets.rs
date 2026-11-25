@@ -13,20 +13,18 @@ use crate::theme::{
 };
 
 pub fn draw_brand_logo(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, CornerRadius::same(8), ACCENT_BLUE);
-    let c = rect.center();
-    let w = rect.width() * 0.62;
-    let h = rect.height() * 0.48;
-    let pts = vec![
-        Pos2::new(c.x - w * 0.50, c.y + h * 0.05),
-        Pos2::new(c.x - w * 0.30, c.y + h * 0.05),
-        Pos2::new(c.x - w * 0.16, c.y - h * 0.42),
-        Pos2::new(c.x + w * 0.00, c.y + h * 0.44),
-        Pos2::new(c.x + w * 0.17, c.y - h * 0.28),
-        Pos2::new(c.x + w * 0.32, c.y + h * 0.14),
-        Pos2::new(c.x + w * 0.50, c.y + h * 0.04),
-    ];
-    painter.add(Shape::line(pts, Stroke::new(1.9_f32, Color32::WHITE)));
+    let ctx = painter.ctx();
+    let id = Id::new("noctave_lab_app_icon");
+    let texture = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let icon = crate::branding::icon();
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize], &icon.rgba,
+        );
+        let texture = ctx.load_texture(crate::branding::NAME, image, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    });
+    painter.image(texture.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 }
 
 pub fn draw_arc(

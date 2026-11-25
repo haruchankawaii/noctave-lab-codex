@@ -1973,6 +1973,7 @@ dependencies = [
  "crossbeam-channel",
  "eframe",
  "egui",
+ "find-msvc-tools",
  "hound",
  "image",
  "midir",

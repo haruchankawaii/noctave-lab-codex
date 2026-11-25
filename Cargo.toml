@@ -2,7 +2,7 @@
 name = "noctave-lab"
 version = "0.30.0"
 edition = "2024"
-description = "Native recording and composition workspace (working title)"
+description = "Noctave Lab digital audio workstation"
 
 [dependencies]
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wgpu", "x11", "wayland"] }
@@ -34,6 +34,9 @@ ui-screenshot = ["dep:image"]
 
 [dev-dependencies]
 tempfile = "3"
+
+[build-dependencies]
+find-msvc-tools = "0.1"
 
 [patch.crates-io]
 asio-sys = { path = "vendor/asio-sys" }

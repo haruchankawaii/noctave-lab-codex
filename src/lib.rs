@@ -6,6 +6,7 @@ pub mod audio_warp;
 pub mod automation;
 pub mod auto_mix;
 pub mod bass;
+pub mod branding;
 pub mod cache;
 pub mod chord_graph_layout;
 pub mod chord_guitar;

@@ -1,4 +1,4 @@
 @echo off
 pushd "%~dp0"
-start "" "DAW.exe"
+start "" "Noctave Lab.exe"
 popd
