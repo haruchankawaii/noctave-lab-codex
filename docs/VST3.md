@@ -83,6 +83,10 @@ keyframe a supported parameter at the playhead. Track lanes are editable in
 Arrange. Bus and Master points are editable from their Mixer channel automation
 menu. Automation uses normalized values and the plugin's reported parameter IDs.
 
+The Guitar tone library saves VST3 inserts with their captured settings and rack
+order. Recall a saved rack in another session on the same computer while the
+required plug-ins are installed.
+
 Mixer routing aligns insert latency along main outputs and sends, including the
 insert-prefix delay before a sidechain target. Compensation is bounded to two
 seconds and 64 MiB of delay storage. There are at most 32 VST3 inserts per project

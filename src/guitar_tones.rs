@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 pub const SIGNATURE_FILE: &str = "signature-guitar-tone.json";
 const MAX_TONES: usize = 24;
-const MAX_TONE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_TONE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_TONE_NAME: usize = 48;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -60,14 +60,23 @@ pub fn metalcore_di() -> Vec<AudioEffect> {
 
 fn validate_signature(chain: &[AudioEffect]) -> Result<(), String> {
     if chain.is_empty() {
-        return Err("Add a built-in effect before saving My Tone".into());
-    }
-    if chain.iter().any(|effect| effect.kind() == EffectKind::Vst3) {
-        return Err(
-            "My Tone saves built-in effects only. This rack contains a VST3 insert.".into(),
-        );
+        return Err("Add an effect before saving My Tone".into());
     }
     validate_chain(chain)
+}
+
+/// The library is shared across sessions. Resolve relative plug-in paths here
+/// so a rack can be recalled from a project in a different folder.
+pub fn resolve_plugins(chain: &mut [AudioEffect], directory: &Path) -> Result<(), String> {
+    for effect in chain {
+        let EffectSettings::Vst3 { plugin } = &mut effect.settings else { continue };
+        let path = directory.join(&plugin.path);
+        if !path.exists() {
+            return Err(format!("VST3 '{}' is unavailable at {}", plugin.name, path.display()));
+        }
+        plugin.path = path.to_str().ok_or("VST3 path cannot be saved as text")?.to_owned();
+    }
+    Ok(())
 }
 
 pub fn save_signature(path: &Path, chain: &[AudioEffect]) -> Result<(), String> {
@@ -114,7 +123,7 @@ impl ToneLibrary {
             .read_to_end(&mut bytes)
             .map_err(|error| format!("Could not read My Tone: {error}"))?;
         if bytes.len() as u64 > MAX_TONE_BYTES {
-            return Err("My Tone library exceeds 4 MiB".into());
+            return Err("My Tone library exceeds 32 MiB".into());
         }
         let file: SavedTones = serde_json::from_slice(&bytes)
             .map_err(|error| format!("Invalid My Tone file: {error}"))?;
@@ -135,9 +144,9 @@ impl ToneLibrary {
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         self.validate()?;
-        let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
+        let bytes = serde_json::to_vec(self).map_err(|error| error.to_string())?;
         if bytes.len() as u64 > MAX_TONE_BYTES {
-            return Err("My Tone library exceeds 4 MiB".into());
+            return Err("My Tone library exceeds 32 MiB".into());
         }
         crate::model::atomic_write(path, &bytes, false)
     }

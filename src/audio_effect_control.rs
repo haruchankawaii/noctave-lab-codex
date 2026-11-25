@@ -240,10 +240,10 @@ pub(super) struct EffectSnapshot {
 }
 
 impl EffectSnapshot {
-    pub fn begin(renderer: &mut Renderer, failures: &mut Vec<String>) -> Self {
+    pub fn begin(renderer: &mut Renderer, failures: &mut Vec<String>, node: Option<crate::routing::MixerNode>) -> Self {
         let mut snapshot = Self::default();
         let project_id = renderer.project.id;
-        for target in renderer.effect_targets() {
+        for target in renderer.effect_targets().into_iter().filter(|target| node.is_none_or(|node| target.node == node)) {
             let Some(rack) = renderer.effect_rack_mut(target.node) else {
                 failures.push("An effect rack disappeared during state capture; retry save".into());
                 continue;
@@ -447,7 +447,7 @@ mod tests {
         renderer.project.master_effects[0].enabled = false;
         let (events, received) = crossbeam_channel::unbounded();
         let mut failures = Vec::new();
-        let mut snapshot = EffectSnapshot::begin(&mut renderer, &mut failures);
+        let mut snapshot = EffectSnapshot::begin(&mut renderer, &mut failures, None);
         while !snapshot.poll(&mut renderer, &events, &mut failures) {
             assert!(Instant::now() < deadline, "Effect state request stalled");
             std::thread::sleep(Duration::from_millis(2));

@@ -137,6 +137,7 @@ enum JobResult {
 }
 enum SnapshotAction {
     ExternalDrums(external_drums_app::DrumRackRequest),
+    GuitarTone { project: Uuid, track: Uuid, capture: effect_app::ToneCapture },
     Save(PathBuf),
     Export(PathBuf, export::ExportFormat),
     ExportBundle(PathBuf, export::ExportKind, export::ExportOptions),
@@ -4400,6 +4401,9 @@ impl App {
                     Ok(()) => {
                         if let Some(action) = self.snapshot.take() {
                             match action {
+                                SnapshotAction::GuitarTone { project, track, capture } => {
+                                    self.finish_tone_capture(project, track, capture);
+                                }
                                 SnapshotAction::ExternalDrums(request) => {
                                     self.apply_drum_rack(request)
                                 }

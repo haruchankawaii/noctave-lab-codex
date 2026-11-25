@@ -635,6 +635,7 @@ enum Command {
     Parameter(Uuid, u32, f64),
     GetParameters(Uuid),
     GetState,
+    GetEffectState(Uuid),
     #[cfg(test)]
     Record(Uuid, PathBuf, f64),
     StopRecord(std::time::Instant),
@@ -1881,6 +1882,9 @@ impl Engine {
     }
     pub fn request_states(&self) {
         let _ = self.commands.send(Command::GetState);
+    }
+    pub fn request_track_effect_states(&self, track: Uuid) {
+        let _ = self.commands.send(Command::GetEffectState(track));
     }
     pub fn start_recording(&self, track: Uuid, path: &Path, beat: f64) -> Result<(), String> {
         self.start_recording_many(
@@ -5526,7 +5530,7 @@ fn render_worker(
     let mut output = [[0.0; 2]; BLOCK];
     let mut captured = [[0.0; 2]; BLOCK];
     let mut capture = InputCapture::new(rate);
-    let mut pending_snapshots = 0usize;
+    let mut pending_snapshots = std::collections::VecDeque::new();
     let mut snapshots: Vec<StateSnapshot> = Vec::new();
     let mut parameter_queries: Vec<ControllerQuery<Vec<ParameterInfo>>> = Vec::new();
     let mut effect_controls = effect_control::EffectControl::default();
@@ -6081,8 +6085,9 @@ fn render_worker(
                 }
                 Command::GetState => {
                     // Apply queued controller changes to DSP before asking for its state.
-                    pending_snapshots += 1;
+                    pending_snapshots.push_back(None);
                 }
+                Command::GetEffectState(track) => pending_snapshots.push_back(Some(track)),
                 Command::RecordMany(targets, start) => {
                     if let Some(preview) = &mut chord_map_preview {
                         preview.panic();
@@ -6163,7 +6168,7 @@ fn render_worker(
                     }
                 }
                 Command::Barrier(done) => {
-                    if pending_snapshots > 0
+                    if !pending_snapshots.is_empty()
                         || !snapshots.is_empty()
                         || recording
                             .as_ref()
@@ -6256,7 +6261,7 @@ fn render_worker(
             }
             false
         });
-        if pending_snapshots > 0 && snapshots.is_empty() {
+        if snapshots.is_empty() && let Some(effect_track) = pending_snapshots.pop_front() {
             // A stopped/reset device may leave the backing ring full forever.
             // Flush VST parameters with zero samples instead of discarding a
             // rendered block or advancing the transport/count-in to save state.
@@ -6265,7 +6270,7 @@ fn render_worker(
                 failures: Vec::new(),
                 effects: effect_control::EffectSnapshot::default(),
             };
-            for track in &mut renderer.tracks {
+            for track in renderer.tracks.iter_mut().filter(|_| effect_track.is_none()) {
                 if let Some(plugin) = &mut track.plugin {
                     if let Err(error) = plugin.flush_pending_parameters() {
                         snapshot
@@ -6294,10 +6299,10 @@ fn render_worker(
                     }
                 }
             }
-            snapshot.effects =
-                effect_control::EffectSnapshot::begin(&mut renderer, &mut snapshot.failures);
+            snapshot.effects = effect_control::EffectSnapshot::begin(
+                &mut renderer, &mut snapshot.failures, effect_track.map(crate::routing::MixerNode::Track),
+            );
             snapshots.push(snapshot);
-            pending_snapshots -= 1;
         }
         snapshots.retain_mut(|snapshot| {
             snapshot.queries.retain(|query| {
@@ -6354,7 +6359,7 @@ fn render_worker(
             let _ = events.send(EngineEvent::StateSnapshotComplete(result));
             false
         });
-        if pending_snapshots == 0
+        if pending_snapshots.is_empty()
             && snapshots.is_empty()
             && !recording
                 .as_ref()
@@ -6423,7 +6428,7 @@ fn render_worker(
             &events,
             std::time::Instant::now(),
         );
-        if pending_snapshots == 0
+        if pending_snapshots.is_empty()
             && snapshots.is_empty()
             && !recording
                 .as_ref()

@@ -20,6 +20,12 @@ pub(super) struct EffectRuntime {
     last_edit: Option<(EffectTarget, u32, Instant)>,
 }
 
+pub(super) enum ToneCapture {
+    Signature,
+    Named(String),
+    Update(Uuid),
+}
+
 fn chain_mut(project: &mut Project, node: MixerNode) -> Option<&mut Vec<AudioEffect>> {
     match node {
         MixerNode::Track(id) => project.find_track_mut(id).map(|track| &mut track.effects),
@@ -88,14 +94,21 @@ impl App {
             self.message = "Finish recording or rendering before adding a guitar track".into();
             return;
         }
-        let effects = match noctave_lab::guitar_tones::load_signature(&self.signature_tone_path) {
+        let mut effects = match noctave_lab::guitar_tones::load_signature(&self.signature_tone_path) {
             Ok(effects) => effects,
             Err(error) => {
                 self.message = error;
                 return;
             }
         };
+        if let Err(error) = noctave_lab::guitar_tones::resolve_plugins(&mut effects, &self.directory) {
+            self.message = error;
+            return;
+        }
         let mut project = self.ui.project.clone();
+        if effects.iter().any(|effect| effect.kind() == noctave_lab::effects::EffectKind::Vst3) {
+            project.version = project.version.max(model::MIXER_ROUTING_PROJECT_VERSION);
+        }
         let id = project.add_track(TrackKind::Audio);
         let track = project.find_track_mut(id).unwrap();
         track.name = "Guitar DI".into();
@@ -120,25 +133,56 @@ impl App {
     }
 
     pub(super) fn save_guitar_tone(&mut self, id: Uuid) {
-        let Some(track) = self
-            .ui
-            .project
-            .find_track(id)
-            .filter(|t| t.kind == TrackKind::Audio)
-        else {
-            self.message = "Select an audio track to save My Tone".into();
+        self.request_tone_capture(id, ToneCapture::Signature);
+    }
+
+    fn request_tone_capture(&mut self, track: Uuid, capture: ToneCapture) {
+        if self.effect_edit_locked() {
+            self.message = "Finish the current recording or state capture before saving a guitar tone".into();
             return;
-        };
-        self.message = match noctave_lab::guitar_tones::save_signature(
-            &self.signature_tone_path,
-            &track.effects,
-        ) {
-            Ok(()) => {
-                self.refresh_guitar_tones();
+        }
+        let project = self.ui.project.id;
+        let has_vst = self.ui.project.find_track(track).is_some_and(|t| t.effects.iter().any(|effect| matches!(effect.settings, EffectSettings::Vst3 { .. })));
+        if has_vst && self.engine.is_some() {
+            self.sync();
+            self.snapshot = Some(SnapshotAction::GuitarTone { project, track, capture });
+            self.engine.as_ref().unwrap().request_track_effect_states(track);
+            self.message = "Capturing VST3 settings for the guitar tone…".into();
+        } else {
+            self.finish_tone_capture(project, track, capture);
+        }
+    }
+
+    pub(super) fn finish_tone_capture(&mut self, project: Uuid, track: Uuid, capture: ToneCapture) {
+        self.message = self.persist_tone_capture(project, track, capture).unwrap_or_else(|error| error);
+    }
+
+    fn persist_tone_capture(&mut self, project: Uuid, track: Uuid, capture: ToneCapture) -> Result<String, String> {
+        use noctave_lab::guitar_tones::{self, ToneLibrary};
+        if project != self.ui.project.id { return Err("The project changed during guitar tone capture".into()); }
+        let mut rack = self.ui.project.find_track(track).filter(|track| track.kind == TrackKind::Audio)
+            .ok_or("Choose an audio track with an effect rack")?.effects.clone();
+        guitar_tones::resolve_plugins(&mut rack, &self.directory)?;
+        let message = match capture {
+            ToneCapture::Signature => {
+                guitar_tones::save_signature(&self.signature_tone_path, &rack)?;
                 "My Tone saved for all projects".into()
             }
-            Err(error) => error,
+            ToneCapture::Named(name) => {
+                let mut library = ToneLibrary::load(&self.signature_tone_path)?;
+                library.add(&name, &rack)?;
+                library.save(&self.signature_tone_path)?;
+                format!("Saved '{}' to the Guitar tone library", name.trim())
+            }
+            ToneCapture::Update(tone) => {
+                let mut library = ToneLibrary::load(&self.signature_tone_path)?;
+                library.update(tone, &rack)?;
+                library.save(&self.signature_tone_path)?;
+                "Saved the current rack to the selected tone".into()
+            }
         };
+        self.refresh_guitar_tones();
+        Ok(message)
     }
 
     pub(super) fn refresh_guitar_tones(&mut self) {
@@ -160,27 +204,26 @@ impl App {
 
     fn edit_guitar_tones(&mut self, action: &noctave_lab::ui::GuitarToneAction) -> Result<(), String> {
         use noctave_lab::{guitar_tones::ToneLibrary, ui::GuitarToneAction::*};
-        let mut library = ToneLibrary::load(&self.signature_tone_path)?;
-        let rack = |track| {
-            self.ui.project.find_track(track).filter(|track| track.kind == TrackKind::Audio)
-                .map(|track| track.effects.as_slice())
-                .ok_or("Choose an audio track with a built-in rack")
-        };
-        let message = match action {
+        match action {
             Save { track, name } => {
-                library.add(name, rack(*track)?)?;
-                format!("Saved '{}' to the Guitar tone library", name.trim())
+                self.request_tone_capture(*track, ToneCapture::Named(name.clone()));
+                return Ok(());
             }
+            Update { track, tone } => {
+                self.request_tone_capture(*track, ToneCapture::Update(*tone));
+                return Ok(());
+            }
+            _ => {}
+        }
+        let mut library = ToneLibrary::load(&self.signature_tone_path)?;
+        let message = match action {
+            Save { .. } | Update { .. } => unreachable!("Tone captures are dispatched before library edits"),
             Recall { track, tone } => {
                 let effects = library.get(*tone).ok_or("The saved tone is unavailable")?.rack();
                 self.cancel_pending_rhythm_preview(true);
                 self.stop_idea_preview(true);
                 self.apply_guitar_tone(*track, effects);
                 return Ok(());
-            }
-            Update { track, tone } => {
-                library.update(*tone, rack(*track)?)?;
-                "Saved the current rack to the selected tone".into()
             }
             Favorite(tone) => {
                 let name = &library.get(*tone).ok_or("The saved tone is unavailable")?.name;
@@ -211,6 +254,10 @@ impl App {
             self.message = "Finish recording or rendering before changing the guitar tone".into();
             return;
         }
+        if let Err(error) = noctave_lab::guitar_tones::resolve_plugins(&mut chain, &self.directory) {
+            self.message = error;
+            return;
+        }
         let node = MixerNode::Track(id);
         let Some(track) = self
             .ui
@@ -223,7 +270,13 @@ impl App {
         };
         // Keep automation and detector connections for matching insert slots.
         for (new, old) in chain.iter_mut().zip(&track.effects) {
-            if new.kind() == old.kind() {
+            let compatible = match (&new.settings, &old.settings) {
+                (EffectSettings::Vst3 { plugin: a }, EffectSettings::Vst3 { plugin: b }) => {
+                    a.path == b.path && a.class_id.eq_ignore_ascii_case(&b.class_id)
+                }
+                _ => new.kind() == old.kind(),
+            };
+            if compatible {
                 new.id = old.id;
             }
         }
@@ -235,17 +288,24 @@ impl App {
             return;
         };
         let kept: HashSet<_> = chain.iter().map(|effect| effect.id).collect();
-        self.ui.checkpoint();
-        let track = self.ui.project.find_track_mut(id).unwrap();
+        let mut candidate = self.ui.project.clone();
+        if chain.iter().any(|effect| effect.kind() == noctave_lab::effects::EffectKind::Vst3) {
+            candidate.version = candidate.version.max(model::MIXER_ROUTING_PROJECT_VERSION);
+        }
+        let track = candidate.find_track_mut(id).unwrap();
         track.effects = chain;
         track.render_cache = None;
         track.region_caches.clear();
         track.automation.retain(|lane| lane.target.effect().is_none_or(|effect| kept.contains(&effect)));
-        self.ui
-            .project
-            .routing
+        candidate.routing
             .sidechains
             .retain(|key| key.target.node != node || kept.contains(&key.target.effect));
+        if let Err(error) = candidate.validate() {
+            self.message = error;
+            return;
+        }
+        self.ui.checkpoint();
+        self.ui.project = candidate;
         self.ui.project_changed();
         self.ui.select_effect(node, first);
         self.sync_needed = true;
@@ -807,6 +867,29 @@ mod tests {
         app.perform(UiAction::RecallSignatureTone { track: guitar });
         assert!(app.message.contains("Invalid My Tone"));
         assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
+    }
+
+    #[test]
+    fn guitar_tone_recalls_vst_state_in_another_directory_with_independent_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("offline-effect.vst3");
+        std::fs::write(&path, []).unwrap();
+        let mut app = crate::tests::offline_app(dir.path());
+        let guitar = app.ui.project.add_track(TrackKind::Audio);
+        let mut effect = AudioEffect::vst3(plugin());
+        effect.enabled = false;
+        app.ui.project.find_track_mut(guitar).unwrap().effects = vec![effect.clone()];
+        app.perform(UiAction::SaveSignatureTone { track: guitar });
+        let mut other = crate::tests::offline_app(&dir.path().join("another-project"));
+        other.signature_tone_path = app.signature_tone_path;
+        let guitar = other.ui.project.add_track(TrackKind::Audio);
+        other.perform(UiAction::RecallSignatureTone { track: guitar });
+        let recalled = &other.ui.project.find_track(guitar).unwrap().effects[0];
+        let EffectSettings::Vst3 { plugin } = &recalled.settings else { panic!("Expected VST3 insert") };
+        assert_eq!(Path::new(&plugin.path), path);
+        assert_eq!(plugin.state, [3, 5]);
+        assert!(!recalled.enabled);
+        assert_ne!(recalled.id, effect.id);
     }
     #[test]
     fn insert_track_bus_master_is_one_undo_and_opaque_states_survive() {
