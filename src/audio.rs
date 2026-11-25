@@ -2596,7 +2596,8 @@ impl Renderer {
         let audible = self.audible_source_nodes();
         let mut prepared = 0;
         for (index,track) in self.tracks.iter_mut().enumerate() {
-            track.effects.prepare_offline_render()?;
+            track.effects.prepare_offline_render()
+                .map_err(|error| format!("Track '{}': {error}", track.track.name))?;
             if let Some(mixer) = &mut track.drum_audio {
                 for route in &mut mixer.routes {
                     route.effects.prepare_offline_render()?;
@@ -2620,10 +2621,11 @@ impl Renderer {
                 prepared += 1;
             }
         }
-        for (_, rack) in &mut self.bus_effects {
-            rack.prepare_offline_render()?;
+        for (id, rack) in &mut self.bus_effects {
+            let name = self.effective_project.routing.find_bus(*id).map_or("Bus", |bus| bus.name.as_str());
+            rack.prepare_offline_render().map_err(|error| format!("Bus '{name}': {error}"))?;
         }
-        self.master_effects.prepare_offline_render()?;
+        self.master_effects.prepare_offline_render().map_err(|error| format!("Master: {error}"))?;
         self.update_latency_compensation(false)?;
         check_cancel()?;
         Ok(prepared)
@@ -3190,7 +3192,7 @@ impl Renderer {
                                     Some(w)
                                 }
                                 Err(e) => {
-                                    errors.push(e);
+                                    errors.push(format!("Track '{}' / '{}': {e}", track.name, clip.name));
                                     None
                                 }
                             }

@@ -115,10 +115,12 @@ kit. HQ always requires the original
 instrument ready for offline processing. Actual free MT audio after SKIP and
 offline initialization remain unverified. See [external drum pads](EXTERNAL_DRUM_PADS.md).
 
-**Cancel export** appears in File during a pending/rendering export. The current
-project and existing output remain intact. Plugin DSP remains in process;
-host-crash isolation and interrupting a plugin stalled inside its own call are
-still future work.
+The desktop export menu reports plug-in state capture, rendering, FLAC
+encoding and publication. The render and encoding run in a separate process.
+**Cancel Active Export** stops that worker even during a stalled plug-in render
+call. The editor publishes its staged result only after successful completion.
+This isolation covers file export. Live playback and plug-in editors run in
+the DAW process.
 
 CLI equivalents default to HQ at 48 kHz:
 

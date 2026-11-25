@@ -460,6 +460,7 @@ struct App {
     scan_running: bool,
     export_running: bool,
     export_cancellation: Option<Arc<AtomicBool>>,
+    export_progress: Option<Receiver<export::ExportPhase>>,
     message: String,
     midi: Option<MidiInputSession>,
     midi_ports: Vec<midi_io::MidiPort>,
@@ -718,6 +719,7 @@ impl App {
             scan_running: false,
             export_running: false,
             export_cancellation: None,
+            export_progress: None,
             message,
             midi: None,
             midi_ports: midi_io::input_ports().unwrap_or_default(),
@@ -2097,8 +2099,13 @@ impl App {
         let cancelled = Arc::new(AtomicBool::new(false));
         self.export_cancellation = Some(cancelled.clone());
         self.render_cancellations.push(cancelled.clone());
+        let (progress_tx, progress_rx) = mpsc::channel();
+        self.export_progress = Some(progress_rx);
         std::thread::spawn(move || {
-            let result = export::export_audio(&project, &dir, &path, kind, options, &cancelled);
+            let result = noctave_lab::export_worker::export_in_process_worker(
+                project, &dir, &path, kind, options, &cancelled,
+                |phase| { let _ = progress_tx.send(phase); },
+            );
             let _ = tx.send(JobResult::Export(result));
         });
     }
@@ -3205,6 +3212,7 @@ impl App {
                     self.sync();
                     if let Some(engine) = &self.engine {
                         self.snapshot = Some(SnapshotAction::Export(path, format));
+                        self.message = "Reading plug-in state for export…".into();
                         engine.request_states();
                     } else {
                         self.export(path, format);
@@ -3232,6 +3240,7 @@ impl App {
                     };
                     if let Some(engine) = &self.engine {
                         self.snapshot = Some(SnapshotAction::ExportBundle(path, kind, options));
+                        self.message = "Reading plug-in state for export…".into();
                         engine.request_states();
                     } else {
                         self.export_with_options(path, kind, options);
@@ -3268,6 +3277,7 @@ impl App {
                     self.sync();
                     if let Some(engine) = &self.engine {
                         self.snapshot = Some(SnapshotAction::ExportBundle(path, kind, options));
+                        self.message = "Reading plug-in state for export…".into();
                         engine.request_states();
                     } else {
                         self.export_with_options(path, kind, options);
@@ -3277,8 +3287,7 @@ impl App {
             UiAction::CancelExport => {
                 if let Some(cancelled) = &self.export_cancellation {
                     cancelled.store(true, Ordering::Relaxed);
-                    self.message =
-                        "Cancelling export; current project and source audio preserved".into();
+                    self.message = "Stopping the render worker…".into();
                 } else if matches!(
                     self.snapshot,
                     Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _))
@@ -4186,6 +4195,12 @@ impl App {
     fn events(&mut self) {
         self.poll_separation();
         self.poll_transcription();
+        if let Some(progress) = &self.export_progress
+            && let Some(phase) = progress.try_iter().last()
+            && self.export_cancellation.as_ref().is_some_and(|token| !token.load(Ordering::Acquire))
+        {
+            self.message = phase.label().into();
+        }
         self.render_cancellations
             .retain(|token| Arc::strong_count(token) > 1);
         let events = self
@@ -4509,6 +4524,7 @@ impl App {
                 JobResult::Export(result) => {
                     self.export_running = false;
                     self.export_cancellation = None;
+                    self.export_progress = None;
                     self.message = match result {
                         Ok(report) => format!(
                             "Export complete: {} files in {}",
@@ -5122,6 +5138,10 @@ fn audio_check_report(engine: &Engine) -> serde_json::Value {
 
 fn cli(args: &[String]) -> Result<bool, String> {
     match args.first().map(String::as_str) {
+        Some("--export-worker") => {
+            noctave_lab::export_worker::worker_entry(Path::new(args.get(1).ok_or("Provide a render worker directory")?))?;
+            Ok(true)
+        }
         Some("--vst3-probe") => {
             plugins::probe_cli(Path::new(args.get(1).ok_or("Provide a VST3 path")?))?;
             Ok(true)
@@ -5749,6 +5769,7 @@ mod tests {
             export_running: false,
             message: String::new(),
             export_cancellation: None,
+            export_progress: None,
             midi: None,
             midi_ports: Vec::new(),
             midi_selected: None,

@@ -56,18 +56,35 @@ impl ExportFormat {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportSelection {
     pub range: [f64; 2],
     pub include_tail: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportOptions {
     pub quality: RenderQuality,
     pub sample_rate: u32,
     pub format: ExportFormat,
     pub selection: Option<ExportSelection>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportPhase {
+    Rendering,
+    Encoding,
+    Publishing,
+}
+
+impl ExportPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rendering => "Rendering audio…",
+            Self::Encoding => "Encoding FLAC…",
+            Self::Publishing => "Publishing export…",
+        }
+    }
 }
 impl Default for ExportOptions {
     fn default() -> Self {
@@ -182,14 +199,14 @@ pub fn generated_parts(project: &Project) -> Vec<GeneratedPart> {
         .collect()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExportedFile {
     pub path: PathBuf,
     pub track: Option<Uuid>,
     pub format: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExportReport {
     pub destination: PathBuf,
     pub files: Vec<ExportedFile>,
@@ -271,6 +288,18 @@ pub fn export_audio(
     options: ExportOptions,
     cancelled: &AtomicBool,
 ) -> Result<ExportReport, String> {
+    export_audio_reported(project, directory, destination, kind, options, cancelled, |_| {})
+}
+
+pub(crate) fn export_audio_reported(
+    project: &Project,
+    directory: &Path,
+    destination: &Path,
+    kind: ExportKind,
+    options: ExportOptions,
+    cancelled: &AtomicBool,
+    mut progress: impl FnMut(ExportPhase),
+) -> Result<ExportReport, String> {
     check_cancel(cancelled)?;
     project.validate()?;
     if !(8_000..=192_000).contains(&options.sample_rate) {
@@ -283,6 +312,7 @@ pub fn export_audio(
     let current = std::env::current_dir().map_err(|error| error.to_string())?;
     let directory = absolute(&current, directory);
     let destination = absolute(&current, destination);
+    progress(ExportPhase::Rendering);
     if kind == ExportKind::Mix {
         return match options.format {
             ExportFormat::Wav => {
@@ -325,6 +355,7 @@ pub fn export_audio(
                     cancelled,
                 )?;
                 check_cancel(cancelled)?;
+                progress(ExportPhase::Encoding);
                 convert_float_wav_to_flac_24(&tmp_wav.0, &stage_flac.0)?;
                 check_cancel(cancelled)?;
                 std::fs::rename(&stage_flac.0, &destination)
@@ -355,6 +386,7 @@ pub fn export_audio(
             parent,
             options,
             cancelled,
+            &mut progress,
         );
     }
     let parts = generated_parts(project);
@@ -453,6 +485,7 @@ pub fn export_audio(
                 let tmp_guard = (options.format == ExportFormat::Flac)
                     .then(|| TempFileGuard(staging.join(format!(".tmp-{base}.wav"))));
                 let render_target = tmp_guard.as_ref().map_or(out_path.as_path(), |g| &g.0);
+                progress(ExportPhase::Rendering);
                 crate::audio::render_export_wav_with_cancel(
                     &isolated,
                     &directory,
@@ -464,6 +497,7 @@ pub fn export_audio(
                 )?;
                 if let Some(tmp_wav) = tmp_guard {
                     check_cancel(cancelled)?;
+                    progress(ExportPhase::Encoding);
                     convert_float_wav_to_flac_24(&tmp_wav.0, &out_path)?;
                     flac = Some(filename.clone());
                 } else {
@@ -564,6 +598,7 @@ fn export_routed_bundle(
     parent: &Path,
     options: ExportOptions,
     cancelled: &AtomicBool,
+    progress: &mut impl FnMut(ExportPhase),
 ) -> Result<ExportReport, String> {
     use crate::routing::MixerNode;
     let nodes = crate::audio::routed_stem_nodes(project)?;
@@ -661,6 +696,7 @@ fn export_routed_bundle(
         )?;
         for (tmp_wav, flac_dest) in &flac_jobs {
             check_cancel(cancelled)?;
+            progress(ExportPhase::Encoding);
             convert_float_wav_to_flac_24(tmp_wav, flac_dest)?;
         }
         drop(tmp_guards);

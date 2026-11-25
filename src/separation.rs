@@ -796,10 +796,16 @@ pub fn run_worker(
 /// handle on application exit, including abnormal exit, preventing orphaned
 /// Python/pip processes from keeping RAM or download activity alive.
 #[cfg(windows)]
-struct ProcessJob(windows_sys::Win32::Foundation::HANDLE);
+pub(crate) struct ProcessJob(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]
 impl ProcessJob {
     fn attach(child: &Child) -> Result<Self, String> {
+        let job = Self::attach_running(child)?;
+        Self::resume_child(child.id())?;
+        Ok(job)
+    }
+
+    pub(crate) fn attach_running(child: &Child) -> Result<Self, String> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::*;
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -829,7 +835,6 @@ impl ProcessJob {
         if assigned == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        Self::resume_child(child.id())?;
         Ok(job)
     }
 
