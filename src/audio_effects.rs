@@ -360,7 +360,8 @@ impl AudioRack {
                         if let Err(error) =
                             loaded
                                 .plugin
-                                .process(frames, key, bpm, sample_position, beat, playing)
+                                .process_automated(frames, key, bpm, sample_position, beat, playing,
+                                    Some((entry.effect.id, lanes, beats)))
                         {
                             external.failed = true;
                             processed = false;
@@ -681,6 +682,7 @@ fn load(
         };
         loaded.plugin.load_state(state)?;
     }
+    loaded.plugin.refresh_automation_parameters();
     check_cancel(cancel)?;
     for (&id, &value) in &reference.parameters {
         loaded.plugin.set_parameter(id, value)?;

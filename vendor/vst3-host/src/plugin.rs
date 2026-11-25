@@ -732,6 +732,9 @@ pub(crate) trait PluginInternal: Send {
     fn set_parameter_at(&mut self, id: u32, value: f64, _sample_offset: i32) -> Result<()> {
         self.set_parameter(id, value)
     }
+    fn queue_automation_point(&mut self, id: u32, value: f64, sample_offset: i32) -> Result<()> {
+        self.set_parameter_at(id, value, sample_offset)
+    }
     /// Queue automation for the processor without touching `IEditController`.
     ///
     /// Audio callbacks use this path because controller methods belong to the main-thread
@@ -1336,6 +1339,17 @@ impl Plugin {
             .as_mut()
             .ok_or_else(|| Error::Other("Plugin not initialized".to_string()))?
             .set_parameter_at(id, value, sample_offset)
+    }
+
+    /// Deliver a playback automation point to the processor while keeping the
+    /// controller's authored setting available for editing and restoring.
+    pub fn queue_automation_point(&mut self, id: u32, value: f64, sample_offset: i32) -> Result<()> {
+        if !(0.0..=1.0).contains(&value) {
+            return Err(Error::InvalidParameter(format!("Value {value} is out of range [0.0, 1.0]")));
+        }
+        self.internal.as_mut()
+            .ok_or_else(|| Error::Other("Plugin not initialized".into()))?
+            .queue_automation_point(id, value, sample_offset)
     }
 
     /// Audio-thread automation path: queue a processor point without invoking the controller

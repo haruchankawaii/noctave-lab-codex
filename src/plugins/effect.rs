@@ -2,7 +2,8 @@
 //! The controller and native resource owner is shared with instruments. The
 //! hardware callback never creates, processes, or destroys a plug-in instance.
 use super::{PluginDescriptor, PluginParameter, control};
-use std::sync::{Arc, Mutex};
+use crate::automation::{AutomationLane, AutomationTarget};
+use std::sync::{Arc, Mutex, Weak};
 use vst3_host::{AudioBusBuffer, BusAudioBuffers, Plugin};
 
 pub struct PluginEffect {
@@ -12,6 +13,14 @@ pub struct PluginEffect {
     buffers: BusAudioBuffers,
     descriptor: PluginDescriptor,
     max_block_size: usize,
+    automation: Vec<AutomatableParameter>,
+    snapshot: Weak<()>,
+}
+
+struct AutomatableParameter {
+    id: u32,
+    base: f64,
+    active: bool,
 }
 
 impl PluginEffect {
@@ -43,6 +52,8 @@ impl PluginEffect {
             buffers,
             descriptor,
             max_block_size: block_size,
+            automation: Vec::new(),
+            snapshot: Weak::new(),
         })
     }
 
@@ -100,6 +111,20 @@ impl PluginEffect {
         beat: f64,
         playing: bool,
     ) -> Result<(), String> {
+        self.process_automated(frames, sidechain, bpm, sample_position, beat, playing, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn process_automated(
+        &mut self,
+        frames: &mut [[f32; 2]],
+        sidechain: Option<&[[f32; 2]]>,
+        bpm: f64,
+        sample_position: i64,
+        beat: f64,
+        playing: bool,
+        automation: Option<(uuid::Uuid, &[AutomationLane], &[f64])>,
+    ) -> Result<(), String> {
         if frames.is_empty()
             || frames.len() > self.max_block_size
             || sidechain.is_some_and(|key| key.len() != frames.len())
@@ -127,6 +152,29 @@ impl PluginEffect {
             plugin
                 .set_musical_position(beat)
                 .map_err(|error| error.to_string())?;
+            if self.snapshot.strong_count() == 0 {
+                let automation = automation.filter(|_| playing);
+                for parameter in &mut self.automation {
+                    let lane = automation.and_then(|(effect, lanes, beats)| {
+                        let target = AutomationTarget::VstParameter { effect, parameter: parameter.id };
+                        lanes.iter().find(|lane| lane.target == target && !lane.bypassed && !lane.points.is_empty())
+                            .map(|lane| (lane, beats))
+                    });
+                    if let Some((lane, beats)) = lane {
+                        let mut queued = Ok(());
+                        lane.processor_points(beats, |offset, value| {
+                            if queued.is_ok() {
+                                queued = plugin.queue_automation_point(parameter.id, value, offset as i32);
+                            }
+                        });
+                        queued.map_err(|error| error.to_string())?;
+                        parameter.active = true;
+                    } else if parameter.active {
+                        plugin.queue_automation_point(parameter.id, parameter.base, 0).map_err(|error| error.to_string())?;
+                        parameter.active = false;
+                    }
+                }
+            }
             plugin
                 .process_bus_audio(&mut self.buffers)
                 .map_err(|error| error.to_string())?;
@@ -136,6 +184,29 @@ impl PluginEffect {
 
     pub fn parameters(&self) -> Result<Vec<PluginParameter>, String> {
         self.control.parameters()
+    }
+
+    pub(crate) fn refresh_automation_parameters(&mut self) {
+        self.automation = self.parameters().unwrap_or_default().into_iter()
+            .filter(|p| p.can_automate && !p.read_only && (0.0..=1.0).contains(&p.value))
+            .map(|p| AutomatableParameter { id: p.id, base: p.value, active: false })
+            .collect();
+    }
+
+    pub(crate) fn suspend_automation_for_snapshot(&mut self) -> Result<Arc<()>, String> {
+        if self.automation.iter().any(|parameter| parameter.active) {
+            let mut plugin = self.plugin.as_ref().expect("Live VST3 effect")
+                .lock().unwrap_or_else(|poison| poison.into_inner());
+            for parameter in &mut self.automation {
+                if parameter.active {
+                    plugin.queue_automation_point(parameter.id, parameter.base, 0).map_err(|error| error.to_string())?;
+                    parameter.active = false;
+                }
+            }
+        }
+        let guard = Arc::new(());
+        self.snapshot = Arc::downgrade(&guard);
+        Ok(guard)
     }
 
     pub(crate) fn request_parameters(
@@ -154,7 +225,11 @@ impl PluginEffect {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .set_parameter(id, value)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        if let Some(parameter) = self.automation.iter_mut().find(|parameter| parameter.id == id) {
+            parameter.base = value;
+        }
+        Ok(())
     }
 
     pub fn save_state(&self) -> Result<Vec<u8>, String> {

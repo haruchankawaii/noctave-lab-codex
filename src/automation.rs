@@ -34,6 +34,7 @@ pub enum AutomationTarget {
     Send { bus: Uuid },
     FxMix { effect: Uuid },
     FxParameter { effect: Uuid, parameter: EffectParameter },
+    VstParameter { effect: Uuid, parameter: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -74,7 +75,7 @@ impl AutomationTarget {
         match self {
             Self::Volume | Self::Send { .. } => (0.0, MAX_VOLUME),
             Self::Pan => (-1.0, 1.0),
-            Self::FxMix { .. } => (0.0, 1.0),
+            Self::FxMix { .. } | Self::VstParameter { .. } => (0.0, 1.0),
             Self::FxParameter { parameter, .. } => parameter.bounds(),
         }
     }
@@ -82,7 +83,7 @@ impl AutomationTarget {
     pub fn default_value(self) -> f32 {
         match self {
             Self::Volume | Self::Send { .. } | Self::FxMix { .. } => 1.0,
-            Self::Pan => 0.0,
+            Self::Pan | Self::VstParameter { .. } => 0.0,
             Self::FxParameter { parameter, .. } => match parameter {
                 EffectParameter::SaturationDrive => 6.0,
                 EffectParameter::OverdriveDrive => 12.0,
@@ -121,6 +122,7 @@ impl AutomationTarget {
             Self::Send { .. } => "Send",
             Self::FxMix { .. } => "FX Mix",
             Self::FxParameter { parameter, .. } => parameter.label(),
+            Self::VstParameter { .. } => "VST3 parameter",
         }
     }
 
@@ -143,7 +145,7 @@ impl AutomationTarget {
                     format!("{}R", (v * 100.0).round() as i32)
                 }
             }
-            Self::FxMix { .. } => format!("{}%", (v * 100.0).round() as i32),
+            Self::FxMix { .. } | Self::VstParameter { .. } => format!("{}%", (v * 100.0).round() as i32),
             Self::FxParameter { parameter, .. } => match parameter {
                 EffectParameter::ReverbDecay => format!("{v:.2} s"),
                 EffectParameter::DelayFeedback => format!("{:.0}%", v * 100.0),
@@ -154,7 +156,7 @@ impl AutomationTarget {
 
     pub fn effect(self) -> Option<Uuid> {
         match self {
-            Self::FxMix { effect } | Self::FxParameter { effect, .. } => Some(effect),
+            Self::FxMix { effect } | Self::FxParameter { effect, .. } | Self::VstParameter { effect, .. } => Some(effect),
             _ => None,
         }
     }
@@ -201,6 +203,8 @@ pub struct AutomationLane {
     #[serde(default = "Uuid::new_v4")]
     pub id: Uuid,
     pub target: AutomationTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<AutomationPoint>,
     #[serde(default)]
@@ -214,9 +218,35 @@ impl AutomationLane {
         Self {
             id: Uuid::new_v4(),
             target,
+            parameter_name: None,
             points: Vec::new(),
             bypassed: false,
             visible: true,
+        }
+    }
+
+    /// VST3 interpolates between points. Keep adjacent samples on both sides of
+    /// an interior knot so a stepped point does not become a block-long ramp.
+    pub(crate) fn processor_points(&self, beats: &[f64], mut point: impl FnMut(usize, f64)) {
+        let Some(&first) = beats.first() else { return };
+        point(0, f64::from(self.value_at(first, 0.0)));
+        let mut emitted = 0;
+        for marker in self.points.iter().skip(self.points.partition_point(|marker| marker.beat <= first)) {
+            let offset = beats.partition_point(|beat| *beat < marker.beat);
+            if offset == beats.len() { break; }
+            for index in [offset - 1, offset] {
+                if index > emitted {
+                    point(index, f64::from(self.value_at(beats[index], 0.0)));
+                    emitted = index;
+                }
+            }
+        }
+        let last = beats.len() - 1;
+        if last > emitted {
+            let value = self.value_at(beats[last], 0.0);
+            if value != self.value_at(beats[emitted], 0.0) {
+                point(last, f64::from(value));
+            }
         }
     }
 
@@ -318,6 +348,11 @@ impl AutomationLane {
                     fx.id == effect && fx.settings.automation_knob().is_some_and(|(knob, _)| knob == parameter)
                 }) {
                     return Err("Automation knob target is unavailable on this effect".into());
+                }
+            }
+            AutomationTarget::VstParameter { effect, .. } => {
+                if !known_effects.iter().any(|fx| fx.id == effect && matches!(fx.settings, crate::effects::EffectSettings::Vst3 { .. })) {
+                    return Err("Automation parameter target is not a VST3 insert".into());
                 }
             }
         }
@@ -490,7 +525,8 @@ pub fn prune_lanes(
     lanes.retain(|lane| match lane.target {
         AutomationTarget::Volume | AutomationTarget::Pan => true,
         AutomationTarget::Send { bus } => known_buses.contains(&bus),
-        AutomationTarget::FxMix { effect } | AutomationTarget::FxParameter { effect, .. } => known_effects.contains(&effect),
+        AutomationTarget::FxMix { effect } | AutomationTarget::FxParameter { effect, .. }
+        | AutomationTarget::VstParameter { effect, .. } => known_effects.contains(&effect),
     });
     for lane in lanes {
         for pt in &mut lane.points {
@@ -506,6 +542,19 @@ pub fn prune_lanes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vst_processor_points_keep_step_jumps_on_the_correct_sample() {
+        let mut lane = AutomationLane::new(AutomationTarget::VstParameter {
+            effect: Uuid::new_v4(), parameter: 73,
+        });
+        lane.insert_or_update_point(0.0, 0.25, AutomationCurve::Step, None);
+        lane.insert_or_update_point(1.0, 0.75, AutomationCurve::Linear, None);
+        lane.insert_or_update_point(2.0, 1.0, AutomationCurve::Linear, None);
+        let mut points = Vec::new();
+        lane.processor_points(&[0.5, 0.75, 1.0, 1.25, 1.5], |offset, value| points.push((offset, value)));
+        assert_eq!(points, [(0, 0.25), (1, 0.25), (2, 0.75), (4, 0.875)]);
+    }
 
     #[test]
     fn linear_and_step_interpolation_clamp_edges_cleanly() {

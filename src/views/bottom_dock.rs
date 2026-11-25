@@ -3469,6 +3469,21 @@ fn show_effect_tab(
                                             })
                                             && !audio.effect_parameters.is_empty();
                                         if is_loaded {
+                                            if audio.effect_parameters.iter().any(|p| p.can_automate && !p.read_only) {
+                                                ui.menu_button("Automate Parameter…", |ui| {
+                                                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                                                        for parameter in audio.effect_parameters.iter().filter(|p| p.can_automate && !p.read_only) {
+                                                            if ui.button(&parameter.name).clicked() {
+                                                                actions.push(UiAction::AutomateVstParameter {
+                                                                    target: crate::routing::EffectTarget { node, effect: eff_id },
+                                                                    parameter: parameter.id, beat: audio.position_beats,
+                                                                });
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    });
+                                                });
+                                            }
                                             let col_w = 134.0;
                                             egui::ScrollArea::vertical()
                                                 .id_salt(("vst_fx_card_params", eff_id))

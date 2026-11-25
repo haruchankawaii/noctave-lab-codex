@@ -44,6 +44,7 @@ pub struct UiParameter {
     pub default_value: f64,
     pub step_count: i32,
     pub read_only: bool,
+    pub can_automate: bool,
     pub pending: bool,
     pub display: String,
     pub unit: String,
@@ -413,6 +414,7 @@ pub enum UiAction {
         index: usize,
     },
     OpenEffectEditor { target: MixerNode, effect: Uuid },
+    AutomateVstParameter { target: crate::routing::EffectTarget, parameter: u32, beat: f64 },
     SetEffectParameter {
         target: MixerNode,
         effect: Uuid,

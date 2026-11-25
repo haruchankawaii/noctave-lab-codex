@@ -525,6 +525,12 @@ fn edit_channel_automation(state: &mut DawUi, ui: &mut egui::Ui, node: MixerNode
             ));
         }
     }
+    for lane in &lanes {
+        if let AutomationTarget::VstParameter { parameter, .. } = lane.target {
+            let name = lane.parameter_name.clone().unwrap_or_else(|| format!("VST3 parameter {parameter}"));
+            targets.push((lane.target, name));
+        }
+    }
     ui.set_min_width(290.0);
     ui.heading("Channel automation");
     let mut changed = false;

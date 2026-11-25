@@ -816,7 +816,7 @@ impl App {
                 && let Ok(parameters) = serde_json::from_slice::<Vec<noctave_lab::plugins::PluginParameter>>(&bytes)
             {
                 app.parameters = parameters.into_iter().map(|p| UiParameter {
-                    id: p.id, name: p.name, value: p.value, read_only: p.read_only,
+                    id: p.id, name: p.name, value: p.value, read_only: p.read_only, can_automate: p.can_automate,
                     step_count: p.step_count, pending: false, default_value: p.default, display: p.display, unit: p.unit,
                 }).collect();
                 app.parameter_track = app.ui.selected_track;
@@ -3556,6 +3556,9 @@ impl App {
                     effect,
                 });
             }
+            UiAction::AutomateVstParameter { target, parameter, beat } => {
+                self.automate_vst_parameter(target, parameter, beat);
+            }
             UiAction::SetEffectParameter {
                 target,
                 effect,
@@ -4332,6 +4335,7 @@ impl App {
                                 name: p.name,
                                 value: p.value,
                                 read_only: p.read_only,
+                                can_automate: p.can_automate,
                                 step_count: p.step_count,
                                 pending: false,
                                 default_value: p.default,

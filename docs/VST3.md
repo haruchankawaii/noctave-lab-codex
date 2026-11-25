@@ -78,7 +78,10 @@ controller state, normalized parameter values and bypass state. Editor/state
 queries are asynchronous and results are checked against the current project,
 effect and instance. Existing instance IDs survive ordinary rack updates and
 same-rack reordering. A seek resets processing history on its owner without
-restoring a factory preset. This does not provide timeline parameter automation.
+restoring a factory preset. Select **Automate Parameter…** on a VST3 insert to
+keyframe a supported parameter at the playhead. Track lanes are editable in
+Arrange. Bus and Master points are editable from their Mixer channel automation
+menu. Automation uses normalized values and the plugin's reported parameter IDs.
 
 Mixer routing aligns insert latency along main outputs and sends, including the
 insert-prefix delay before a sidechain target. Compensation is bounded to two

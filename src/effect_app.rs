@@ -55,6 +55,34 @@ fn reference_mut(project: &mut Project, target: EffectTarget) -> Option<&mut mod
 }
 
 impl App {
+    pub(super) fn automate_vst_parameter(&mut self, target: EffectTarget, parameter: u32, beat: f64) {
+        use noctave_lab::automation::{AutomationCurve, AutomationTarget, ensure_lane_mut};
+        if self.effect_edit_locked() || self.effect_controls.target != Some(target)
+            || self.effect_controls.reference.as_ref() != reference(&self.ui.project, target)
+        {
+            return;
+        }
+        let Some(control) = self.effect_controls.parameters.iter()
+            .find(|p| p.id == parameter && p.can_automate && !p.read_only).cloned() else { return };
+        if reference(&self.ui.project, target).is_none() { return; }
+        self.ui.checkpoint();
+        let lanes = match target.node {
+            MixerNode::Track(track) => &mut self.ui.project.find_track_mut(track).unwrap().automation,
+            MixerNode::Bus(bus) => &mut self.ui.project.routing.find_bus_mut(bus).unwrap().automation,
+            MixerNode::Master => &mut self.ui.project.master_automation,
+        };
+        for lane in &mut *lanes { lane.visible = false; }
+        let lane = ensure_lane_mut(lanes, AutomationTarget::VstParameter { effect: target.effect, parameter });
+        lane.parameter_name = Some(control.name.clone());
+        lane.visible = true;
+        lane.bypassed = false;
+        let curve = if control.step_count > 0 { AutomationCurve::Step } else { AutomationCurve::Linear };
+        lane.insert_or_update_point(beat, control.value as f32, curve, None);
+        self.ui.project_changed();
+        self.sync_needed = true;
+        self.message = format!("Added a {} automation point at the playhead", control.name);
+    }
+
     pub(super) fn add_guitar_di_track(&mut self, input: AudioInputSource) {
         if self.effect_edit_locked() {
             self.message = "Finish recording or rendering before adding a guitar track".into();
@@ -498,6 +526,7 @@ impl App {
                 name: parameter.name,
                 value: parameter.value,
                 read_only: parameter.read_only,
+                can_automate: parameter.can_automate,
                 step_count: parameter.step_count,
                 pending: false,
                 default_value: parameter.default,

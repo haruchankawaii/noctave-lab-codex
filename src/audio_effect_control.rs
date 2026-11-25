@@ -236,6 +236,7 @@ impl EffectControl {
 #[derive(Default)]
 pub(super) struct EffectSnapshot {
     queries: Vec<EffectQuery<Vec<u8>>>,
+    automation_guards: Vec<std::sync::Arc<()>>,
 }
 
 impl EffectSnapshot {
@@ -255,19 +256,28 @@ impl EffectSnapshot {
                 failures.push(format!("{}: wait for the VST3 effect to load, or remove the failed insert, before saving/rendering", reference.name));
                 continue;
             };
-            if let Err(error) = plugin.flush_pending_parameters() {
-                failures.push(format!("{}: {error}", reference.name));
-                continue;
-            }
+            let guard = match plugin.suspend_automation_for_snapshot().and_then(|guard| {
+                plugin.flush_pending_parameters()?;
+                Ok(guard)
+            }) {
+                Ok(guard) => guard,
+                Err(error) => {
+                    failures.push(format!("{}: {error}", reference.name));
+                    continue;
+                }
+            };
             match plugin.request_state() {
-                Ok(result) => snapshot.queries.push(EffectQuery {
-                    project_id,
-                    target,
-                    instance_id: plugin.instance_id(),
-                    reference,
-                    result,
-                    started: Instant::now(),
-                }),
+                Ok(result) => {
+                    snapshot.automation_guards.push(guard);
+                    snapshot.queries.push(EffectQuery {
+                        project_id,
+                        target,
+                        instance_id: plugin.instance_id(),
+                        reference,
+                        result,
+                        started: Instant::now(),
+                    });
+                }
                 Err(error) => failures.push(format!("{}: {error}", reference.name)),
             }
         }
@@ -378,7 +388,7 @@ mod tests {
         let (mut old, sender) = query(Instant::now());
         old.project_id = renderer.project.id;
         sender.send(Ok(vec![99])).unwrap();
-        let mut snapshot = EffectSnapshot { queries: vec![old] };
+        let mut snapshot = EffectSnapshot { queries: vec![old], ..Default::default() };
         let (events, received) = crossbeam_channel::unbounded();
         let mut failures = Vec::new();
         assert!(snapshot.poll(&mut renderer, &events, &mut failures));

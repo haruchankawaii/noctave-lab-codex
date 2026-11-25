@@ -3051,6 +3051,9 @@ fn automation_target_display(
             };
             format!("{name} {label}")
         }
+        crate::automation::AutomationTarget::VstParameter { parameter, .. } => project
+            .find_track(track_id).and_then(|track| track.automation.iter().find(|lane| lane.target == target))
+            .and_then(|lane| lane.parameter_name.clone()).unwrap_or_else(|| format!("VST3 parameter {parameter}")),
     }
 }
 

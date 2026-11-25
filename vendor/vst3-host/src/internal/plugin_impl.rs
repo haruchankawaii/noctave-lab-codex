@@ -2408,6 +2408,10 @@ impl PluginInternal for PluginImpl {
         // plugin's own editor, `get_parameter`, `format_parameter` and saved state — deferred
         // to the control thread when it arrives from the audio callback.
         self.mirror_parameter_to_controller(id, value);
+        self.queue_automation_point(id, value, sample_offset)
+    }
+
+    fn queue_automation_point(&mut self, id: u32, value: f64, sample_offset: i32) -> Result<()> {
         if self.pending_param_changes.len() >= MAX_PENDING_PARAM_CHANGES {
             // Only reachable when nothing is draining the queue (the plugin isn't
             // processing), so the dropped change would have arrived as part of a stale flood
