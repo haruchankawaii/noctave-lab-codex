@@ -49,6 +49,7 @@ mod rhythm_app;
 mod separation_app;
 mod transcription_app;
 mod warp_app;
+mod bounce_app;
 
 enum JobResult {
     Scan(plugins::PluginScanReport),
@@ -110,6 +111,7 @@ enum JobResult {
         directory: PathBuf,
         result: Result<noctave_lab::audio_warp::PreparedWarp, String>,
     },
+    Bounce(PathBuf, Result<bounce_app::PreparedBounce, String>),
     Freeze {
         session: Uuid,
         project: Uuid,
@@ -138,6 +140,7 @@ enum JobResult {
 enum SnapshotAction {
     ExternalDrums(external_drums_app::DrumRackRequest),
     GuitarTone { project: Uuid, track: Uuid, capture: effect_app::ToneCapture },
+    Bounce { project: Uuid, clip: Uuid },
     Save(PathBuf),
     Export(PathBuf, export::ExportFormat),
     ExportBundle(PathBuf, export::ExportKind, export::ExportOptions),
@@ -3267,6 +3270,7 @@ impl App {
                 self.fit_audio_tempo(clip, target_beats);
             }
             UiAction::CancelAudioTempoFit => self.cancel_audio_tempo_fit(),
+            UiAction::BounceAudioClip { clip } => self.request_clip_bounce(clip),
             UiAction::ExportStems | UiAction::ExportGeneratedParts => {
                 if self.mix_busy() || self.mix_jobs.pending() || self.master_jobs.pending() {
                     self.message = "Finish recording or the active render before exporting".into();
@@ -3306,7 +3310,7 @@ impl App {
                     self.message = "Stopping the render worker…".into();
                 } else if matches!(
                     self.snapshot,
-                    Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _))
+                    Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _) | SnapshotAction::Bounce { .. })
                 ) {
                     self.snapshot = Some(SnapshotAction::CancelledMix);
                     self.message = "Export cancelled before rendering".into();
@@ -4404,6 +4408,7 @@ impl App {
                                 SnapshotAction::GuitarTone { project, track, capture } => {
                                     self.finish_tone_capture(project, track, capture);
                                 }
+                                SnapshotAction::Bounce { project, clip } => self.start_clip_bounce(project, clip),
                                 SnapshotAction::ExternalDrums(request) => {
                                     self.apply_drum_rack(request)
                                 }
@@ -4575,6 +4580,7 @@ impl App {
                         Err(e) => e,
                     };
                 }
+                JobResult::Bounce(directory, result) => self.finish_clip_bounce(directory, result),
                 JobResult::Analysis {
                     request,
                     project,
@@ -5023,7 +5029,7 @@ impl eframe::App for App {
             export_pending: self.export_running
                 || matches!(
                     self.snapshot,
-                    Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _))
+                    Some(SnapshotAction::Export(_, _) | SnapshotAction::ExportBundle(_, _, _) | SnapshotAction::Bounce { .. })
                 ),
             idea_preview: self.idea_preview.filter(|_| self.ui.reference_comparison.is_none()).map(|preview| UiIdeaPreview {
                 source: preview.source,

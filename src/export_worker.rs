@@ -21,6 +21,8 @@ struct Request {
     directory: PathBuf,
     kind: ExportKind,
     options: ExportOptions,
+    #[serde(default)]
+    float_mix: bool,
 }
 
 impl Request {
@@ -62,16 +64,25 @@ pub fn export_in_process_worker(
     cancelled: &AtomicBool,
     progress: impl FnMut(ExportPhase),
 ) -> Result<ExportReport, String> {
+    start_worker(Request { project, directory: absolute(directory)?, kind, options, float_mix: false },
+        destination, cancelled, progress)
+}
+
+pub fn bounce_in_process_worker(
+    project: Project, directory: &Path, destination: &Path, options: ExportOptions,
+    cancelled: &AtomicBool, progress: impl FnMut(ExportPhase),
+) -> Result<ExportReport, String> {
+    start_worker(Request { project, directory: absolute(directory)?, kind: ExportKind::Mix, options, float_mix: true },
+        destination, cancelled, progress)
+}
+
+fn start_worker(
+    request: Request, destination: &Path, cancelled: &AtomicBool, progress: impl FnMut(ExportPhase),
+) -> Result<ExportReport, String> {
     let executable = std::env::current_exe()
         .map_err(|error| format!("Cannot locate the render executable: {error}"))?;
     let mut command = Command::new(executable);
     command.arg("--export-worker");
-    let request = Request {
-        project,
-        directory: absolute(directory)?,
-        kind,
-        options,
-    };
     run_worker(
         request,
         &absolute(destination)?,
@@ -240,7 +251,19 @@ pub fn worker_entry(stage: &Path) -> Result<(), String> {
     let stage = absolute(stage)?;
     let request: Request = read_json(&stage.join("request.json"))?;
     let phase_path = stage.join("progress.json");
-    let result = export::export_audio_reported(
+    let result = if request.float_mix {
+        let render = || {
+            request.project.validate()?;
+            let output = request.output(&stage);
+            let _ = write_json(&phase_path, &ExportPhase::Rendering);
+            crate::audio::render_delivery_wav(&request.project, &request.directory, &output,
+                request.options, true, &AtomicBool::new(false))?;
+            Ok(ExportReport { destination: output.clone(), files: vec![export::ExportedFile {
+                path: output, track: None, format: "Float32 WAV".into(),
+            }] })
+        };
+        render()
+    } else { export::export_audio_reported(
         &request.project,
         &request.directory,
         &request.output(&stage),
@@ -250,7 +273,7 @@ pub fn worker_entry(stage: &Path) -> Result<(), String> {
         |phase| {
             let _ = write_json(&phase_path, &phase);
         },
-    );
+    ) };
     write_json(&stage.join("result.json"), &result)
 }
 
@@ -303,6 +326,7 @@ mod tests {
             project,
             directory: directory.to_owned(),
             kind: ExportKind::Mix,
+            float_mix: false,
             options: ExportOptions {
                 quality: RenderQuality::Draft,
                 sample_rate: 8_000,

@@ -122,6 +122,11 @@ call. The editor publishes its staged result only after successful completion.
 This isolation covers file export. Live playback and plug-in editors run in
 the DAW process.
 
+Right-click an audio clip and choose **Bounce Clip to Audio…** to print its
+edits, inserts, fader and tails into a Float32 WAV on a new muted audio track.
+Sidechain inputs drive the inserts during the bounce. The bounced track is
+editable and can be unmuted to audition the result.
+
 CLI equivalents default to HQ at 48 kHz:
 
 ```powershell

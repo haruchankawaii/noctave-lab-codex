@@ -489,6 +489,7 @@ pub enum UiAction {
     StopReferenceComparison,
     FitAudioTempo { clip: Uuid, target_beats: f64 },
     CancelAudioTempoFit,
+    BounceAudioClip { clip: Uuid },
     AnalyzeMaster,
     GenerateAutoMaster,
     CancelMaster,

@@ -2759,6 +2759,10 @@ fn clip_context_menu(
         }
         if is_audio {
             ui.separator();
+            if ui.button("Bounce Clip to Audio…").clicked() {
+                actions.push(UiAction::BounceAudioClip { clip: cid });
+                ui.close();
+            }
             if ui.add_enabled(!is_locked && !ui_state.tempo_fit_pending, egui::Button::new("Fit Audio to Tempo...")).clicked() {
                 super::open_tempo_fit(ui_state, clip);
                 ui.close();
