@@ -32,6 +32,9 @@ mod effect_control;
 mod effect_graph;
 #[path = "audio_routing.rs"]
 mod routed_audio;
+#[path = "audio_frozen_instrument.rs"]
+mod frozen_instrument;
+pub(crate) use frozen_instrument::render as render_frozen_instrument_outputs;
 #[path = "audio_routed_export.rs"]
 mod routed_export;
 pub use routed_export::{render_routed_stems_with_cancel, routed_stem_nodes};
@@ -636,6 +639,7 @@ enum Command {
     GetParameters(Uuid),
     GetState,
     GetEffectState(Uuid),
+    GetInstrumentState(Uuid),
     #[cfg(test)]
     Record(Uuid, PathBuf, f64),
     StopRecord(std::time::Instant),
@@ -1886,6 +1890,9 @@ impl Engine {
     pub fn request_track_effect_states(&self, track: Uuid) {
         let _ = self.commands.send(Command::GetEffectState(track));
     }
+    pub fn request_instrument_state(&self, track: Uuid) {
+        let _ = self.commands.send(Command::GetInstrumentState(track));
+    }
     pub fn start_recording(&self, track: Uuid, path: &Path, beat: f64) -> Result<(), String> {
         self.start_recording_many(
             vec![AudioRecordTarget {
@@ -2085,6 +2092,19 @@ impl NativeProcessor {
         }
     }
 }
+#[derive(Clone)]
+enum CachedWave {
+    Stereo(Arc<WaveData>),
+    Instrument(Arc<frozen_instrument::CachedOutputs>),
+}
+
+struct FrozenInstrument {
+    path: PathBuf,
+    signature: String,
+    end: f64,
+    wave: Arc<frozen_instrument::CachedOutputs>,
+}
+
 struct RenderTrack {
     track: Track,
     plugin: Option<PluginInstrument>,
@@ -2092,6 +2112,7 @@ struct RenderTrack {
     instrument_failure: Option<instrument_startup::StartupRequest>,
     synth: Option<NativeProcessor>,
     audio: Vec<AudioAsset>,
+    frozen_instrument: Option<FrozenInstrument>,
     events: Vec<MidiEvent>,
     pending: Vec<(PluginNoteEvent, i32)>,
     audition_releases: std::collections::HashMap<i32, (u8, usize)>,
@@ -2108,6 +2129,14 @@ struct RenderTrack {
     source_peak: f32,
     meter_peak: [f32; 2],
     source_note_seen: bool,
+}
+
+impl RenderTrack {
+    fn frozen_end(&self) -> f64 {
+        self.audio.iter().map(|asset| asset.end)
+            .chain(self.frozen_instrument.iter().map(|cache| cache.end))
+            .fold(0.0, f64::max)
+    }
 }
 
 struct DrumAudioBus {
@@ -2785,10 +2814,25 @@ impl Renderer {
                     } else {
                         directory.join(&cache.path)
                     };
-                    let wave = assets
-                        .get(&path)
-                        .cloned()
-                        .or_else(|| load_wave(&path).ok().map(Arc::new));
+                    let ports = project.routing.instrument_outputs(track.id);
+                    let wave = if ports.is_empty() {
+                        assets.get(&path).cloned().or_else(|| load_wave(&path).ok().map(Arc::new))
+                            .map(CachedWave::Stereo)
+                    } else {
+                        let retained = old.get(&track.id).and_then(|previous| previous.frozen_instrument.as_ref())
+                            .filter(|previous| previous.path == path && previous.signature == cache.signature);
+                        match retained.map(|previous| Ok(previous.wave.clone()))
+                            .unwrap_or_else(|| frozen_instrument::CachedOutputs::read(&path, ports).map(Arc::new))
+                        {
+                            Ok(wave) => Some(CachedWave::Instrument(wave)),
+                            Err(error) => {
+                                self.instrument_events.push(EngineEvent::Message(format!(
+                                    "Cannot use Freeze audio on '{}': {error}. Loading the live instrument.", track.name
+                                )));
+                                None
+                            }
+                        }
+                    };
                     wave.map(|wave| (cache.clone(), path, wave))
                 });
             let mut cached = available_cache.clone().filter(|_| !live);
@@ -2954,6 +2998,7 @@ impl Renderer {
                     instrument_failure: None,
                     synth: None,
                     audio: Vec::new(),
+                    frozen_instrument: None,
                     events: Vec::new(),
                     pending: Vec::new(),
                     audition_releases: Default::default(),
@@ -3154,18 +3199,26 @@ impl Renderer {
             rt.source_peak = 0.0;
             rt.source_note_seen = false;
             rt.audio.clear();
+            rt.frozen_instrument = None;
             rt.events.clear();
             let mut next_voice_id = 0;
             if let Some((cache, path, wave)) = cached {
-                used.insert(path.clone());
-                assets.insert(path, wave.clone());
-                rt.audio.push(AudioAsset {
-                    start: 0.0,
-                    end: cache.length_beats,
-                    offset_seconds: 0.0,
-                    edit: Default::default(),
-                    wave,
-                });
+                match wave {
+                    CachedWave::Stereo(wave) => {
+                        used.insert(path.clone());
+                        assets.insert(path, wave.clone());
+                        rt.audio.push(AudioAsset {
+                            start: 0.0,
+                            end: cache.length_beats,
+                            offset_seconds: 0.0,
+                            edit: Default::default(),
+                            wave,
+                        });
+                    }
+                    CachedWave::Instrument(wave) => {
+                        rt.frozen_instrument = Some(FrozenInstrument { path, signature: cache.signature, end: cache.length_beats, wave });
+                    }
+                }
             }
             for (rc, path, wave) in region_caches {
                 used.insert(path.clone());
@@ -3420,6 +3473,7 @@ impl Renderer {
                     if track.frozen {
                         track.frozen = false;
                         track.audio.clear();
+                        track.frozen_instrument = None;
                         thaw_cache = true;
                     }
                     // Notes held across sample construction enter at the current
@@ -4210,7 +4264,12 @@ impl Renderer {
                         )?;
                         track.source_peak = track.source_peak.max(peak);
                     } else if let Some(routing) = &mut self.routing {
-                        let peak = routing.capture_instrument_outputs(track_index, frames, plugin)?;
+                        let peak = routing.capture_instrument_outputs(track_index, frames, |port, left, right| {
+                            if port < plugin.output_bus_count() {
+                                plugin.copy_output_bus(port, left, right)?;
+                            }
+                            Ok(())
+                        })?;
                         track.source_peak = track.source_peak.max(peak);
                     }
                 } else if let Some(synth) = &mut track.synth {
@@ -4226,6 +4285,16 @@ impl Renderer {
                 track.chase_voices = None;
             }
             if self.playing && !capturing_midi {
+                if let Some(cache) = &track.frozen_instrument {
+                    let count = beats[..frames].partition_point(|beat| *beat < cache.end);
+                    cache.wave.fill(0, start_seconds, self.rate, &mut left[..count], &mut right[..count]);
+                    if let Some(routing) = &mut self.routing {
+                        routing.capture_instrument_outputs(track_index, count, |port, left, right| {
+                            cache.wave.fill(port, start_seconds, self.rate, left, right);
+                            Ok(())
+                        })?;
+                    }
+                }
                 for asset in &track.audio {
                     // Most clips in a long arrangement do not overlap this
                     // block. Reject them once instead of visiting every frame.
@@ -4935,6 +5004,13 @@ struct StateSnapshot {
     effects: effect_control::EffectSnapshot,
 }
 
+#[derive(Clone, Copy)]
+enum SnapshotScope {
+    Project,
+    TrackEffects(Uuid),
+    Instrument(Uuid),
+}
+
 fn poll_controller_query<T>(query: &ControllerQuery<T>) -> Option<Result<T, String>> {
     match query.result.try_recv() {
         Ok(result) => Some(result),
@@ -5540,7 +5616,7 @@ fn render_worker(
     let mut output = [[0.0; 2]; BLOCK];
     let mut captured = [[0.0; 2]; BLOCK];
     let mut capture = InputCapture::new(rate);
-    let mut pending_snapshots = std::collections::VecDeque::<(Option<Uuid>, std::time::Instant)>::new();
+    let mut pending_snapshots = std::collections::VecDeque::<(SnapshotScope, std::time::Instant)>::new();
     let mut snapshots: Vec<StateSnapshot> = Vec::new();
     let mut parameter_queries: Vec<ControllerQuery<Vec<ParameterInfo>>> = Vec::new();
     let mut effect_controls = effect_control::EffectControl::default();
@@ -6096,9 +6172,10 @@ fn render_worker(
                 }
                 Command::GetState => {
                     // Apply queued controller changes to DSP before asking for its state.
-                    pending_snapshots.push_back((None, std::time::Instant::now()));
+                    pending_snapshots.push_back((SnapshotScope::Project, std::time::Instant::now()));
                 }
-                Command::GetEffectState(track) => pending_snapshots.push_back((Some(track), std::time::Instant::now())),
+                Command::GetEffectState(track) => pending_snapshots.push_back((SnapshotScope::TrackEffects(track), std::time::Instant::now())),
+                Command::GetInstrumentState(track) => pending_snapshots.push_back((SnapshotScope::Instrument(track), std::time::Instant::now())),
                 Command::RecordMany(targets, start) => {
                     if let Some(preview) = &mut chord_map_preview {
                         preview.panic();
@@ -6273,8 +6350,12 @@ fn render_worker(
             false
         });
         if snapshots.is_empty()
-            && let Some(&(effect_track, queued)) = pending_snapshots.front()
-            && (queued.elapsed() >= std::time::Duration::from_secs(10) || !renderer.snapshot_waits_for_effects(effect_track))
+            && let Some(&(scope, queued)) = pending_snapshots.front()
+            && (queued.elapsed() >= std::time::Duration::from_secs(10) || !match scope {
+                SnapshotScope::Project => renderer.snapshot_waits_for_effects(None),
+                SnapshotScope::TrackEffects(track) => renderer.snapshot_waits_for_effects(Some(track)),
+                SnapshotScope::Instrument(_) => false,
+            })
         {
             pending_snapshots.pop_front();
             // A stopped/reset device may leave the backing ring full forever.
@@ -6285,7 +6366,11 @@ fn render_worker(
                 failures: Vec::new(),
                 effects: effect_control::EffectSnapshot::default(),
             };
-            for track in renderer.tracks.iter_mut().filter(|_| effect_track.is_none()) {
+            for track in renderer.tracks.iter_mut().filter(|track| match scope {
+                SnapshotScope::Project => true,
+                SnapshotScope::Instrument(id) => track.track.id == id,
+                SnapshotScope::TrackEffects(_) => false,
+            }) {
                 if let Some(plugin) = &mut track.plugin {
                     if let Err(error) = plugin.flush_pending_parameters() {
                         snapshot
@@ -6314,9 +6399,13 @@ fn render_worker(
                     }
                 }
             }
-            snapshot.effects = effect_control::EffectSnapshot::begin(
-                &mut renderer, &mut snapshot.failures, effect_track.map(crate::routing::MixerNode::Track),
-            );
+            if !matches!(scope, SnapshotScope::Instrument(_)) {
+                let node = match scope {
+                    SnapshotScope::TrackEffects(track) => Some(MixerNode::Track(track)),
+                    _ => None,
+                };
+                snapshot.effects = effect_control::EffectSnapshot::begin(&mut renderer, &mut snapshot.failures, node);
+            }
             snapshots.push(snapshot);
         }
         snapshots.retain_mut(|snapshot| {
@@ -6848,9 +6937,29 @@ pub fn analyze_mix_audio(
         track.monitor = false;
     }
     check_cancel()?;
-    let mut renderer = Renderer::new(source, directory, rate)?;
-    renderer.prepare_offline_sources(check_cancel)?;
+    let renderer = Renderer::new(source, directory, rate)?;
+    stream_mix_capture(
+        renderer,
+        [start_seconds, end_seconds],
+        range[1] >= source_end - 1e-9,
+        check_cancel,
+        |track, offset, frames| {
+            consume(track, offset, frames);
+            Ok(())
+        },
+    )
+}
+
+fn stream_mix_capture(
+    mut renderer: Renderer,
+    [start_seconds, end_seconds]: [f64; 2],
+    include_tail: bool,
+    check_cancel: impl Fn() -> Result<(), String>,
+    mut consume: impl FnMut(Option<Uuid>, u64, &[[f32; 2]]) -> Result<(), String>,
+) -> Result<(), String> {
+    renderer.prepare_offline_sources(&check_cancel)?;
     renderer.limit_output = false;
+    let rate = renderer.rate;
     let master_latency = renderer.master_effects.latency_frames();
     renderer.mix_capture = Some(Box::new(MixCapture {
         tracks: if let Some(routing) = &renderer.routing {
@@ -6864,11 +6973,12 @@ pub fn analyze_mix_audio(
             }
             stems
         } else {
+            let any_solo = renderer.tracks.iter().any(|track| track.track.solo);
             renderer
                 .tracks
                 .iter()
                 .map(|track| {
-                    audible(&track.track).then(|| MixCaptureTrack {
+                    (!track.track.muted && (!any_solo || track.track.solo)).then(|| MixCaptureTrack {
                         id: track.track.id,
                         frames: [[0.0; 2]; BLOCK],
                         master_delay: std::iter::repeat_n([0.0; 2], master_latency).collect(),
@@ -6883,7 +6993,7 @@ pub fn analyze_mix_audio(
     let latency = renderer.max_latency as u64;
     let first = (start_seconds * f64::from(rate)).ceil() as u64 + latency;
     let body_end = (end_seconds * f64::from(rate)).ceil() as u64 + latency;
-    let tail = if range[1] >= source_end - 1e-9 {
+    let tail = if include_tail {
         effect_render_tail_frames(&renderer) as u64
     } else {
         0
@@ -6918,10 +7028,10 @@ pub fn analyze_mix_audio(
                         stem.id
                     ));
                 }
-                consume(Some(stem.id), offset, frames);
+                consume(Some(stem.id), offset, frames)?;
             }
             check_cancel()?;
-            consume(None, offset, &block[begin..count]);
+            consume(None, offset, &block[begin..count])?;
         }
         done += count as u64;
     }
@@ -7451,8 +7561,7 @@ fn render_wave_file_inner_range(
         .tracks
         .iter()
         .filter(|track| track.frozen)
-        .flat_map(|track| &track.audio)
-        .map(|asset| asset.end)
+        .map(RenderTrack::frozen_end)
         .fold(0.0_f64, f64::max);
     let end = match range_beats {
         Some(WaveRange::Cache { end, .. }) => end.max(cached_end),

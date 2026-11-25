@@ -23,6 +23,8 @@ struct Request {
     options: ExportOptions,
     #[serde(default)]
     float_mix: bool,
+    #[serde(default)]
+    freeze_cache_budget: Option<u64>,
 }
 
 impl Request {
@@ -64,7 +66,7 @@ pub fn export_in_process_worker(
     cancelled: &AtomicBool,
     progress: impl FnMut(ExportPhase),
 ) -> Result<ExportReport, String> {
-    start_worker(Request { project, directory: absolute(directory)?, kind, options, float_mix: false },
+    start_worker(Request { project, directory: absolute(directory)?, kind, options, float_mix: false, freeze_cache_budget: None },
         destination, cancelled, progress)
 }
 
@@ -72,8 +74,20 @@ pub fn bounce_in_process_worker(
     project: Project, directory: &Path, destination: &Path, options: ExportOptions,
     cancelled: &AtomicBool, progress: impl FnMut(ExportPhase),
 ) -> Result<ExportReport, String> {
-    start_worker(Request { project, directory: absolute(directory)?, kind: ExportKind::Mix, options, float_mix: true },
+    start_worker(Request { project, directory: absolute(directory)?, kind: ExportKind::Mix, options, float_mix: true, freeze_cache_budget: None },
         destination, cancelled, progress)
+}
+
+pub fn freeze_instrument_outputs_in_worker(
+    project: Project, directory: &Path, destination: &Path, rate: u32,
+    budget: u64, cancelled: &AtomicBool,
+) -> Result<(), String> {
+    let request = Request {
+        project, directory: absolute(directory)?, kind: ExportKind::Mix,
+        options: ExportOptions { sample_rate: rate, ..Default::default() },
+        float_mix: false, freeze_cache_budget: Some(budget),
+    };
+    start_worker(request, destination, cancelled, |_| {}).map(|_| ())
 }
 
 fn start_worker(
@@ -251,7 +265,14 @@ pub fn worker_entry(stage: &Path) -> Result<(), String> {
     let stage = absolute(stage)?;
     let request: Request = read_json(&stage.join("request.json"))?;
     let phase_path = stage.join("progress.json");
-    let result = if request.float_mix {
+    let result = if let Some(budget) = request.freeze_cache_budget {
+        let output = request.output(&stage);
+        crate::audio::render_frozen_instrument_outputs(
+            &request.project, &request.directory, &output, request.options.sample_rate, budget, None,
+        ).map(|()| ExportReport { destination: output.clone(), files: vec![export::ExportedFile {
+            path: output, track: None, format: "Multi-output Float32 WAV".into(),
+        }] })
+    } else if request.float_mix {
         let render = || {
             request.project.validate()?;
             let output = request.output(&stage);
@@ -327,6 +348,7 @@ mod tests {
             directory: directory.to_owned(),
             kind: ExportKind::Mix,
             float_mix: false,
+            freeze_cache_budget: None,
             options: ExportOptions {
                 quality: RenderQuality::Draft,
                 sample_rate: 8_000,

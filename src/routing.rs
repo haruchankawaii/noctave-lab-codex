@@ -268,6 +268,14 @@ impl MixerRouting {
         self.buses.iter().any(|bus| bus.instrument_input.is_some_and(|source| source.track == track))
     }
 
+    pub(crate) fn instrument_outputs(&self, track: Uuid) -> Vec<usize> {
+        let mut outputs: Vec<_> = self.buses.iter().filter_map(|bus| {
+            bus.instrument_input.filter(|source| source.track == track).map(|source| source.index)
+        }).collect();
+        outputs.sort_unstable();
+        outputs
+    }
+
     pub fn disconnect_instrument_outputs(&mut self, track: Uuid) {
         for bus in &mut self.buses {
             if bus.instrument_input.is_some_and(|source| source.track == track) {
@@ -641,6 +649,7 @@ pub fn route_instrument_output(
     destination: Option<Uuid>,
     new_bus: Option<&str>,
 ) -> Result<(), String> {
+    let previous_outputs = project.routing.instrument_outputs(source.track);
     transaction(project, |candidate| {
         let track = candidate.find_track(source.track).ok_or("Instrument track no longer exists")?;
         if track.plugin.is_none() || crate::external_drum_rack::is_mt_track(track) {
@@ -662,7 +671,7 @@ pub fn route_instrument_output(
             }
             bus.instrument_input = Some(source);
         }
-        if destination.is_some() || new_bus.is_some() {
+        if candidate.routing.instrument_outputs(source.track) != previous_outputs {
             let track = candidate.find_track_mut(source.track).unwrap();
             track.render_cache = None;
             track.region_caches.clear();
@@ -673,8 +682,11 @@ pub fn route_instrument_output(
 
 pub fn remove_bus(project: &mut Project, id: Uuid) -> Result<(), String> {
     transaction(project, |candidate| {
-        if candidate.routing.find_bus(id).is_none() {
-            return Err("Mixer bus no longer exists".into());
+        let bus = candidate.routing.find_bus(id).ok_or("Mixer bus no longer exists")?;
+        if let Some(source) = bus.instrument_input
+            && let Some(track) = candidate.find_track_mut(source.track)
+        {
+            track.render_cache = None;
         }
         candidate.routing.buses.retain(|bus| bus.id != id);
         for route in &mut candidate.routing.track_routes {

@@ -334,8 +334,9 @@ impl App {
         let Some(track) = self.ui.project.find_track(id) else {
             return;
         };
-        if self.ui.project.routing.has_instrument_outputs(id) {
-            self.message = "Freeze requires a single stereo output. Export the instrument buses as stems to print them separately.".into();
+        let multi_output = self.ui.project.routing.has_instrument_outputs(id);
+        if multi_output && region.is_some() {
+            self.message = "Use Freeze Track to cache all assigned instrument outputs together.".into();
             return;
         }
         if track.kind != TrackKind::Midi
@@ -379,6 +380,12 @@ impl App {
             // The cache is before mixer routing; retained buses and detector routes
             // can reference other tracks which are absent from this isolated source.
             isolated.routing = Default::default();
+            isolated.routing.buses = self.ui.project.routing.buses.iter().filter_map(|bus| {
+                let input = bus.instrument_input.filter(|input| input.track == id)?;
+                let mut output = noctave_lab::routing::MixerBus::new(&bus.name);
+                output.instrument_input = Some(input);
+                Some(output)
+            }).collect();
             let lanes: HashSet<_> = track
                 .external_drum_rack
                 .as_ref()
@@ -398,7 +405,9 @@ impl App {
                 .retain(|t| t.id == id || lanes.contains(&t.id));
             isolated
         };
-        project.routing = Default::default();
+        if !multi_output {
+            project.routing = Default::default();
+        }
         project.prune_raw_ideas();
         project.master_gain = 1.0;
         let track = project.find_track_mut(id).unwrap();
@@ -435,6 +444,8 @@ impl App {
                 noctave_lab::model::RegionCacheKind::Section => "section",
             };
             format!("Rendering {track_name} ({kind_label}) before track/master effects…")
+        } else if multi_output {
+            format!("Rendering the assigned outputs from {track_name}…")
         } else {
             format!("Rendering {track_name} before track/master effects…")
         };
@@ -467,18 +478,16 @@ impl App {
                         &cancelled,
                     )
                 } else {
-                    audio::render_track_cache_with_cancel(
-                        &project,
-                        &dir,
-                        &allocation.path,
-                        rate,
-                        &cancelled,
-                    )
-                    .and_then(|_| model::load_wave(&allocation.path))
-                    .map(|wave| {
-                        project
-                            .tempo_timeline()
-                            .beat_at_seconds(wave.duration_seconds())
+                    let tempo = project.tempo_timeline();
+                    if multi_output {
+                        noctave_lab::export_worker::freeze_instrument_outputs_in_worker(
+                            project, &dir, &allocation.path, rate, budget.saturating_sub(used.0), &cancelled,
+                        )
+                    } else {
+                        audio::render_track_cache_with_cancel(&project, &dir, &allocation.path, rate, &cancelled)
+                    }.and_then(|_| {
+                        let wave = hound::WavReader::open(&allocation.path).map_err(|error| error.to_string())?;
+                        Ok(tempo.beat_at_seconds(f64::from(wave.duration()) / f64::from(wave.spec().sample_rate)))
                     })
                 };
                 let length = match rendered {
@@ -559,12 +568,17 @@ impl App {
         let safe = project == self.ui.project.id
             && !self.closing
             && self.close_request.is_none()
+            && !cancelled
             && self.job_signature(track, region).as_deref() == Some(signature.as_str())
-            && (!auto || !cancelled && self.auto_track_safe(track) && !self.cache_busy());
+            && (!auto || self.auto_track_safe(track) && !self.cache_busy());
         match (result, record) {
             (Ok(end_or_length_beats), Some(record)) if safe => {
                 if !auto {
                     self.ui.checkpoint();
+                }
+                let multi_output = region.is_none() && self.ui.project.routing.has_instrument_outputs(track);
+                if multi_output {
+                    self.release_track_notes(track);
                 }
                 if let Some(target) = self.ui.project.find_track_mut(track) {
                     if let Some(meta) = region {
@@ -593,6 +607,10 @@ impl App {
                             storage: record.storage,
                         });
                         target.region_caches.clear();
+                        if multi_output {
+                            target.armed = false;
+                            target.monitor = false;
+                        }
                     }
                 }
                 // Auto cache is derived runtime state, not an editorial Undo step.
@@ -602,6 +620,8 @@ impl App {
                 self.sync_needed = true;
                 self.cache_runtime.status = if region.is_some() {
                     "Cached region ready; untouched regions and MIDI preserved.".into()
+                } else if multi_output {
+                    "Instrument outputs frozen. Use Unfreeze Track to reload the plug-in.".into()
                 } else {
                     "Cached playback ready; MIDI and instrument state preserved.".into()
                 };

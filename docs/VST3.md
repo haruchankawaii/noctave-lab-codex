@@ -48,8 +48,15 @@ to a Mixer bus. Use **Create Mixer Bus…** to give that output its own fader,
 inserts, pan, mute and solo. The main output still uses the instrument track.
 One MIDI track and one VST3 instance drive all of its assigned outputs. The
 bindings are saved with the project, and terminal buses are included in stem
-export. Freeze requires a single stereo output. To print separate channels,
-export the buses as stems.
+export.
+
+Right-click the instrument track and choose **Freeze Track**, or use the button
+in the Instrument panel. The render worker writes the main and assigned outputs
+to a Float32 cache before the track and Mixer inserts and faders. The track is
+disarmed after a successful Freeze so the native sampler can release its RAM.
+The remaining mixer controls and routing stay live. **Unfreeze Track** reloads
+the saved MIDI instrument and preset. Whole-track Freeze can be reopened and
+carried to another project folder via **Save As**.
 
 ## Audio-effect insert hosting (0.28)
 
@@ -172,7 +179,7 @@ protocol before the host can synchronize them safely.
 ## Current limits
 
 - General instruments use their main active output bus and duplicate mono to stereo. Shared MT kits sum each output once and support configured sublane audio FX without creating another instrument.
-- Instruments use the output-only wrapper. Audio effects use the separate mono/stereo insert wrapper, with one optional mono/stereo sidechain input. General instrument multi-output routing, MIDI output routing and MIDI-effect chains are not implemented; shared MT output ownership retains its existing dedicated path.
+- Instruments use the output-only wrapper. Audio effects use the separate mono/stereo insert wrapper, with one optional mono/stereo sidechain input. Standard mono/stereo instrument outputs can feed Mixer buses. MIDI output routing, MIDI-effect chains and multichannel surround remain outside this host path.
 - DSP currently runs in the application process. Scan crashes are contained in child processes; a native plugin crash during playback can still terminate the app. Full plugin process isolation requires audio IPC and the same absolute-position patch in the helper protocol.
 - Native editors use each vendor's window/UI implementation. Dexed and Vital attach/pump/detach/reopen passed on this Windows machine, but this does not certify every vendor UI, all interactions, or other platforms. The generic parameter editor remains available when a plugin has no editor or native attachment fails.
 - Musical position comes from the integrated project tempo map, independently of the elapsed sample clock. Tempo updates at render-block boundaries, and blocks split at authored tempo points. Cycle-range flags and MPE are not implemented. Sequencer events have stable note IDs within clip geometry; live notes use a separate ID range so edits can reconcile timeline voices without discarding audition input.

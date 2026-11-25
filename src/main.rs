@@ -2480,8 +2480,8 @@ impl App {
         });
     }
     fn request_freeze(&mut self, track: Uuid, region: Option<cache_app::RegionJobMeta>) {
-        if self.ui.project.routing.has_instrument_outputs(track) {
-            self.message = "Freeze requires a single stereo output. Export the instrument buses as stems to print them separately.".into();
+        if region.is_some() && self.ui.project.routing.has_instrument_outputs(track) {
+            self.message = "Use Freeze Track to cache all assigned instrument outputs together.".into();
             return;
         }
         if !self.takes.is_empty()
@@ -2503,9 +2503,14 @@ impl App {
         self.sync();
         if let Some(engine) = &self.engine {
             self.snapshot = Some(SnapshotAction::Freeze(track, region));
+            self.pending_editors.remove(&track);
             engine.close_editor(track);
             self.cache_runtime.open_editors.remove(&track);
-            engine.request_states();
+            if self.ui.project.routing.has_instrument_outputs(track) {
+                engine.request_instrument_state(track);
+            } else {
+                engine.request_states();
+            }
         } else {
             self.start_cache_render_region(track, region, false);
         }

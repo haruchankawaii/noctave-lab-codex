@@ -133,8 +133,7 @@ pub fn render_routed_stems_with_cancel(
         .tracks
         .iter()
         .filter(|track| track.frozen)
-        .flat_map(|track| &track.audio)
-        .map(|asset| asset.end)
+        .map(RenderTrack::frozen_end)
         .fold(0.0_f64, f64::max);
     let end = source_end.max(cached_end);
     let audio_frames = (source.seconds_at_beat(end) * f64::from(render_rate)).ceil() as usize

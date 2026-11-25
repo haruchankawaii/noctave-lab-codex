@@ -880,6 +880,12 @@ impl Project {
     }
     pub fn render_signature(&self, track: &Track) -> String {
         let signature = self.instrument_cache_signature(track);
+        if self.routing.has_instrument_outputs(track.id) {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            (signature, self.routing.instrument_outputs(track.id)).hash(&mut hash);
+            return format!("instrument-outputs-v1-{:016x}", hash.finish());
+        }
         // Older caches of automated channels may already contain mixer gain.
         if track.automation.is_empty() && self.master_automation.is_empty() {
             signature

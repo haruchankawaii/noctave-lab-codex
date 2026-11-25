@@ -2753,6 +2753,21 @@ fn show_vst_instrument_editor(
         .map(|p| p.name.as_str())
         .unwrap_or("VST3 Instrument");
 
+    let multi_output = ui_state.project.routing.has_instrument_outputs(track.id);
+    let frozen = multi_output && !track.armed && !track.monitor
+        && track.render_cache.is_some()
+        && ui_state.frozen_clips_for_track(track).is_some_and(|clips| !clips.is_empty());
+    if frozen {
+        ui.horizontal(|ui| {
+            ui.label(theme::text_bold(format!("{plugin_name} · Frozen"), 13.0, theme::TEXT_PRIMARY));
+            if theme::primary_button(ui, "Unfreeze Track", 28.0).clicked() {
+                actions.push(UiAction::UnfreezeTrack { track: track.id });
+            }
+        });
+        ui.label("The instrument's cached outputs stay connected to the Mixer.");
+        return;
+    }
+
     ui.horizontal(|ui| {
         ui.label(theme::text_bold(
             format!("{} {} — {}", phosphor::regular::SLIDERS, plugin_name, track.name),
@@ -2766,6 +2781,9 @@ fn show_vst_instrument_editor(
         }
         if theme::outline_button(ui, "Unload Plug-in", 28.0).clicked() {
             actions.push(UiAction::UnloadPlugin { track: track.id });
+        }
+        if multi_output && theme::outline_button(ui, "Freeze Track", 28.0).clicked() {
+            actions.push(UiAction::FreezeTrack { track: track.id });
         }
 
         // Host release controls

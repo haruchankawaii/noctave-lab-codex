@@ -325,16 +325,16 @@ impl RoutingRuntime {
         &mut self,
         track: usize,
         frames: usize,
-        plugin: &crate::plugins::PluginInstrument,
+        mut source: impl FnMut(usize, &mut [f32], &mut [f32]) -> Result<(), String>,
     ) -> Result<f32, String> {
         let mut left = [0.0; BLOCK];
         let mut right = [0.0; BLOCK];
         let mut peak = 0.0_f32;
         for edge in self.links.iter_mut().filter(|edge| edge.source == track && edge.enabled) {
-            if let Some((port, samples)) = &mut edge.instrument_output
-                && *port < plugin.output_bus_count()
-            {
-                plugin.copy_output_bus(*port, &mut left[..frames], &mut right[..frames])?;
+            if let Some((port, samples)) = &mut edge.instrument_output {
+                left[..frames].fill(0.0);
+                right[..frames].fill(0.0);
+                source(*port, &mut left[..frames], &mut right[..frames])?;
                 for index in 0..frames {
                     samples[index] = [left[index], right[index]];
                     peak = peak.max(left[index].abs()).max(right[index].abs());
