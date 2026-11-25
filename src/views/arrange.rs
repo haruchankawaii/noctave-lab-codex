@@ -1259,12 +1259,16 @@ pub fn show(
                             ui.scope_builder(
                                 egui::UiBuilder::new()
                                     .max_rect(header.shrink2(Vec2::new(6.0, 0.0)))
-                                    .layout(egui::Layout::left_to_right(Align::Center)),
+                                    .layout(egui::Layout::top_down(Align::Min)),
                                 |ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 3.0);
+                                    ui.add_space(2.0);
                                     ui.label(theme::text_semibold("Guitar DI", 12.0, TEXT_PRIMARY));
-                                    if let Some(action) = super::guitar_di_inputs(ui, audio) {
-                                        actions.push(action);
-                                    }
+                                    ui.horizontal(|ui| {
+                                        if let Some(action) = super::guitar_di_inputs(ui, audio) {
+                                            actions.push(action);
+                                        }
+                                    });
                                 },
                             );
                             empty_rect.min.x = timeline_left;

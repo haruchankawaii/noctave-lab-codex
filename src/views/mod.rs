@@ -2753,7 +2753,10 @@ mod tests {
         let mut audio = AudioView { input_channels: 2, ..Default::default() };
         let _ = run_frame_events(&ctx, &mut ui, &audio, vec![]);
         let (_, output) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let label = find_rendered_text(&output, "Guitar DI").0.unwrap();
+        let first = find_rendered_text(&output, "Mono 1").0.unwrap();
         let second = find_rendered_text(&output, "Mono 2").0.unwrap();
+        assert!(label.y < first.y && first.y == second.y && first.x < second.x);
         assert_eq!(
             click_at(&ctx, &mut ui, &audio, second),
             vec![UiAction::AddGuitarDiTrack { input: AudioInputSource::Mono2 }],
