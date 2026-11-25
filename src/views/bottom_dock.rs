@@ -62,7 +62,8 @@ pub fn show(
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.set_height(30.0);
-                        ui.spacing_mut().item_spacing.x = 14.0;
+                        let compact = ui.available_width() < 685.0;
+                        ui.spacing_mut().item_spacing.x = if compact { 6.0 } else { 14.0 };
                         let tabs = [
                             (BottomTab::Clip, phosphor::regular::PIANO_KEYS, "Clip"),
                             (BottomTab::Instrumen, phosphor::regular::SLIDERS, "Instrument"),
@@ -72,10 +73,26 @@ pub fn show(
                             (BottomTab::Song, phosphor::regular::LIST, "Song"),
                             (BottomTab::Rhythm, phosphor::regular::METRONOME, "Rhythm"),
                         ];
-                        for (tab, icon, label) in tabs {
-                            let active = ui_state.bottom_tab == tab;
-                            if dock_underline_tab(ui, &format!("{icon}  {label}"), active).clicked() {
-                                ui_state.bottom_tab = tab;
+                        if ui.available_width() < 422.0 {
+                            let selected = tabs.iter()
+                                .find(|(tab, _, _)| *tab == ui_state.bottom_tab)
+                                .map_or("Clip", |(_, _, label)| *label);
+                            egui::ComboBox::from_id_salt("dock_tab_selector")
+                                .width((ui.available_width() - 76.0).clamp(46.0, 148.0))
+                                .truncate()
+                                .selected_text(selected)
+                                .show_ui(ui, |ui| {
+                                    for (tab, _, label) in tabs {
+                                        ui.selectable_value(&mut ui_state.bottom_tab, tab, label);
+                                    }
+                                });
+                        } else {
+                            for (tab, icon, label) in tabs {
+                                let caption = if compact { label.to_string() } else { format!("{icon}  {label}") };
+                                let active = ui_state.bottom_tab == tab;
+                                if dock_underline_tab(ui, &caption, active).clicked() {
+                                    ui_state.bottom_tab = tab;
+                                }
                             }
                         }
 
@@ -97,13 +114,17 @@ pub fn show(
                             } else {
                                 format!("{} Cache", phosphor::regular::HARD_DRIVES)
                             };
-                            if theme::active_pill_button(ui, &cache_label, ui_state.cache_open, 24.0)
+                            let cache_caption = if compact { phosphor::regular::HARD_DRIVES } else { &cache_label };
+                            if theme::active_pill_button(ui, cache_caption, ui_state.cache_open, 24.0)
+                                .on_hover_text(&cache_label)
                                 .clicked()
                             {
                                 ui_state.cache_open = !ui_state.cache_open;
                             }
 
-                            if let Some((_, ti, ci)) = find_selected_clip(ui_state) {
+                            if ui.available_width() >= 100.0
+                                && let Some((_, ti, ci)) = find_selected_clip(ui_state)
+                            {
                                 let track_name = &ui_state.project.tracks[ti].name;
                                 let clip_name = &ui_state.project.tracks[ti].clips[ci].name;
                                 egui::Frame::NONE
@@ -112,11 +133,10 @@ pub fn show(
                                     .corner_radius(egui::CornerRadius::same(7))
                                     .inner_margin(Margin::symmetric(8, 3))
                                     .show(ui, |ui| {
-                                        ui.label(theme::text_semibold(
-                                            format!("{track_name} · {clip_name}"),
-                                            11.0,
-                                            ACCENT_BLUE,
-                                        ));
+                                        let label = format!("{track_name} · {clip_name}");
+                                        ui.add(egui::Label::new(theme::text_semibold(
+                                            &label, 11.0, ACCENT_BLUE,
+                                        )).truncate()).on_hover_text(label);
                                     });
                             }
                         });
@@ -4845,17 +4865,51 @@ fn next_generator_seed(seed: u64) -> u64 {
     value ^ (value >> 31)
 }
 
-fn show_seed_control(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, seed: &mut u64) -> bool {
-    let mut changed = false;
-    ui.label(theme::text_regular("Seed:", 11.0, theme::TEXT_MUTED));
-    ui.push_id(id_salt, |ui| {
-        changed |= ui.add(egui::DragValue::new(seed).speed(1.0)).changed();
-        if theme::outline_button(ui, "New Seed", 22.0).clicked() {
-            *seed = next_generator_seed(*seed);
-            changed = true;
-        }
+fn generator_settings(ui: &mut egui::Ui, enabled: bool, controls: impl FnOnce(&mut egui::Ui)) {
+    theme::inner_card_frame()
+        .fill(theme::SURFACE_SUBTLE)
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::new(12.0, 7.0);
+            ui.add_enabled_ui(enabled, controls);
+        });
+}
+
+fn generator_row(ui: &mut egui::Ui, fields: impl FnOnce(&mut egui::Ui)) {
+    ui.with_layout(egui::Layout::left_to_right(Align::Min).with_main_wrap(true), fields);
+}
+
+fn generator_field(ui: &mut egui::Ui, label: &str, width: f32, control: impl FnOnce(&mut egui::Ui)) {
+    let width = width.min(ui.max_rect().width());
+    ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(Align::Min), |ui| {
+        ui.set_min_width(width);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.label(theme::text_semibold(label, 11.5, theme::TEXT_SECONDARY));
+        control(ui);
     });
-    changed
+}
+
+fn generator_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, help: &str) {
+    generator_field(ui, label, 146.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().slider_width = 88.0;
+        ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_STRONG;
+        ui.add(egui::Slider::new(value, 0.0..=1.0).max_decimals(2).trailing_fill(true))
+            .on_hover_text(help);
+    });
+}
+
+fn show_seed_control(ui: &mut egui::Ui, seed: &mut u64) {
+    generator_field(ui, "Variation seed", 250.0, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::DragValue::new(seed).speed(1.0))
+                .on_hover_text("Reuse the same seed and settings to reproduce a variation.");
+            if theme::outline_button(ui, "New Seed", 22.0).clicked() {
+                *seed = next_generator_seed(*seed);
+            }
+        });
+    });
 }
 
 fn show_section_range_control(
@@ -4875,9 +4929,9 @@ fn show_section_range_control(
         .and_then(|sid| sections.iter().find(|s| s.id == sid))
         .map_or("Custom range", |s| s.name.as_str());
 
-    ui.label(theme::text_regular("Scope:", 11.0, theme::TEXT_MUTED));
     egui::ComboBox::from_id_salt((id_prefix, "section"))
-        .width(126.0)
+        .width(116.0)
+        .truncate()
         .selected_text(sec_label)
         .show_ui(ui, |ui| {
             if ui.selectable_label(section.is_none(), "Custom range").clicked() {
@@ -4892,7 +4946,9 @@ fn show_section_range_control(
                     changed = true;
                 }
             }
-        });
+        })
+        .response
+        .on_hover_text(sec_label);
 
     let a = ui.add(
         egui::DragValue::new(&mut start_bar)
@@ -4900,14 +4956,16 @@ fn show_section_range_control(
             .speed(0.25)
             .range(1.0..=25_000.0)
             .max_decimals(2),
-    );
+    )
+    .on_hover_text("Starting bar");
     let b = ui.add(
         egui::DragValue::new(&mut len_bars)
             .suffix(" bars")
             .speed(0.25)
             .range(0.03125..=max_bars)
             .max_decimals(2),
-    );
+    )
+    .on_hover_text("Length in bars");
     if a.changed() || b.changed() {
         *section = None;
         changed = true;
@@ -4982,36 +5040,6 @@ fn show_harmony_tab(
         if theme::outline_button(ui, "Open Chord Map", 26.0).clicked() {
             ui_state.chord_map.open = true;
         }
-        let aud_label = ui_state
-            .harmony_audition_track()
-            .and_then(|id| pitched_midi_tracks.iter().find(|(tid, _)| *tid == id))
-            .map_or("Default Synth", |(_, n)| n.as_str());
-        egui::ComboBox::from_id_salt("harm_audition_cb")
-            .width(130.0)
-            .selected_text(format!("Audition: {aud_label}"))
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(ui_state.harmony_audition.is_none(), "Default Synth")
-                    .clicked()
-                {
-                    ui_state.harmony_audition = None;
-                }
-                for (tid, name) in &pitched_midi_tracks {
-                    if ui
-                        .selectable_label(ui_state.harmony_audition == Some(*tid), name)
-                        .clicked()
-                    {
-                        ui_state.harmony_audition = Some(*tid);
-                    }
-                }
-            });
-        if !ui_state.harmony_message.is_empty() {
-            ui.label(theme::text_regular(
-                &ui_state.harmony_message,
-                11.5,
-                theme::TEXT_MUTED,
-            ));
-        }
     });
 
     ui.add_space(6.0);
@@ -5019,123 +5047,169 @@ fn show_harmony_tab(
         .id_salt("harmony_dock_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_enabled_ui(!busy, |ui| {
-                // Row 1: Mode, Key/Scale, Sources
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("harm_mode_cb")
-                        .width(155.0)
-                        .selected_text(cfg.mode.name())
-                        .show_ui(ui, |ui| {
-                            for &m in HarmonyMode::ALL {
-                                ui.selectable_value(&mut cfg.mode, m, m.name());
-                            }
-                        });
-
-                    ui.checkbox(&mut cfg.auto_key, "Auto Key");
-                    ui.add_enabled(cfg.auto_key, egui::Checkbox::new(&mut cfg.auto_modal, "Auto Modal"))
-                        .on_hover_text("Also detect Dorian, Mixolydian, and Lydian modal centers when Auto Key is active.");
-                    ui.add_enabled_ui(!cfg.auto_key, |ui| {
-                        let root_idx = cfg.root % 12;
-                        egui::ComboBox::from_id_salt("harm_root_cb")
-                            .width(58.0)
-                            .selected_text(pitch_class_name(root_idx))
+            if !ui_state.harmony_message.is_empty() {
+                ui.label(theme::text_regular(
+                    &ui_state.harmony_message,
+                    11.5,
+                    theme::TEXT_MUTED,
+                ));
+            }
+            generator_settings(ui, !busy, |ui| {
+                generator_row(ui, |ui| {
+                    generator_field(ui, "Harmony mode", 182.0, |ui| {
+                        egui::ComboBox::from_id_salt("harm_mode_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(cfg.mode.name())
                             .show_ui(ui, |ui| {
-                                for pc in 0..12u8 {
-                                    ui.selectable_value(&mut cfg.root, pc, pitch_class_name(pc));
+                                for &m in HarmonyMode::ALL {
+                                    ui.selectable_value(&mut cfg.mode, m, m.name());
                                 }
                             });
                     });
-                    let mut chosen_mode = cfg.tonal_mode;
-                    egui::ComboBox::from_id_salt("harm_tonal_cb")
-                        .width(96.0)
-                        .selected_text(chosen_mode.name())
-                        .show_ui(ui, |ui| {
-                            for &t in TonalMode::ALL {
-                                ui.selectable_value(&mut chosen_mode, t, t.name());
-                            }
-                        });
-                    if chosen_mode != cfg.tonal_mode {
-                        cfg.tonal_mode = chosen_mode;
-                        cfg.auto_key = false;
-                    }
-
-                    // Multi-layer source_ids selector
-                    let src_label = if cfg.source_ids.is_empty() {
-                        "Sources: All layers".to_string()
-                    } else {
-                        format!("Sources ({} selected)", cfg.source_ids.len())
-                    };
-                    ui.menu_button(src_label, |ui| {
-                        if ui.selectable_label(cfg.source_ids.is_empty(), "All layers (Auto)").clicked() {
-                            cfg.source_ids.clear();
-                        }
-                        ui.separator();
-                        for (cid, label, pitched) in &source_candidates {
-                            let mut checked = cfg.source_ids.contains(cid);
+                    generator_field(ui, "Source layers", 90.0, |ui| {
+                        let src_label = if cfg.source_ids.is_empty() {
+                            "All layers".to_string()
+                        } else {
+                            format!("{} selected", cfg.source_ids.len())
+                        };
+                        ui.menu_button(src_label, |ui| {
                             if ui
-                                .add_enabled(*pitched, egui::Checkbox::new(&mut checked, label))
-                                .changed()
+                                .selectable_label(cfg.source_ids.is_empty(), "All layers (Auto)")
+                                .clicked()
                             {
-                                if checked && !cfg.source_ids.contains(cid) {
-                                    cfg.source_ids.push(*cid);
-                                } else {
-                                    cfg.source_ids.retain(|id| id != cid);
+                                cfg.source_ids.clear();
+                            }
+                            ui.separator();
+                            for (cid, label, pitched) in &source_candidates {
+                                let mut checked = cfg.source_ids.contains(cid);
+                                if ui
+                                    .add_enabled(*pitched, egui::Checkbox::new(&mut checked, label))
+                                    .changed()
+                                {
+                                    if checked {
+                                        cfg.source_ids.push(*cid);
+                                    } else {
+                                        cfg.source_ids.retain(|id| id != cid);
+                                    }
                                 }
                             }
-                        }
+                        })
+                        .response
+                        .on_hover_text("Choose which Idea audio and MIDI clips inform the harmony.");
+                    });
+                    generator_field(ui, "Audition instrument", 165.0, |ui| {
+                        let selected = ui_state.harmony_audition_track();
+                        let audition = selected
+                            .and_then(|id| pitched_midi_tracks.iter().find(|(tid, _)| *tid == id))
+                            .map_or("Default Synth", |(_, name)| name.as_str());
+                        egui::ComboBox::from_id_salt("harm_audition_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(audition)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut ui_state.harmony_audition, None, "Default Synth");
+                                for (tid, name) in &pitched_midi_tracks {
+                                    ui.selectable_value(&mut ui_state.harmony_audition, Some(*tid), name);
+                                }
+                            })
+                            .response
+                            .on_hover_text(format!("Audition with {audition}"));
+                    });
+                    generator_field(ui, "Key & scale", 350.0, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            ui.checkbox(&mut cfg.auto_key, "Auto Key")
+                                .on_hover_text("Detect the key from the selected source layers.");
+                            ui.add_enabled(
+                                cfg.auto_key,
+                                egui::Checkbox::new(&mut cfg.auto_modal, "Auto Modal"),
+                            )
+                            .on_hover_text("Also detect Dorian, Mixolydian, and Lydian.");
+                            ui.add_enabled_ui(!cfg.auto_key, |ui| {
+                                let root_idx = cfg.root % 12;
+                                egui::ComboBox::from_id_salt("harm_root_cb")
+                                    .width(53.0)
+                                    .selected_text(pitch_class_name(root_idx))
+                                    .show_ui(ui, |ui| {
+                                        for pc in 0..12u8 {
+                                            ui.selectable_value(&mut cfg.root, pc, pitch_class_name(pc));
+                                        }
+                                    });
+                            });
+                            let mut chosen_mode = cfg.tonal_mode;
+                            egui::ComboBox::from_id_salt("harm_tonal_cb")
+                                .width(99.0)
+                                .selected_text(chosen_mode.name())
+                                .show_ui(ui, |ui| {
+                                    for &t in TonalMode::ALL {
+                                        ui.selectable_value(&mut chosen_mode, t, t.name());
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Choosing a scale manually turns off Auto Key.");
+                            if chosen_mode != cfg.tonal_mode {
+                                cfg.tonal_mode = chosen_mode;
+                                cfg.auto_key = false;
+                            }
+                        });
                     });
                 });
 
-                // Row 2: Scope/Section, bars_per_chord, include_parts
-                ui.horizontal_wrapped(|ui| {
-                    show_section_range_control(
-                        ui,
-                        "harmony",
-                        &ui_state.project.sections,
-                        beats_per_bar,
-                        64.0,
-                        &mut cfg.section,
-                        (&mut cfg.start_beat, &mut cfg.length_beats),
-                    );
-                    super::hairline_sep(ui);
-                    ui.label(theme::text_regular("Chord span:", 11.0, theme::TEXT_MUTED));
-                    ui.add(
-                        egui::DragValue::new(&mut cfg.bars_per_chord)
-                            .suffix(" bars")
-                            .range(1..=4),
-                    );
-                    ui.checkbox(&mut cfg.include_parts, "Include accompaniment")
-                        .on_hover_text("Also generate supporting harmony/pad MIDI layers alongside the chord lane");
-                });
-
-                // Row 3: Genre, Mood, Complexity, Creativity, Seed
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("harm_genre_cb")
-                        .width(148.0)
-                        .selected_text(cfg.genre.name())
-                        .show_ui(ui, |ui| {
-                            for &g in HarmonyGenre::ALL {
-                                ui.selectable_value(&mut cfg.genre, g, g.name());
-                            }
+                generator_row(ui, |ui| {
+                    generator_field(ui, "Arrangement range", 296.0, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            show_section_range_control(
+                                ui,
+                                "harmony",
+                                &ui_state.project.sections,
+                                beats_per_bar,
+                                64.0,
+                                &mut cfg.section,
+                                (&mut cfg.start_beat, &mut cfg.length_beats),
+                            );
                         });
-                    ui.add_enabled_ui(cfg.genre != HarmonyGenre::JapaneseMathRock, |ui| {
-                        egui::ComboBox::from_id_salt("harm_mood_cb")
-                            .width(92.0)
-                            .selected_text(cfg.mood.name())
+                    });
+                    generator_field(ui, "Bars per chord", 92.0, |ui| {
+                        ui.add(egui::DragValue::new(&mut cfg.bars_per_chord).range(1..=4));
+                    });
+                    generator_field(ui, "Genre", 158.0, |ui| {
+                        egui::ComboBox::from_id_salt("harm_genre_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(cfg.genre.name())
                             .show_ui(ui, |ui| {
-                                for &m in HarmonyMood::ALL {
-                                    ui.selectable_value(&mut cfg.mood, m, m.name());
+                                for &g in HarmonyGenre::ALL {
+                                    ui.selectable_value(&mut cfg.genre, g, g.name());
                                 }
                             });
-                    })
-                    .response
-                    .on_disabled_hover_text("Mood is unused in Japanese Math Rock graph mode.");
+                    });
+                    generator_field(ui, "Mood", 108.0, |ui| {
+                        ui.add_enabled_ui(cfg.genre != HarmonyGenre::JapaneseMathRock, |ui| {
+                            egui::ComboBox::from_id_salt("harm_mood_cb")
+                                .width(ui.available_width())
+                                .selected_text(cfg.mood.name())
+                                .show_ui(ui, |ui| {
+                                    for &m in HarmonyMood::ALL {
+                                        ui.selectable_value(&mut cfg.mood, m, m.name());
+                                    }
+                                });
+                        })
+                        .response
+                        .on_disabled_hover_text("This genre uses its own chord graph.");
+                    });
+                    generator_field(ui, "Additional MIDI", 172.0, |ui| {
+                        ui.checkbox(&mut cfg.include_parts, "Include accompaniment")
+                            .on_hover_text("Generate supporting MIDI parts alongside the chord lane.");
+                    });
+                });
 
-                    ui.label(theme::text_regular("Complex:", 11.0, theme::TEXT_MUTED));
-                    ui.add(egui::Slider::new(&mut cfg.complexity, 0.0..=1.0).max_decimals(2));
-                    ui.label(theme::text_regular("Creativity:", 11.0, theme::TEXT_MUTED));
-                    ui.add(egui::Slider::new(&mut cfg.creativity, 0.0..=1.0).max_decimals(2));
-                    show_seed_control(ui, "harm_seed_ctl", &mut cfg.seed);
+                ui.collapsing("Advanced · Complexity, creativity & seed", |ui| {
+                    generator_row(ui, |ui| {
+                        generator_slider(ui, "Complexity", &mut cfg.complexity, "Favors richer chord voicings.");
+                        generator_slider(ui, "Creativity", &mut cfg.creativity, "Allows less predictable chord choices.");
+                        show_seed_control(ui, &mut cfg.seed);
+                    });
                 });
             });
 
@@ -5402,13 +5476,6 @@ fn show_bass_tab(
                 }
             });
         }
-        if !ui_state.bass_message.is_empty() {
-            ui.label(theme::text_regular(
-                &ui_state.bass_message,
-                11.5,
-                theme::TEXT_MUTED,
-            ));
-        }
     });
 
     ui.add_space(6.0);
@@ -5416,117 +5483,115 @@ fn show_bass_tab(
         .id_salt("bass_dock_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_enabled_ui(!busy, |ui| {
-                // Row 1: Target, Scope/Section, Genre
-                ui.horizontal_wrapped(|ui| {
-                    let target_label = cfg
-                        .target
-                        .and_then(|id| midi_tracks.iter().find(|(tid, _, _)| *tid == id))
-                        .map_or("Create New Bass Track", |(_, n, _)| n.as_str());
-                    egui::ComboBox::from_id_salt("bass_target_cb")
-                        .width(148.0)
-                        .selected_text(target_label)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut cfg.target, None, "Create New Bass Track");
-                            for (id, name, pitched) in &midi_tracks {
-                                let label = if *pitched {
-                                    name.clone()
-                                } else {
-                                    format!("{name} (no pitched inst)")
-                                };
-                                ui.selectable_value(&mut cfg.target, Some(*id), label);
-                            }
-                        });
-
-                    show_section_range_control(
-                        ui,
-                        "bass",
-                        &ui_state.project.sections,
-                        beats_per_bar,
-                        256.0,
-                        &mut cfg.section,
-                        (&mut cfg.start_beat, &mut cfg.length_beats),
-                    );
-
-                    egui::ComboBox::from_id_salt("bass_genre_cb")
-                        .width(136.0)
-                        .selected_text(cfg.genre.name())
-                        .show_ui(ui, |ui| {
-                            for &g in HarmonyGenre::ALL {
-                                ui.selectable_value(&mut cfg.genre, g, g.name());
-                            }
-                        });
-                });
-
-                // Row 2: Register & Max Leap
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(theme::text_regular("Register:", 11.0, theme::TEXT_MUTED));
-                    ui.add(
-                        egui::DragValue::new(&mut cfg.low_note)
-                            .range(12..=84)
-                            .custom_formatter(|v, _| format!("{} ({})", note_name(v as u8), v as u8)),
-                    );
-                    ui.label(theme::text_regular("–", 11.0, theme::TEXT_MUTED));
-                    ui.add(
-                        egui::DragValue::new(&mut cfg.high_note)
-                            .range(12..=84)
-                            .custom_formatter(|v, _| format!("{} ({})", note_name(v as u8), v as u8)),
-                    );
-                    if cfg.low_note > cfg.high_note {
-                        cfg.low_note = cfg.high_note;
-                    }
-                    super::hairline_sep(ui);
-                    ui.label(theme::text_regular("Max Leap:", 11.0, theme::TEXT_MUTED));
-                    ui.add(
-                        egui::DragValue::new(&mut cfg.max_leap)
-                            .range(1..=24)
-                            .suffix(" st"),
-                    );
-                });
-
-                // Row 3: Humming Reference selector + strength + live contour preview
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(theme::text_semibold("Humming Ref:", 11.0, ACCENT_PURPLE));
-                    let ref_label = cfg
-                        .reference_source
-                        .and_then(|id| humming_sources.iter().find(|(cid, _, _)| *cid == id))
-                        .map_or("None · follow chord lane", |(_, n, _)| n.as_str());
-                    egui::ComboBox::from_id_salt("bass_ref_source_cb")
-                        .width(195.0)
-                        .selected_text(ref_label)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut cfg.reference_source,
-                                None,
-                                "None · follow chord lane",
-                            );
-                            for (cid, name, pitched) in &humming_sources {
-                                if ui
-                                    .add_enabled(
-                                        *pitched,
-                                        egui::Button::selectable(
-                                            cfg.reference_source == Some(*cid),
-                                            name,
-                                        ),
-                                    )
-                                    .clicked()
-                                {
-                                    cfg.reference_source = Some(*cid);
+            if !ui_state.bass_message.is_empty() {
+                ui.label(theme::text_regular(
+                    &ui_state.bass_message,
+                    11.5,
+                    theme::TEXT_MUTED,
+                ));
+            }
+            generator_settings(ui, !busy, |ui| {
+                generator_row(ui, |ui| {
+                    generator_field(ui, "Write MIDI to", 184.0, |ui| {
+                        let target_label = cfg
+                            .target
+                            .and_then(|id| midi_tracks.iter().find(|(tid, _, _)| *tid == id))
+                            .map_or("Create new bass track", |(_, n, _)| n.as_str());
+                        egui::ComboBox::from_id_salt("bass_target_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(target_label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut cfg.target, None, "Create new bass track");
+                                for (id, name, pitched) in &midi_tracks {
+                                    let label = if *pitched {
+                                        name.clone()
+                                    } else {
+                                        format!("{name} (no pitched instrument)")
+                                    };
+                                    ui.selectable_value(&mut cfg.target, Some(*id), label);
                                 }
-                            }
+                            })
+                            .response
+                            .on_hover_text(target_label);
+                    });
+                    generator_field(ui, "Melody reference", 208.0, |ui| {
+                        let ref_label = cfg
+                            .reference_source
+                            .and_then(|id| humming_sources.iter().find(|(cid, _, _)| *cid == id))
+                            .map_or("Follow chord lane", |(_, n, _)| n.as_str());
+                        egui::ComboBox::from_id_salt("bass_ref_source_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(ref_label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut cfg.reference_source,
+                                    None,
+                                    "Follow chord lane",
+                                );
+                                ui.separator();
+                                for (cid, name, pitched) in &humming_sources {
+                                    if ui
+                                        .add_enabled(
+                                            *pitched,
+                                            egui::Button::selectable(
+                                                cfg.reference_source == Some(*cid),
+                                                name,
+                                            ),
+                                        )
+                                        .clicked()
+                                    {
+                                        cfg.reference_source = Some(*cid);
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(format!(
+                                "{ref_label}\nChoose a pitched Idea audio clip, such as a hummed bass line."
+                            ));
+                    });
+                    generator_field(ui, "Genre", 158.0, |ui| {
+                        egui::ComboBox::from_id_salt("bass_genre_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(cfg.genre.name())
+                            .show_ui(ui, |ui| {
+                                for &g in HarmonyGenre::ALL {
+                                    ui.selectable_value(&mut cfg.genre, g, g.name());
+                                }
+                            });
+                    });
+                    generator_field(ui, "Arrangement range", 296.0, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            show_section_range_control(
+                                ui,
+                                "bass",
+                                &ui_state.project.sections,
+                                beats_per_bar,
+                                256.0,
+                                &mut cfg.section,
+                                (&mut cfg.start_beat, &mut cfg.length_beats),
+                            );
                         });
-                    if let Some(ref_id) = cfg.reference_source {
+                    });
+                });
+
+                if let Some(ref_id) = cfg.reference_source {
+                    ui.horizontal_wrapped(|ui| {
+                        generator_slider(
+                            ui,
+                            "Reference strength",
+                            &mut cfg.reference_strength,
+                            "Controls how closely the bass follows the reference melody.",
+                        );
                         if theme::outline_button(ui, "Review Idea", 22.0).clicked() {
                             ui_state.select_clip(ref_id);
                             ui_state.bottom_tab = BottomTab::Clip;
                             ui_state.show_bottom_dock = true;
                         }
-                        ui.label(theme::text_regular("Strength:", 11.0, theme::TEXT_MUTED));
-                        ui.add(
-                            egui::Slider::new(&mut cfg.reference_strength, 0.0..=1.0).max_decimals(2),
-                        );
-                    }
-                });
+                    });
+                }
 
                 if let Some(res) = &ref_check {
                     match res {
@@ -5543,20 +5608,40 @@ fn show_bass_tab(
                     }
                 }
 
-                // Row 4: Expressive Sliders + Seed
-                ui.horizontal_wrapped(|ui| {
-                    for (lbl, val) in [
-                        ("Activity:", &mut cfg.activity),
-                        ("Color:", &mut cfg.color),
-                        ("Groove:", &mut cfg.groove),
-                        ("Sync:", &mut cfg.syncopation),
-                        ("Fill:", &mut cfg.fill),
+                generator_row(ui, |ui| {
+                    for (label, value, help) in [
+                        ("Note density", &mut cfg.activity, "Controls how often the bass plays."),
+                        ("Passing notes", &mut cfg.color, "Adds melodic color between chord tones."),
+                        ("Groove", &mut cfg.groove, "Adds variation to note timing and accent."),
+                        ("Syncopation", &mut cfg.syncopation, "Changes how often notes land off the beat."),
+                        ("Fills", &mut cfg.fill, "Adds movement near phrase endings."),
                     ] {
-                        ui.label(theme::text_regular(lbl, 11.0, theme::TEXT_MUTED));
-                        ui.add(egui::Slider::new(val, 0.0..=1.0).max_decimals(2));
+                        generator_slider(ui, label, value, help);
                     }
-                    show_seed_control(ui, "bass_seed_ctl", &mut cfg.seed);
                 });
+
+                ui.collapsing("Advanced · Note range, max leap & seed", |ui| {
+                    generator_row(ui, |ui| {
+                        for (label, note) in [
+                            ("Lowest note", &mut cfg.low_note),
+                            ("Highest note", &mut cfg.high_note),
+                        ] {
+                            generator_field(ui, label, 98.0, |ui| {
+                                ui.add(
+                                    egui::DragValue::new(note).range(12..=84).custom_formatter(
+                                        |v, _| format!("{} ({})", note_name(v as u8), v as u8),
+                                    ),
+                                );
+                            });
+                        }
+                        generator_field(ui, "Max leap", 118.0, |ui| {
+                            ui.add(egui::DragValue::new(&mut cfg.max_leap).range(1..=24).suffix(" st"))
+                                .on_hover_text("Largest preferred jump between notes, in semitones.");
+                        });
+                        show_seed_control(ui, &mut cfg.seed);
+                    });
+                });
+                cfg.low_note = cfg.low_note.min(cfg.high_note);
             });
 
             ui_state.bass_audition = cfg.target.filter(|id| {
@@ -6179,13 +6264,6 @@ fn show_rhythm_tab(
                 }
             });
         }
-        if !ui_state.rhythm_message_text.is_empty() {
-            ui.label(theme::text_regular(
-                &ui_state.rhythm_message_text,
-                11.5,
-                theme::TEXT_MUTED,
-            ));
-        }
     });
 
     ui.add_space(6.0);
@@ -6193,67 +6271,130 @@ fn show_rhythm_tab(
         .id_salt("rhythm_dock_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_enabled_ui(!busy, |ui| {
-                // Row 1: Source take, target instrument track, mode, profile, grid
-                ui.horizontal_wrapped(|ui| {
-                    let src_label = cfg
-                        .source
-                        .and_then(|id| idea_sources.iter().find(|(cid, _)| *cid == id))
-                        .map_or("Choose Idea audio take", |(_, n)| n.as_str());
-                    egui::ComboBox::from_id_salt("rhy_src_cb")
-                        .width(165.0)
-                        .selected_text(src_label)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut cfg.source, None, "Choose Idea audio take");
-                            for (cid, name) in &idea_sources {
-                                ui.selectable_value(&mut cfg.source, Some(*cid), name);
-                            }
-                        });
-
-                    let tgt_label = cfg
-                        .target
-                        .and_then(|id| drum_targets.iter().find(|(tid, _)| *tid == id))
-                        .map_or("MIDI only (new track)", |(_, n)| n.as_str());
-                    egui::ComboBox::from_id_salt("rhy_tgt_cb")
-                        .width(142.0)
-                        .selected_text(tgt_label)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut cfg.target, None, "MIDI only (new track)");
-                            for (tid, name) in &drum_targets {
-                                ui.selectable_value(&mut cfg.target, Some(*tid), name);
-                            }
-                        });
-
-                    egui::ComboBox::from_id_salt("rhy_mode_cb")
-                        .width(118.0)
-                        .selected_text(cfg.mode.name())
-                        .show_ui(ui, |ui| {
-                            for &m in RhythmMode::ALL {
-                                ui.selectable_value(&mut cfg.mode, m, m.name());
-                            }
-                        });
-                    egui::ComboBox::from_id_salt("rhy_prof_cb")
-                        .width(128.0)
-                        .selected_text(cfg.profile.name())
-                        .show_ui(ui, |ui| {
-                            for &p in RhythmProfile::ALL {
-                                ui.selectable_value(&mut cfg.profile, p, p.name());
-                            }
-                        });
-                    egui::ComboBox::from_id_salt("rhy_sub_cb")
-                        .width(105.0)
-                        .selected_text(cfg.subdivision.name())
-                        .show_ui(ui, |ui| {
-                            for &s in RhythmSubdivision::ALL {
-                                ui.selectable_value(&mut cfg.subdivision, s, s.name());
-                            }
-                        });
+            if !ui_state.rhythm_message_text.is_empty() {
+                ui.label(theme::text_regular(
+                    &ui_state.rhythm_message_text,
+                    11.5,
+                    theme::TEXT_MUTED,
+                ));
+            } else if cfg.source.is_none() {
+                let hint = if idea_sources.is_empty() {
+                    "Add an audio clip to an Idea track to get started."
+                } else {
+                    "Choose an Idea audio take to enable beat analysis and rhythm generation."
+                };
+                ui.label(theme::text_regular(hint, 11.5, theme::TEXT_MUTED));
+            }
+            generator_settings(ui, !busy, |ui| {
+                generator_row(ui, |ui| {
+                    generator_field(ui, "Idea audio source", 214.0, |ui| {
+                        let src_label = cfg
+                            .source
+                            .and_then(|id| idea_sources.iter().find(|(cid, _)| *cid == id))
+                            .map_or("Choose Idea audio take", |(_, n)| n.as_str());
+                        egui::ComboBox::from_id_salt("rhy_src_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(src_label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut cfg.source, None, "Choose Idea audio take");
+                                for (cid, name) in &idea_sources {
+                                    ui.selectable_value(&mut cfg.source, Some(*cid), name);
+                                }
+                            })
+                            .response
+                            .on_hover_text(src_label);
+                    });
+                    generator_field(ui, "Write MIDI to", 178.0, |ui| {
+                        let tgt_label = cfg
+                            .target
+                            .and_then(|id| drum_targets.iter().find(|(tid, _)| *tid == id))
+                            .map_or("MIDI only (new track)", |(_, n)| n.as_str());
+                        egui::ComboBox::from_id_salt("rhy_tgt_cb")
+                            .width(ui.available_width())
+                            .truncate()
+                            .selected_text(tgt_label)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut cfg.target, None, "MIDI only (new track)");
+                                for (tid, name) in &drum_targets {
+                                    ui.selectable_value(&mut cfg.target, Some(*tid), name);
+                                }
+                            })
+                            .response
+                            .on_hover_text(format!("{tgt_label}\nChoose a loaded drum instrument track for audition."));
+                    });
+                    generator_field(ui, "Timing mode", 134.0, |ui| {
+                        egui::ComboBox::from_id_salt("rhy_mode_cb")
+                            .width(ui.available_width())
+                            .selected_text(cfg.mode.name())
+                            .show_ui(ui, |ui| {
+                                for &m in RhythmMode::ALL {
+                                    ui.selectable_value(&mut cfg.mode, m, m.name())
+                                        .on_hover_text(match m {
+                                            RhythmMode::Literal => "Preserve the performed timing and accents.",
+                                            RhythmMode::Quantized => "Snap unlocked hits to the chosen grid.",
+                                            RhythmMode::Assist => "Tighten the timing and add controlled variation.",
+                                            RhythmMode::StyleTransform => "Adapt the performance to the chosen style.",
+                                        });
+                                }
+                            });
+                    });
+                    generator_field(ui, "Drum style", 130.0, |ui| {
+                        egui::ComboBox::from_id_salt("rhy_prof_cb")
+                            .width(ui.available_width())
+                            .selected_text(cfg.profile.name())
+                            .show_ui(ui, |ui| {
+                                for &p in RhythmProfile::ALL {
+                                    ui.selectable_value(&mut cfg.profile, p, p.name());
+                                }
+                            });
+                    });
+                    generator_field(ui, "Beat grid", 111.0, |ui| {
+                        egui::ComboBox::from_id_salt("rhy_sub_cb")
+                            .width(ui.available_width())
+                            .selected_text(cfg.subdivision.name())
+                            .show_ui(ui, |ui| {
+                                for &s in RhythmSubdivision::ALL {
+                                    ui.selectable_value(&mut cfg.subdivision, s, s.name());
+                                }
+                            });
+                    });
                 });
 
-                // Row 2: Sound calibration & Reset controls
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(theme::text_regular("Calibration:", 11.0, theme::TEXT_MUTED));
-                    ui.add_enabled_ui(cfg.source.is_some(), |ui| {
+                if cfg.mode != RhythmMode::Literal {
+                    generator_row(ui, |ui| {
+                        if cfg.mode != RhythmMode::Quantized {
+                            generator_slider(ui, "Strength", &mut cfg.strength, "Controls how closely hits follow the grid.");
+                            generator_slider(ui, "Humanize", &mut cfg.humanize, "Varies hit timing and velocity.");
+                        }
+                        generator_slider(ui, "Swing", &mut cfg.swing, "Delays every other grid step.");
+                        if cfg.mode == RhythmMode::StyleTransform
+                            && cfg.profile == RhythmProfile::Breakcore
+                        {
+                            generator_slider(ui, "Chaos", &mut cfg.chaos, "Adds more irregular Breakcore hits and timing.");
+                        }
+                    });
+                }
+
+                ui.collapsing("Advanced · MIDI notes, calibration & seed", |ui| {
+                    generator_row(ui, |ui| {
+                        for (label, note) in [
+                            ("Kick MIDI note", &mut cfg.kick_note),
+                            ("Snare MIDI note", &mut cfg.snare_note),
+                            ("Hat MIDI note", &mut cfg.hat_note),
+                        ] {
+                            generator_field(ui, label, 94.0, |ui| {
+                                ui.add(
+                                    egui::DragValue::new(note).range(0..=127).custom_formatter(
+                                        |v, _| format!("{} ({})", note_name(v as u8), v as u8),
+                                    ),
+                                );
+                            });
+                        }
+                        show_seed_control(ui, &mut cfg.seed);
+                    });
+                    ui.label(theme::text_semibold("Sound calibration", 11.5, theme::TEXT_SECONDARY));
+                    ui.horizontal_wrapped(|ui| {
                         for &dc in DrumClass::ALL {
                             let count = ui_state
                                 .project
@@ -6262,76 +6403,40 @@ fn show_rhythm_tab(
                                 .iter()
                                 .find(|t| t.class == dc)
                                 .map_or(0, |t| t.sample_count);
-                            let lbl = if count > 0 {
+                            let label = if count > 0 {
                                 format!("{} ({count})", dc.name())
                             } else {
                                 dc.name().to_string()
                             };
-                            if theme::active_pill_button(ui, &lbl, count > 0, 24.0).clicked() {
-                                actions.push(UiAction::CalibrateDrums { class: dc });
-                            }
+                            ui.add_enabled_ui(cfg.source.is_some(), |ui| {
+                                if theme::active_pill_button(ui, &label, count > 0, 24.0)
+                                    .on_hover_text("Use the selected take to recognize this drum sound.")
+                                    .clicked()
+                                {
+                                    actions.push(UiAction::CalibrateDrums { class: dc });
+                                }
+                            });
+                        }
+                        if !ui_state.project.drum_calibration.templates.is_empty()
+                            && theme::outline_button(ui, "Reset Calibration", 24.0).clicked()
+                        {
+                            actions.push(UiAction::ResetDrumCalibration);
+                        }
+                        if theme::outline_button(ui, "Reset Edits", 24.0).clicked() {
+                            actions.push(UiAction::ResetRhythmEdits);
                         }
                     });
-                    if !ui_state.project.drum_calibration.templates.is_empty()
-                        && theme::outline_button(ui, "Reset Calib", 24.0).clicked()
-                    {
-                        actions.push(UiAction::ResetDrumCalibration);
-                    }
-                    if theme::outline_button(ui, "Reset Edits", 24.0).clicked() {
-                        actions.push(UiAction::ResetRhythmEdits);
-                    }
                 });
-
-                // Row 3: MIDI Note mapping & Transform sliders + Seed
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(theme::text_regular("MIDI Notes:", 11.0, theme::TEXT_MUTED));
-                    for (lbl, note) in [
-                        ("Kick", &mut cfg.kick_note),
-                        ("Snare", &mut cfg.snare_note),
-                        ("Hat", &mut cfg.hat_note),
-                    ] {
-                        ui.label(theme::text_regular(lbl, 11.0, theme::TEXT_PRIMARY));
-                        ui.add(
-                            egui::DragValue::new(note)
-                                .range(0..=127)
-                                .custom_formatter(|v, _| format!("{} ({})", note_name(v as u8), v as u8)),
-                        );
-                    }
-                    if cfg.kick_note == cfg.snare_note
-                        || cfg.kick_note == cfg.hat_note
-                        || cfg.snare_note == cfg.hat_note
-                    {
-                        ui.label(theme::text_regular(
-                            "Drum notes must be distinct",
-                            11.0,
-                            ACCENT_AMBER,
-                        ));
-                    }
-
-                    super::hairline_sep(ui);
-                    let transforms = cfg.mode != RhythmMode::Literal;
-                    ui.add_enabled_ui(transforms, |ui| {
-                        ui.add_enabled_ui(cfg.mode != RhythmMode::Quantized, |ui| {
-                            ui.label(theme::text_regular("Strength:", 11.0, theme::TEXT_MUTED));
-                            ui.add(egui::Slider::new(&mut cfg.strength, 0.0..=1.0).max_decimals(2));
-                            ui.label(theme::text_regular("Humanize:", 11.0, theme::TEXT_MUTED));
-                            ui.add(egui::Slider::new(&mut cfg.humanize, 0.0..=1.0).max_decimals(2));
-                        });
-                        ui.label(theme::text_regular("Swing:", 11.0, theme::TEXT_MUTED));
-                        ui.add(egui::Slider::new(&mut cfg.swing, 0.0..=1.0).max_decimals(2));
-                        ui.add_enabled_ui(
-                            cfg.mode == RhythmMode::StyleTransform
-                                && cfg.profile == RhythmProfile::Breakcore,
-                            |ui| {
-                                ui.label(theme::text_regular("Chaos:", 11.0, theme::TEXT_MUTED));
-                                ui.add(egui::Slider::new(&mut cfg.chaos, 0.0..=1.0).max_decimals(2));
-                            },
-                        )
-                        .response
-                        .on_disabled_hover_text("Chaos is active in Style Transform + Breakcore profile.");
-                    });
-                    show_seed_control(ui, "rhy_seed_ctl", &mut cfg.seed);
-                });
+                if cfg.kick_note == cfg.snare_note
+                    || cfg.kick_note == cfg.hat_note
+                    || cfg.snare_note == cfg.hat_note
+                {
+                    ui.label(theme::text_regular(
+                        "Choose a different MIDI note for each drum under Advanced.",
+                        11.5,
+                        ACCENT_AMBER,
+                    ));
+                }
             });
 
             ui_state.rhythm_audition = cfg.target;

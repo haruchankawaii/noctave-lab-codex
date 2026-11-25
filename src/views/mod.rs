@@ -1855,6 +1855,58 @@ mod tests {
     }
 
     #[test]
+    fn generator_fields_fit_a_narrow_dock_with_both_sidebars_open() {
+        fn readable(shape: &egui::epaint::Shape, clip: egui::Rect, label: &str) -> bool {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    text.galley.text() == label
+                        && text.galley.rows.len() == 1
+                        && !text.galley.elided
+                        && clip.expand(1.0).contains_rect(text.visual_bounding_rect())
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    shapes.iter().any(|shape| readable(shape, clip, label))
+                }
+                _ => false,
+            }
+        }
+
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+        ui.workspace = WorkspaceTab::Arrange;
+        ui.show_bottom_dock = true;
+        ui.project.rhythm_settings.mode = crate::rhythm::RhythmMode::StyleTransform;
+        ui.project.rhythm_settings.profile = crate::rhythm::RhythmProfile::Breakcore;
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::new("workspace_bottom_dock_h"), 340.0_f32);
+        });
+        let frame = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1024.0, 640.0),
+            )),
+            focused: true,
+            ..Default::default()
+        };
+        for (tab, labels) in [
+            (BottomTab::Harmony, ["Harmony mode", "Auto Modal", "Arrangement range", "Genre"]),
+            (BottomTab::Bass, ["Write MIDI to", "Melody reference", "Note density", "Syncopation"]),
+            (BottomTab::Rhythm, ["Idea audio source", "Beat grid", "Humanize", "Chaos"]),
+        ] {
+            ui.bottom_tab = tab;
+            let _ = ctx.run(frame(), |ctx| { ui.show(ctx, &audio); });
+            let output = ctx.run(frame(), |ctx| { ui.show(ctx, &audio); });
+            for label in labels {
+                assert!(
+                    output.shapes.iter().any(|item| readable(&item.shape, item.clip_rect, label)),
+                    "{label:?} should be fully visible on one line in {tab:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn harmony_bass_and_rhythm_tabs_render_all_controls_and_previews() {
         let ctx = egui::Context::default();
         let mut ui = DawUi::new();
