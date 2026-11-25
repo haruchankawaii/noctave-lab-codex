@@ -1,0 +1,28 @@
+{
+  "Name": "Noctave Prism",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": ""
+  },
+  "Classes": [
+    {
+      "CID": "A47E93D141B642ECAD27CD193BD18EB5",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Prism",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Synth"]
+    },
+    {
+      "CID": "9510CB2A792B4CFCA9F22305D110C4F9",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Prism",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}

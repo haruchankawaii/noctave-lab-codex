@@ -94,10 +94,40 @@ pub fn default_search_paths() -> Vec<PathBuf> {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             paths.push(PathBuf::from(local).join("Programs/Common/VST3"));
         }
+        if let Some(bundle) = bundled_prism_path() {
+            paths.push(bundle);
+        }
     }
     paths.sort();
     paths.dedup();
     paths
+}
+
+fn bundled_prism_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bundle = exe.parent()?.join("Plugins/Noctave Prism.vst3");
+    bundle.is_dir().then_some(bundle)
+}
+
+pub fn bundled_prism() -> Option<PluginDescriptor> {
+    let bundle = bundled_prism_path()?;
+    if !bundle.join("Contents/x86_64-win/Noctave Prism.vst3").is_file() {
+        return None;
+    }
+    // Read only this bundled instrument's static metadata on startup, even
+    // when the rest of the plug-in list comes from an existing scan cache.
+    let metadata = vst3_host::discovery::read_module_info(&bundle).ok()??;
+    metadata.classes.into_iter().find_map(|class| {
+        (class.category == "Audio Module Class" && class.name == "Noctave Prism").then(|| {
+            PluginDescriptor {
+                path: bundle.clone(),
+                class_id: class.class_id,
+                name: class.name,
+                vendor: metadata.factory.vendor.clone(),
+                category: class.sub_categories.join("|"),
+            }
+        })
+    })
 }
 
 pub fn scan_plugins(paths: &[PathBuf]) -> Vec<PluginDescriptor> {
