@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     params::{P, Patch, ROUTES},
-    presets::factory,
+    presets::{factory, set_parameter},
 };
 
 const POLYPHONY: usize = 20;
@@ -212,6 +212,19 @@ pub(crate) fn display_wave(wave: usize, position: f32, phase: f32) -> f32 {
     )
 }
 
+#[inline]
+pub(crate) fn pulse_phase(phase: f32, pivot: f32) -> f32 {
+    if pivot == 0.5 {
+        return phase;
+    }
+    let phase = phase.rem_euclid(1.0);
+    if phase < pivot {
+        phase * (0.5 / pivot)
+    } else {
+        0.5 + (phase - pivot) * (0.5 / (1.0 - pivot))
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Envelope {
     stage: u8,
@@ -318,12 +331,52 @@ struct Voice {
     brightness: [f32; 2],
     filter: [Filter; 2],
     cutoff: f32,
+    tone: [[Filter; 2]; 2],
+    tone_cutoff: [f32; 2],
     pan: f32,
     warp: f32,
     level: f32,
     noise: u32,
     last: [f32; 2],
     steal_tail: [f32; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Tone {
+    mix: f32,
+    centers: [f32; 2],
+    damping: [f32; 2],
+    weights: [f32; 2],
+}
+
+impl Tone {
+    fn new(patch: Patch) -> Option<Self> {
+        let center = patch.get(P::ToneCenter);
+        let mix = patch.unit(P::ToneMix);
+        if mix == 0.0 {
+            return None;
+        }
+        let (ratios, damping, weights) = match patch.get(P::ToneShape) as usize {
+            1 => ([0.77, 1.71], [0.72, 0.57], [0.85, 0.55]),
+            2 => ([1.04, 2.36], [0.98, 0.63], [-0.40, 0.72]),
+            3 => ([1.0, 1.43], [0.31, 0.39], [0.57, -0.42]),
+            _ => return None,
+        };
+        Some(Self {
+            mix,
+            centers: ratios.map(|ratio| center * ratio),
+            damping,
+            weights,
+        })
+    }
+
+    #[inline]
+    fn sample(self, input: f32, filters: &mut [Filter; 2], cutoff: [f32; 2]) -> f32 {
+        let low = filters[0].sample(input, cutoff[0], self.damping[0], 1);
+        let high = filters[1].sample(input, cutoff[1], self.damping[1], 1);
+        input * (1.0 - 0.22 * self.mix)
+            + (low * self.weights[0] + high * self.weights[1]) * self.mix
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -335,14 +388,22 @@ struct Controls {
     unison: usize,
     detune: [f32; MAX_UNISON],
     spread: [[f32; 2]; MAX_UNISON],
+    phase_random: f32,
     sub: f32,
+    sub_shape: usize,
     noise: f32,
     warp_mode: usize,
     warp: f32,
+    pulse_pivot: f32,
+    pulse_derivative: f32,
     filter: usize,
     cutoff: f32,
     resonance: f32,
     drive: f32,
+    key_track: f32,
+    filter_envelope: f32,
+    pitch_envelope: f32,
+    tone: Option<Tone>,
     amp: EnvelopeShape,
     env: EnvelopeShape,
     lfo_freq: [f32; 2],
@@ -356,6 +417,10 @@ struct Controls {
     feedback: f32,
     space: f32,
     room: f32,
+    reverb_damping: f32,
+    diffusion: f32,
+    stereo_width: f32,
+    bass_mono: f32,
     output: f32,
     bend: f32,
     wheel: f32,
@@ -379,6 +444,7 @@ impl Controls {
         };
         let norm = 0.80 / (unison as f32).sqrt();
         let env = |a, d, s, r| EnvelopeShape::new([value(a), value(d), value(s), value(r)], rate);
+        let pulse_pivot = 0.5 + value(P::PulseWarp) * 0.0032;
         Self {
             table: [index(P::TableA), index(P::TableB)],
             morph: [unit(P::MorphA), unit(P::MorphB)],
@@ -396,14 +462,22 @@ impl Controls {
                     (1.0 + pos).max(0.0).sqrt() * norm,
                 ]
             }),
+            phase_random: unit(P::PhaseRandom),
             sub: unit(P::Sub),
+            sub_shape: index(P::SubShape),
             noise: unit(P::Noise),
             warp_mode: index(P::Warp),
             warp: unit(P::WarpAmount),
+            pulse_pivot,
+            pulse_derivative: 0.5 / pulse_pivot.min(1.0 - pulse_pivot),
             filter: index(P::Filter),
             cutoff: value(P::Cutoff),
             resonance: 1.92 - 1.74 * unit(P::Resonance),
             drive: db_gain(value(P::FilterDrive)),
+            key_track: value(P::KeyTrack) / 1200.0,
+            filter_envelope: value(P::FilterEnvelope) / 12.0,
+            pitch_envelope: value(P::PitchEnvelope) / 12.0,
+            tone: Tone::new(patch),
             amp: env(P::Attack, P::Decay, P::Sustain, P::Release),
             env: env(P::ModAttack, P::ModDecay, P::ModSustain, P::ModRelease),
             lfo_freq: [value(P::Lfo1Rate), value(P::Lfo2Rate)],
@@ -419,6 +493,10 @@ impl Controls {
             feedback: value(P::Feedback) * 0.01,
             space: unit(P::Space),
             room: unit(P::Room),
+            reverb_damping: unit(P::ReverbDamping),
+            diffusion: unit(P::ReverbDiffusion),
+            stereo_width: value(P::StereoWidth) * 0.01,
+            bass_mono: 1.0 - (-TAU * value(P::BassMono) / rate).exp(),
             output: db_gain(value(P::Output)),
             bend: value(P::Bend),
             wheel: unit(P::Wheel),
@@ -442,6 +520,23 @@ fn noise(state: &mut u32) -> f32 {
     *state ^= *state >> 17;
     *state ^= *state << 5;
     (*state >> 8) as f32 / 8_388_608.0 - 1.0
+}
+
+#[inline]
+fn sub_wave(phase: f32, advance: f32, shape: usize) -> f32 {
+    let angle = phase * TAU;
+    let fade = |partial: f32| ((0.49 - advance * partial) * 22.0).clamp(0.0, 1.0);
+    let fundamental = angle.sin() * fade(1.0);
+    if shape == 0 {
+        return fundamental;
+    }
+    let third = (angle * 3.0).sin() * fade(3.0);
+    let fifth = (angle * 5.0).sin() * fade(5.0);
+    if shape == 1 {
+        (fundamental - third / 9.0 + fifth / 25.0) * 0.88
+    } else {
+        (fundamental + third / 3.0 + fifth / 5.0) * 0.80
+    }
 }
 
 struct Ring {
@@ -480,10 +575,12 @@ struct Fx {
     chorus: Ring,
     delay: Ring,
     space: [Ring; 4],
+    diffusion: [Ring; 2],
     delay_low: [f32; 2],
     space_low: [f32; 4],
     chorus_phase: f32,
     delay_frames: f32,
+    low_side: f32,
 }
 
 impl Fx {
@@ -492,10 +589,12 @@ impl Fx {
             chorus: Ring::new((rate * 0.042) as usize),
             delay: Ring::new((rate * 6.2) as usize),
             space: [0.0317, 0.0371, 0.0437, 0.0531].map(|time| Ring::new((rate * time) as usize)),
+            diffusion: [0.0067, 0.0113].map(|time| Ring::new((rate * time) as usize)),
             delay_low: [0.0; 2],
             space_low: [0.0; 4],
             chorus_phase: 0.0,
             delay_frames: rate * 0.375,
+            low_side: 0.0,
         }
     }
 
@@ -503,9 +602,11 @@ impl Fx {
         self.chorus.reset();
         self.delay.reset();
         self.space.iter_mut().for_each(Ring::reset);
+        self.diffusion.iter_mut().for_each(Ring::reset);
         self.delay_low = [0.0; 2];
         self.space_low = [0.0; 4];
         self.chorus_phase = 0.0;
+        self.low_side = 0.0;
     }
 
     fn sample(&mut self, input: [f32; 2], rate: f32, beat: f32, control: Controls) -> [f32; 2] {
@@ -529,10 +630,27 @@ impl Fx {
             stereo[1] + self.delay_low[0] * control.feedback,
         ]);
         let echo = std::array::from_fn::<_, 2, _>(|i| stereo[i] + delay[i] * control.delay * 0.66);
+        // Serial, decorrelated all-pass stages densify the reverb input while
+        // leaving the direct signal and ping-pong repeats intact.
+        let mut diffuse = echo;
+        for line in &mut self.diffusion {
+            let delayed = line.samples[line.index];
+            let stored = [
+                diffuse[0] + delayed[0] * 0.56,
+                diffuse[1] - delayed[1] * 0.56,
+            ];
+            diffuse = [delayed[0] - stored[0] * 0.56, delayed[1] + stored[1] * 0.56];
+            line.write(stored);
+        }
+        let room_input = [
+            mix(echo[0], diffuse[0], control.diffusion),
+            mix(echo[1], diffuse[1], control.diffusion),
+        ];
+        let damping = (0.23 - 0.11 * control.room) * (1.0 - 0.88 * control.reverb_damping);
         let mut a = [0.0; 4];
         for (i, line) in self.space.iter().enumerate() {
             let delayed = line.samples[line.index][0];
-            self.space_low[i] += (0.23 - 0.11 * control.room) * (delayed - self.space_low[i]);
+            self.space_low[i] += damping * (delayed - self.space_low[i]);
             a[i] = self.space_low[i];
         }
         let feedback = [
@@ -543,15 +661,27 @@ impl Fx {
         ];
         let room = (0.42 + 0.51 * control.room) * 0.5;
         for (i, line) in self.space.iter_mut().enumerate() {
-            let injection = if i == 3 { -echo[1] } else { echo[i & 1] };
+            let injection = if i == 3 {
+                -room_input[1]
+            } else {
+                room_input[i & 1]
+            };
             line.write([injection * 0.26 + feedback[i] * room, 0.0]);
         }
         let room_left = (a[0] + a[1] - a[3]) * control.space * 0.55;
         let room_right = (a[2] + a[3] - a[0]) * control.space * 0.55;
-        [
-            soft_clip((echo[0] + room_left) * control.output),
-            soft_clip((echo[1] + room_right) * control.output),
-        ]
+        let mut stereo = [echo[0] + room_left, echo[1] + room_right];
+        if control.stereo_width != 1.0 || control.bass_mono != 0.0 {
+            let mid = (stereo[0] + stereo[1]) * 0.5;
+            let side = (stereo[0] - stereo[1]) * 0.5;
+            self.low_side += control.bass_mono * (side - self.low_side);
+            if control.bass_mono == 0.0 {
+                self.low_side = 0.0;
+            }
+            let side = (side - self.low_side) * control.stereo_width;
+            stereo = [mid + side, mid - side];
+        }
+        stereo.map(|sample| soft_clip(sample * control.output))
     }
 }
 
@@ -571,7 +701,7 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub fn new(rate: f32) -> Self {
-        let patch = factory()[0].patch;
+        let patch = factory()[0].editions[0];
         Self {
             patch,
             rate,
@@ -609,10 +739,7 @@ impl Engine {
     }
 
     pub fn set_param(&mut self, id: usize, value: f32) {
-        if id == P::Program as usize && value.is_finite() {
-            let index = (value.clamp(0., 1.) * (factory().len() - 1) as f32).round() as usize;
-            self.set_patch(factory()[index].patch);
-        } else if self.patch.set_normalized(id, value) {
+        if set_parameter(&mut self.patch, id, value) {
             self.refresh();
         }
     }
@@ -680,7 +807,7 @@ impl Engine {
                 *phase = if i == self.control.unison / 2 {
                     0.0
                 } else {
-                    (noise(&mut self.seed) + 1.0) * 0.5
+                    (noise(&mut self.seed) + 1.0) * 0.5 * self.control.phase_random
                 };
             }
         }
@@ -769,23 +896,39 @@ impl Engine {
                 for (source, dest, depth) in control.routes {
                     modulated[dest] += sources[source] * depth;
                 }
-                let base =
-                    voice.frequency * (control.bend / 12.0 + modulated[4].clamp(-1.0, 1.0)).exp2();
+                let base = voice.frequency
+                    * (control.bend / 12.0
+                        + modulated[4].clamp(-1.0, 1.0)
+                        + env * control.pitch_envelope)
+                        .exp2();
                 let freq = control.tuning.map(|ratio| base * ratio);
                 let warp = (control.warp + modulated[3]).clamp(0., 1.);
                 for (osc, &frequency) in freq.iter().enumerate() {
                     voice.morph[osc] = Morph::new(control.morph[osc] + modulated[osc + 1] * 0.75);
-                    voice.mip[osc] = Mip::new(self.rate, frequency * (1.04 + warp * 1.6));
+                    let warp_bandwidth = if osc == 0 {
+                        control.pulse_derivative
+                    } else {
+                        1.0
+                    };
+                    voice.mip[osc] =
+                        Mip::new(self.rate, frequency * (1.04 + warp * 1.6) * warp_bandwidth);
                     voice.brightness[osc] = ((0.49 - frequency / self.rate) * 18.0).clamp(0., 1.);
                     for i in 0..control.unison {
                         voice.advance[osc][i] = frequency * control.detune[i] / self.rate;
                     }
                 }
                 voice.sub_advance = base * 0.5 / self.rate;
-                voice.cutoff = (PI
-                    * (control.cutoff * (modulated[0] * 4.0).exp2()).clamp(24.0, 0.43 * self.rate)
-                    / self.rate)
-                    .tan();
+                let key = f32::from(voice.pitch - 60) * control.key_track;
+                let coefficient =
+                    |hz: f32| (PI * hz.clamp(24.0, 0.43 * self.rate) / self.rate).tan();
+                voice.cutoff = coefficient(
+                    control.cutoff
+                        * (modulated[0] * 4.0 + key + env * control.filter_envelope).exp2(),
+                );
+                if let Some(tone) = control.tone {
+                    let track = (key * 0.55 + modulated[0] * 0.6).exp2();
+                    voice.tone_cutoff = tone.centers.map(|hz| coefficient(hz * track));
+                }
                 voice.pan = modulated[5].clamp(-1.0, 1.0);
                 voice.warp = warp;
                 voice.level = (1.0 + modulated[6] * 0.88).clamp(0.0, 1.6);
@@ -802,10 +945,12 @@ impl Engine {
                     2 => a + wave_b * voice.warp * 0.20,
                     _ => a,
                 };
-                let mut wave_a =
-                    self.wavetable
-                        .sample(control.table[0], voice.morph[0], voice.mip[0], phase)
-                        * voice.brightness[0];
+                let mut wave_a = self.wavetable.sample(
+                    control.table[0],
+                    voice.morph[0],
+                    voice.mip[0],
+                    pulse_phase(phase, control.pulse_pivot),
+                ) * voice.brightness[0];
                 if control.warp_mode == 3 {
                     wave_a = mix(wave_a, wave_a * wave_b, voice.warp);
                 }
@@ -815,7 +960,9 @@ impl Engine {
                 voice.phase[0][unison] = (a + voice.advance[0][unison]).fract();
                 voice.phase[1][unison] = (b + voice.advance[1][unison]).fract();
             }
-            let sub = (voice.sub_phase * TAU).sin() * control.sub * 0.76;
+            let sub = sub_wave(voice.sub_phase, voice.sub_advance, control.sub_shape)
+                * control.sub
+                * 0.76;
             voice.sub_phase = (voice.sub_phase + voice.sub_advance).fract();
             let hiss = noise(&mut voice.noise) * control.noise * 0.28;
             let amp = amp * voice.level * 0.22;
@@ -827,6 +974,11 @@ impl Engine {
                     control.resonance,
                     control.filter,
                 );
+                let filtered = if let Some(tone) = control.tone {
+                    tone.sample(filtered, &mut voice.tone[ch], voice.tone_cutoff)
+                } else {
+                    filtered
+                };
                 let pan = if ch == 0 {
                     1.0 - voice.pan
                 } else {
@@ -848,33 +1000,85 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn every_preset_synthesizes_a_distinct_stereo_phrase() {
+    fn every_preset_and_edition_synthesizes_a_distinct_stereo_phrase() {
         let mut engine = Engine::new(48_000.0);
         let mut fingerprints = HashSet::new();
         for preset in factory() {
-            engine.reset();
-            engine.set_patch(preset.patch);
-            let pitch = if preset.category == 0 { 40 } else { 60 };
-            engine.note_on(pitch, 0, 9, 0.82, 0.0);
-            let mut peak = 0.0_f32;
-            let mut features = [0.0_f32; 8];
-            let mut previous = 0.0_f32;
-            for i in 0..8_192 {
-                if i == 6_000 {
-                    engine.note_off(pitch, 0, 9);
+            for (edition, &patch) in preset.editions.iter().enumerate() {
+                engine.set_patch(patch);
+                engine.reset();
+                let pitch = if preset.category == 0 { 40 } else { 60 };
+                engine.note_on(pitch, 0, 9, 0.82, 0.0);
+                let window = if matches!(preset.category, 4 | 6 | 7) {
+                    10_240
+                } else {
+                    4096
+                };
+                let mut peak = 0.0_f32;
+                let mut energy = [0.0_f32; 4];
+                let mut brightness = [0.0_f32; 4];
+                let mut stereo = [0.0_f32; 4];
+                let mut previous = 0.0_f32;
+                for i in 0..window * 4 {
+                    if i == window * 3 {
+                        engine.note_off(pitch, 0, 9);
+                    }
+                    let [l, r] = engine.sample();
+                    assert!(l.is_finite() && r.is_finite(), "{} {edition}", preset.name);
+                    peak = peak.max(l.abs()).max(r.abs());
+                    let at = i / window;
+                    let mid = (l + r) * 0.5;
+                    energy[at] += l * l + r * r;
+                    brightness[at] += (mid - previous).powi(2);
+                    stereo[at] += (l - r).powi(2);
+                    previous = mid;
                 }
-                let [l, r] = engine.sample();
-                assert!(l.is_finite() && r.is_finite());
-                peak = peak.max(l.abs()).max(r.abs());
-                let at = i / 2048 * 2;
-                features[at] += l * l + r * r;
-                features[at + 1] += (l - previous).abs();
-                previous = l;
+                assert!(
+                    (0.003..0.95).contains(&peak),
+                    "{} {edition}: {peak}",
+                    preset.name
+                );
+                let total = energy.iter().sum::<f32>();
+                let signature = [
+                    energy.map(|e| (20_000.0 * e / total).round() as u32),
+                    brightness.map(|e| (20_000.0 * e / total).round() as u32),
+                    stereo.map(|e| (20_000.0 * e / total).round() as u32),
+                ];
+                assert!(fingerprints.insert(signature), "{} {edition}", preset.name);
             }
-            assert!((0.001..1.0).contains(&peak), "{}: {peak}", preset.name);
-            let fingerprint = features.map(|value| (value * 1_000.0).round() as u32);
-            assert!(fingerprints.insert(fingerprint), "{}", preset.name);
         }
+        assert_eq!(
+            fingerprints.len(),
+            crate::presets::COUNT * crate::params::EDITIONS.len()
+        );
+    }
+
+    #[test]
+    fn bass_mono_reduces_low_side_and_preserves_high_side() {
+        let mut patch = Patch::defaults();
+        patch.set_many(&[
+            (P::Chorus, 0.),
+            (P::Delay, 0.),
+            (P::Space, 0.),
+            (P::BassMono, 165.),
+        ]);
+        let (rate, control) = (48_000.0, Controls::new(patch, 48_000.0));
+        let side_rms = |frequency: f32, control| {
+            let mut fx = Fx::new(rate);
+            let mut energy = 0.0;
+            for i in 0..12_000 {
+                let side = (TAU * frequency * i as f32 / rate).sin() * 0.1;
+                let [l, r] = fx.sample([side, -side], rate, 0.5, control);
+                if i >= 6_000 {
+                    energy += (l - r).powi(2);
+                }
+            }
+            energy.sqrt()
+        };
+        patch.set(P::BassMono, 0.);
+        let neutral = Controls::new(patch, rate);
+        assert!(side_rms(62.0, control) < 0.41 * side_rms(62.0, neutral));
+        assert!(side_rms(3200.0, control) > 0.96 * side_rms(3200.0, neutral));
     }
 
     #[test]

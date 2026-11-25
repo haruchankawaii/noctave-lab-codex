@@ -1,6 +1,8 @@
 use std::sync::OnceLock;
 
-use crate::params::{P, Patch};
+use crate::params::{EDITIONS, P, PARAMS, Patch};
+
+mod collection;
 
 pub(crate) const CATEGORIES: &[&str] = &[
     "Bass", "Lead", "Keys", "Pluck", "Pad", "Motion", "Texture", "Synth FX",
@@ -562,28 +564,59 @@ const RECIPES: [[Recipe; 8]; 8] = [
 ];
 
 pub(crate) struct Preset {
-    pub name: String,
+    pub name: &'static str,
     pub category: usize,
-    pub patch: Patch,
+    pub editions: [Patch; EDITIONS.len()],
 }
 
 pub(crate) const COUNT: usize = 256;
+pub(crate) const LEGACY_COUNT: usize = RECIPES.len() * RECIPES[0].len() * EDITIONS.len();
+pub(crate) const SELECTORS: [P; 3] = [P::Program, P::Preset, P::Edition];
 
 pub(crate) fn factory() -> &'static [Preset] {
     static BANK: OnceLock<Vec<Preset>> = OnceLock::new();
     BANK.get_or_init(|| {
         let mut bank = Vec::with_capacity(COUNT);
+        for preset in legacy_bank() {
+            let mut patch = preset.editions[0];
+            collection::polish(&mut patch, preset.category);
+            bank.push(with_editions(
+                preset.name,
+                preset.category,
+                patch,
+                bank.len(),
+            ));
+        }
+        for (category, sketches) in collection::SKETCHES.iter().enumerate() {
+            for sketch in sketches {
+                bank.push(with_editions(
+                    sketch.name,
+                    category,
+                    collection::voice(sketch, category),
+                    bank.len(),
+                ));
+            }
+        }
+        assert_eq!(bank.len(), COUNT);
+        bank
+    })
+}
+
+fn legacy_bank() -> &'static [Preset] {
+    static LEGACY: OnceLock<Vec<Preset>> = OnceLock::new();
+    LEGACY.get_or_init(|| {
+        let mut bank = Vec::with_capacity(LEGACY_COUNT / EDITIONS.len());
         for (category, recipes) in RECIPES.iter().enumerate() {
             for (index, recipe) in recipes.iter().enumerate() {
-                for edition in 0..4 {
+                let preset = bank.len();
+                let editions = std::array::from_fn(|edition| {
                     let mut patch = design(recipe, category, index);
-                    let suffix = match edition {
+                    match edition {
                         1 => {
                             patch.set(P::Cutoff, patch.get(P::Cutoff) * 0.61);
                             patch.set(P::MorphA, patch.get(P::MorphA) * 0.58);
                             patch.set(P::Release, patch.get(P::Release) * 0.64);
                             patch.set(P::LevelB, patch.get(P::LevelB) * 0.73);
-                            " · Dusk"
                         }
                         2 => {
                             patch.set(P::Unison, (patch.get(P::Unison) + 2.0).min(7.0));
@@ -591,7 +624,6 @@ pub(crate) fn factory() -> &'static [Preset] {
                             patch.set(P::Detune, patch.get(P::Detune) + 8.5 + index as f32);
                             patch.set(P::Chorus, patch.get(P::Chorus) + 14.0);
                             patch.set(P::Space, patch.get(P::Space) + 9.0);
-                            " · Wide"
                         }
                         3 => {
                             patch.set(P::Src2, 3.0);
@@ -601,21 +633,136 @@ pub(crate) fn factory() -> &'static [Preset] {
                             patch.set(P::Lfo2Shape, (index % 4) as f32);
                             patch.set(P::MorphB, (patch.get(P::MorphB) + 37.0) % 100.0);
                             patch.set(P::Delay, patch.get(P::Delay) + 12.0);
-                            " · Flux"
                         }
-                        _ => "",
-                    };
-                    patch.set(P::Program, bank.len() as f32);
-                    bank.push(Preset {
-                        name: format!("{}{suffix}", recipe.name),
-                        category,
-                        patch,
-                    });
-                }
+                        _ => {}
+                    }
+                    patch.set(P::Program, (preset * EDITIONS.len() + edition) as f32);
+                    patch.set(P::Preset, preset as f32);
+                    patch.set(P::Edition, edition as f32);
+                    patch
+                });
+                bank.push(Preset {
+                    name: recipe.name,
+                    category,
+                    editions,
+                });
             }
         }
         bank
     })
+}
+
+pub(crate) fn legacy_name(program: usize) -> String {
+    let preset = &legacy_bank()[program / EDITIONS.len()];
+    let edition = program % EDITIONS.len();
+    if edition == 0 {
+        preset.name.to_owned()
+    } else {
+        format!("{} · {}", preset.name, EDITIONS[edition])
+    }
+}
+
+pub(crate) fn add_legacy_selection(patch: &mut Patch) {
+    let program = patch.get(P::Program) as usize;
+    patch.set(P::Preset, (program / EDITIONS.len()) as f32);
+    patch.set(P::Edition, (program % EDITIONS.len()) as f32);
+}
+
+pub(crate) fn is_selection(id: usize) -> bool {
+    SELECTORS.iter().any(|param| *param as usize == id)
+}
+
+pub(crate) fn set_parameter(patch: &mut Patch, id: usize, value: f32) -> bool {
+    let Some(parameter) = PARAMS.get(id).filter(|_| value.is_finite()) else {
+        return false;
+    };
+    if !is_selection(id) {
+        return patch.set_normalized(id, value);
+    }
+    let selection = parameter.plain(value) as usize;
+    if parameter.plain(patch.0[id]) as usize == selection {
+        return true;
+    }
+    let mut next = if id == P::Program as usize {
+        legacy_bank()[selection / EDITIONS.len()].editions[selection % EDITIONS.len()]
+    } else if id == P::Preset as usize {
+        factory()[selection].editions[0]
+    } else {
+        factory()[patch.get(P::Preset) as usize].editions[selection]
+    };
+    if id != P::Program as usize {
+        next.0[P::Program as usize] = patch.0[P::Program as usize];
+    }
+    for parameter in [P::Bend, P::Wheel, P::Pedal] {
+        next.0[parameter as usize] = patch.0[parameter as usize];
+    }
+    *patch = next;
+    true
+}
+
+fn with_editions(name: &'static str, category: usize, patch: Patch, index: usize) -> Preset {
+    let editions = std::array::from_fn(|edition| {
+        let mut patch = patch;
+        let get = |p| patch.get(p);
+        match edition {
+            1 => {
+                let values = [
+                    (P::Cutoff, get(P::Cutoff) * 0.60),
+                    (P::ToneCenter, get(P::ToneCenter) * 0.79),
+                    (P::MorphA, get(P::MorphA) * 0.76),
+                    (P::LevelB, get(P::LevelB) * 0.81),
+                    (P::FilterEnvelope, get(P::FilterEnvelope) * 0.72),
+                    (P::ReverbDamping, get(P::ReverbDamping).max(58.0)),
+                ];
+                patch.set_many(&values);
+            }
+            2 => {
+                let values = [
+                    (P::Unison, (get(P::Unison) + 2.0).max(3.0)),
+                    (P::Detune, (get(P::Detune) + 8.0).max(14.0)),
+                    (P::Width, get(P::Width).max(88.0)),
+                    (P::StereoWidth, (get(P::StereoWidth) + 28.0).max(125.0)),
+                    (
+                        P::BassMono,
+                        get(P::BassMono).max(if category == 0 { 155.0 } else { 90.0 }),
+                    ),
+                    (P::Chorus, get(P::Chorus) + 12.0),
+                    (P::ReverbDiffusion, get(P::ReverbDiffusion) + 17.0),
+                    (P::Space, get(P::Space) + 8.0),
+                    (P::Output, get(P::Output) - 1.2),
+                ];
+                patch.set_many(&values);
+            }
+            3 => {
+                let depth = if category == 0 { 22.0 } else { 43.0 };
+                let values = [
+                    (P::Lfo2Clock, if category == 5 { 2.0 } else { 0.0 }),
+                    (P::Lfo2Shape, if category >= 5 { 1.0 } else { 0.0 }),
+                    (P::Lfo2Rate, get(P::Lfo2Rate) * 1.69 + 0.12),
+                    (P::Src4, 3.0),
+                    (P::Dst4, if get(P::LevelB) > 18.0 { 2.0 } else { 1.0 }),
+                    (P::Mod4, depth),
+                    (P::MorphB, 13.0 + get(P::MorphB) * 0.69),
+                    (
+                        P::Delay,
+                        get(P::Delay) + if category == 0 { 4.0 } else { 12.0 },
+                    ),
+                    (P::Feedback, (get(P::Feedback) + 6.0).min(56.0)),
+                ];
+                patch.set_many(&values);
+            }
+            _ => {}
+        }
+        patch.set(P::Preset, index as f32);
+        patch.set(P::Edition, edition as f32);
+        patch.set(P::Program, 0.0);
+        patch
+    });
+    Preset {
+        name,
+        category,
+        editions,
+    }
 }
 
 fn design(recipe: &Recipe, category: usize, index: usize) -> Patch {
@@ -752,13 +899,15 @@ mod tests {
         let bank = factory();
         assert_eq!(bank.len(), COUNT);
         assert_eq!(
-            bank.iter().map(|p| &p.name).collect::<HashSet<_>>().len(),
+            bank.iter().map(|p| p.name).collect::<HashSet<_>>().len(),
             COUNT
         );
         assert_eq!(
             bank.iter()
                 .map(|p| {
-                    p.patch.0[1..]
+                    let mut patch = p.editions[0];
+                    patch.set(P::Preset, 0.0);
+                    patch.0[1..]
                         .iter()
                         .map(|value| value.to_bits())
                         .collect::<Vec<_>>()
@@ -769,7 +918,8 @@ mod tests {
         );
         assert!(
             bank.iter()
-                .all(|p| p.patch.0.iter().all(|v| (0.0..=1.0).contains(v)))
+                .flat_map(|p| &p.editions)
+                .all(|patch| patch.0.iter().all(|v| (0.0..=1.0).contains(v)))
         );
     }
 }

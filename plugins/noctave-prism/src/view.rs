@@ -17,7 +17,7 @@ use windows_sys::Win32::{
         GetModuleHandleExW,
     },
     UI::{
-        Controls::{DRAWITEMSTRUCT, EM_SETCUEBANNER, EM_SETSEL, ODS_FOCUS, ODS_SELECTED},
+        Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODS_FOCUS, ODS_SELECTED},
         Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_ESCAPE, VK_RETURN},
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -25,9 +25,9 @@ use windows_sys::Win32::{
 };
 
 use crate::{
-    params::{P, PARAMS, Patch, ROUTES, Scale},
+    params::{EDITIONS, P, PARAMS, Patch, ROUTES, Scale},
     presets::{CATEGORIES, COUNT, factory},
-    synth::display_wave,
+    synth::{display_wave, pulse_phase},
     vst::{EditorState, NAME},
 };
 
@@ -40,6 +40,9 @@ const PRESETS: usize = 12;
 const PREVIOUS: usize = 13;
 const NEXT: usize = 14;
 const TAB: usize = 20;
+const EDITION: usize = 30;
+const TONE_PAGE: usize = 3;
+const GLOBAL_PAGE: usize = 4;
 const COMMIT: u32 = WM_APP + 1;
 const RESET_ENTRY: u32 = WM_APP + 2;
 
@@ -273,12 +276,7 @@ impl Window {
             rect(37, 124, 214, 19),
         );
         self.search.set(search);
-        SendMessageW(
-            search,
-            EM_SETCUEBANNER,
-            1,
-            w("Search presets").as_ptr() as isize,
-        );
+        SetWindowSubclass(search, Some(edit_handler), 1, 0);
         let category = self.combo(
             CATEGORY,
             std::iter::once("All categories").chain(CATEGORIES.iter().copied()),
@@ -291,15 +289,33 @@ impl Window {
             "LISTBOX",
             "",
             PRESETS,
-            WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32,
+            WS_VISIBLE
+                | WS_BORDER
+                | WS_VSCROLL
+                | LBS_NOTIFY as u32
+                | LBS_NOINTEGRALHEIGHT as u32
+                | LBS_OWNERDRAWFIXED as u32
+                | LBS_HASSTRINGS as u32,
             rect(30, 198, 228, 391),
         ));
+        SendMessageW(self.presets.get(), LB_SETITEMHEIGHT, 0, 22);
         self.button("Previous", PREVIOUS, rect(30, 603, 108, 28));
         self.button("Next", NEXT, rect(150, 603, 108, 28));
-        for (i, title) in ["Sound", "Motion", "Space"].into_iter().enumerate() {
-            self.button(title, TAB + i, rect(362 + i as i32 * 102, 15, 94, 34));
+        for (i, (page, title)) in [
+            (0, "Sound"),
+            (TONE_PAGE, "Tone"),
+            (1, "Motion"),
+            (2, "Space"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.button(title, TAB + page, rect(326 + i as i32 * 100, 15, 92, 34));
         }
-        self.field(3, P::Output, "Output", 903, 7, 123);
+        for (i, title) in EDITIONS.into_iter().enumerate() {
+            self.button(title, EDITION + i, rect(636 + i as i32 * 67, 80, 62, 27));
+        }
+        self.field(GLOBAL_PAGE, P::Output, "Output", 903, 7, 123);
 
         self.field(0, P::TableA, "Wavetable", 302, 157, 156);
         self.field(0, P::TableB, "Wavetable", 680, 157, 156);
@@ -339,7 +355,7 @@ impl Window {
                 (P::Unison, "Unison"),
                 (P::Detune, "Detune"),
                 (P::Width, "Stereo Spread"),
-                (P::Sub, "Sine Sub"),
+                (P::Sub, "Sub Level"),
                 (P::Noise, "Noise"),
                 (P::WarpAmount, "Warp Depth"),
             ],
@@ -360,6 +376,43 @@ impl Window {
                 (P::Decay, "Decay"),
                 (P::Sustain, "Sustain"),
                 (P::Release, "Release"),
+            ],
+        );
+
+        self.grid(
+            TONE_PAGE,
+            302,
+            163,
+            340,
+            3,
+            &[
+                (P::SubShape, "Sub Shape"),
+                (P::PhaseRandom, "Random Phase"),
+                (P::PulseWarp, "A Pulse Warp"),
+            ],
+        );
+        self.grid(
+            TONE_PAGE,
+            680,
+            163,
+            340,
+            3,
+            &[
+                (P::ToneShape, "Model"),
+                (P::ToneCenter, "Center"),
+                (P::ToneMix, "Mix"),
+            ],
+        );
+        self.grid(
+            TONE_PAGE,
+            302,
+            328,
+            340,
+            3,
+            &[
+                (P::KeyTrack, "Filter Key Track"),
+                (P::FilterEnvelope, "Filter Env"),
+                (P::PitchEnvelope, "Pitch Env"),
             ],
         );
 
@@ -426,8 +479,28 @@ impl Window {
                 (P::Feedback, "Feedback"),
             ],
         );
-        self.grid(2, 680, 160, 340, 2, &[(P::Space, "Mix"), (P::Room, "Size")]);
+        self.grid(
+            2,
+            680,
+            160,
+            340,
+            2,
+            &[
+                (P::Space, "Mix"),
+                (P::Room, "Size"),
+                (P::ReverbDamping, "Damping"),
+                (P::ReverbDiffusion, "Diffusion"),
+            ],
+        );
         self.field(2, P::Chorus, "Mix", 302, 318, 155);
+        self.grid(
+            2,
+            680,
+            366,
+            340,
+            2,
+            &[(P::StereoWidth, "Width"), (P::BassMono, "Bass Mono")],
+        );
         self.set_page(0);
         self.filter_bank();
         self.sync();
@@ -440,7 +513,7 @@ impl Window {
         for field in fields {
             ShowWindow(
                 field.hwnd,
-                if field.page == page || field.page == 3 {
+                if field.page == page || field.page == GLOBAL_PAGE {
                     SW_SHOW
                 } else {
                     SW_HIDE
@@ -458,18 +531,30 @@ impl Window {
     unsafe fn filter_bank(&self) {
         let list = self.presets.get();
         self.updating.set(true);
-        let search = read_text(self.search.get()).to_lowercase();
+        let search = read_text(self.search.get()).trim().to_lowercase();
         let selection = SendMessageW(self.category.get(), CB_GETCURSEL, 0, 0).max(0) as usize;
         SendMessageW(list, WM_SETREDRAW, 0, 0);
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
-        let mut matching = Vec::with_capacity(COUNT);
-        for (index, preset) in factory().iter().enumerate() {
-            if (selection == 0 || preset.category + 1 == selection)
-                && (search.is_empty() || preset.name.to_lowercase().contains(&search))
-            {
-                SendMessageW(list, LB_ADDSTRING, 0, w(&preset.name).as_ptr() as isize);
-                matching.push(index);
-            }
+        let mut matching: Vec<_> = factory()
+            .iter()
+            .enumerate()
+            .filter(|(_, preset)| {
+                (selection == 0 || preset.category + 1 == selection)
+                    && (search.is_empty() || preset.name.to_lowercase().contains(&search))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        matching.sort_unstable_by_key(|&index| {
+            let preset = &factory()[index];
+            (preset.category, preset.name)
+        });
+        for &index in &matching {
+            SendMessageW(
+                list,
+                LB_ADDSTRING,
+                0,
+                w(factory()[index].name).as_ptr() as isize,
+            );
         }
         *self.filter.borrow_mut() = matching;
         self.selection();
@@ -480,7 +565,7 @@ impl Window {
     }
 
     unsafe fn selection(&self) {
-        let index = self.model.patch.get().get(P::Program) as usize;
+        let index = self.model.patch.get().get(P::Preset) as usize;
         let row = self
             .filter
             .borrow()
@@ -491,9 +576,13 @@ impl Window {
     }
 
     unsafe fn select_preset(&self, index: usize) {
+        self.select_choice(P::Preset, index);
+    }
+
+    unsafe fn select_choice(&self, param: P, index: usize) {
         self.model.edit(
-            P::Program as usize,
-            PARAMS[P::Program as usize].normalized(index as f32),
+            param as usize,
+            PARAMS[param as usize].normalized(index as f32),
         );
         self.sync();
     }
@@ -540,8 +629,13 @@ impl Window {
                 self.rewrite(id, field.hwnd);
             }
         }
-        if before.is_none_or(|p| p.get(P::Program) != patch.get(P::Program)) {
+        if before.is_none_or(|p| p.get(P::Preset) != patch.get(P::Preset)) {
             self.selection();
+        }
+        if before.is_none_or(|p| p.get(P::Edition) != patch.get(P::Edition)) {
+            for id in EDITION..EDITION + EDITIONS.len() {
+                InvalidateRect(GetDlgItem(self.hwnd.get(), id as i32), ptr::null(), 0);
+            }
         }
         self.updating.set(false);
         InvalidateRect(self.hwnd.get(), ptr::null(), 0);
@@ -578,8 +672,8 @@ impl Window {
         card(dc, rect(30, 118, 228, 30), WHITE, BORDER);
 
         let patch = self.model.patch.get();
-        let preset = &factory()[patch.get(P::Program) as usize];
-        text(dc, self.fonts.large, &preset.name, 287, 77, 602, 34, TEXT);
+        let preset = &factory()[patch.get(P::Preset) as usize];
+        text(dc, self.fonts.large, preset.name, 287, 77, 340, 34, TEXT);
         card(dc, rect(914, 82, 112, 24), BLUE_SOFT, BLUE_BORDER);
         text(
             dc,
@@ -600,6 +694,7 @@ impl Window {
                     rect(302, 211, 340, 56),
                     patch.get(P::TableA) as usize,
                     patch.unit(P::MorphA),
+                    0.5 + patch.get(P::PulseWarp) * 0.0032,
                     BLUE,
                 );
                 wave(
@@ -607,6 +702,7 @@ impl Window {
                     rect(680, 211, 340, 56),
                     patch.get(P::TableB) as usize,
                     patch.unit(P::MorphB),
+                    0.5,
                     CYAN,
                 );
                 self.section(dc, "Voice & Warp", 286, 351, 369, 296);
@@ -642,10 +738,46 @@ impl Window {
                     );
                 }
             }
+            TONE_PAGE => {
+                self.section(dc, "Oscillator Shape", 286, 123, 369, 150);
+                self.section(dc, "Harmonic Color", 664, 123, 369, 150);
+                self.section(dc, "Pitch & Filter Tracking", 286, 288, 369, 155);
+                text(
+                    dc,
+                    self.fonts.small,
+                    "Pulse Warp bends oscillator A's cycle.",
+                    302,
+                    222,
+                    335,
+                    19,
+                    MUTED,
+                );
+                text(
+                    dc,
+                    self.fonts.small,
+                    "Blend two resonant bands into the filter output.",
+                    680,
+                    222,
+                    335,
+                    19,
+                    MUTED,
+                );
+                text(
+                    dc,
+                    self.fonts.small,
+                    "Filter Env and Pitch Env follow the Mod Envelope.",
+                    302,
+                    388,
+                    335,
+                    19,
+                    MUTED,
+                );
+            }
             _ => {
                 self.section(dc, "Stereo Delay", 286, 123, 369, 137);
-                self.section(dc, "Reverb", 664, 123, 369, 137);
+                self.section(dc, "Reverb", 664, 123, 369, 182);
                 self.section(dc, "Chorus", 286, 280, 369, 127);
+                self.section(dc, "Stereo Output", 664, 326, 369, 148);
                 text(
                     dc,
                     self.fonts.small,
@@ -659,9 +791,9 @@ impl Window {
                 text(
                     dc,
                     self.fonts.small,
-                    "Size sets the length of the reverb tail.",
+                    "Bass Mono centers low frequencies.",
                     680,
-                    221,
+                    425,
                     336,
                     19,
                     MUTED,
@@ -672,7 +804,7 @@ impl Window {
             .fields
             .borrow()
             .iter()
-            .filter(|f| f.page == self.page.get() || f.page == 3)
+            .filter(|f| f.page == self.page.get() || f.page == GLOBAL_PAGE)
         {
             let bounds = field.bounds;
             text(
@@ -771,7 +903,7 @@ unsafe fn trace(dc: HDC, points: &[POINT], color: u32, width: i32) {
     DeleteObject(pen);
 }
 
-unsafe fn wave(dc: HDC, r: RECT, table: usize, position: f32, color: u32) {
+unsafe fn wave(dc: HDC, r: RECT, table: usize, position: f32, pivot: f32, color: u32) {
     card(dc, r, SUBTLE, BORDER);
     let center = (r.top + r.bottom) / 2;
     trace(
@@ -794,7 +926,9 @@ unsafe fn wave(dc: HDC, r: RECT, table: usize, position: f32, color: u32) {
         POINT {
             x: r.left + 6 + (p * (r.right - r.left - 12) as f32) as i32,
             y: center
-                - (display_wave(table, position, p) * (r.bottom - r.top - 12) as f32 * 0.5) as i32,
+                - (display_wave(table, position, pulse_phase(p, pivot))
+                    * (r.bottom - r.top - 12) as f32
+                    * 0.5) as i32,
         }
     });
     trace(dc, &points, color, 2);
@@ -842,8 +976,22 @@ unsafe extern "system" fn edit_handler(
     _id: usize,
     _ref: usize,
 ) -> LRESULT {
+    let id = GetDlgCtrlID(hwnd) as usize;
     if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS) {
         InvalidateRect(GetParent(hwnd), ptr::null(), 0);
+        InvalidateRect(hwnd, ptr::null(), 0);
+    }
+    if id == SEARCH {
+        let result = DefSubclassProc(hwnd, msg, wp, lp);
+        if msg == WM_PAINT && GetFocus() != hwnd && GetWindowTextLengthW(hwnd) == 0 {
+            let dc = GetDC(hwnd);
+            if !dc.is_null() {
+                let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
+                text(dc, font, "Search presets", 1, 0, 212, 19, MUTED);
+                ReleaseDC(hwnd, dc);
+            }
+        }
+        return result;
     }
     if msg == WM_KEYDOWN && (wp == VK_RETURN as usize || wp == VK_ESCAPE as usize) {
         let parent = GetParent(hwnd);
@@ -854,7 +1002,7 @@ unsafe extern "system" fn edit_handler(
             } else {
                 RESET_ENTRY
             },
-            GetDlgCtrlID(hwnd) as usize,
+            id,
             hwnd as LPARAM,
         );
         SendMessageW(hwnd, EM_SETSEL, 0, -1);
@@ -988,10 +1136,39 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_DRAWITEM => {
             let draw = &*(lp as *const DRAWITEMSTRUCT);
-            if (TAB..TAB + 3).contains(&(draw.CtlID as usize))
-                || matches!(draw.CtlID as usize, PREVIOUS | NEXT)
+            let id = draw.CtlID as usize;
+            if id == PRESETS {
+                fill(draw.hDC, draw.rcItem, WHITE);
+                if let Some(&index) = view.filter.borrow().get(draw.itemID as usize) {
+                    let row = draw.rcItem;
+                    let selected = draw.itemState & ODS_SELECTED != 0;
+                    if selected {
+                        card(
+                            draw.hDC,
+                            rect(row.left + 2, row.top + 1, row.right - row.left - 4, 20),
+                            BLUE_SOFT,
+                            BLUE_BORDER,
+                        );
+                    }
+                    text(
+                        draw.hDC,
+                        view.fonts.normal,
+                        factory()[index].name,
+                        row.left + 9,
+                        row.top,
+                        row.right - row.left - 18,
+                        22,
+                        if selected { BLUE } else { TEXT },
+                    );
+                }
+                return 1;
+            }
+            if (TAB..=TAB + TONE_PAGE).contains(&id)
+                || (EDITION..EDITION + EDITIONS.len()).contains(&id)
+                || matches!(id, PREVIOUS | NEXT)
             {
-                let active = draw.CtlID as usize == TAB + view.page.get();
+                let active = id == TAB + view.page.get()
+                    || id == EDITION + view.model.patch.get().get(P::Edition) as usize;
                 card(
                     draw.hDC,
                     draw.rcItem,
@@ -1031,7 +1208,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     }
                 }
                 PREVIOUS | NEXT if notification == BN_CLICKED => {
-                    let current = view.model.patch.get().get(P::Program) as usize;
+                    let current = view.model.patch.get().get(P::Preset) as usize;
                     let list = view.filter.borrow();
                     if !list.is_empty() {
                         let next = list
@@ -1049,7 +1226,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         view.select_preset(index);
                     }
                 }
-                TAB..=22 if notification == BN_CLICKED => view.set_page(id - TAB),
+                id if (TAB..=TAB + TONE_PAGE).contains(&id) && notification == BN_CLICKED => {
+                    view.set_page(id - TAB);
+                }
+                id if (EDITION..EDITION + EDITIONS.len()).contains(&id)
+                    && notification == BN_CLICKED =>
+                {
+                    view.select_choice(P::Edition, id - EDITION);
+                }
                 _ if id >= BASE
                     && (notification == EN_KILLFOCUS || notification == CBN_SELCHANGE) =>
                 {

@@ -18,6 +18,9 @@ const WAVE_NAMES: &[&str] = &[
 ];
 const WARPS: &[&str] = &["Off", "Phase Bend", "Cross FM", "Ring"];
 const FILTERS: &[&str] = &["Low-pass", "Band-pass", "High-pass", "Notch"];
+const SUB_SHAPES: &[&str] = &["Sine", "Triangle", "Pulse"];
+const TONE_SHAPES: &[&str] = &["Off", "Formant", "Glass", "Resonant"];
+pub(crate) const EDITIONS: [&str; 4] = ["Original", "Dusk", "Wide", "Flux"];
 const SHAPES: &[&str] = &[
     "Sine",
     "Triangle",
@@ -47,8 +50,7 @@ pub(crate) const TARGETS: &[&str] = &[
     "Level",
 ];
 
-// IDs are shared by automation, the editor and saved VST3 state. Append new
-// parameters before Count and keep the existing order.
+// These IDs and their normalized scales are part of saved VST3 projects.
 macro_rules! parameters {
     ($($id:ident => ($name:literal, $unit:literal, $scale:expr, $default:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +64,7 @@ macro_rules! parameters {
 
 use Scale::{Linear, List, Log, Steps};
 parameters! {
-    Program => ("Factory Preset", "", Steps(0, 255), 0.0),
+    Program => ("Legacy Factory Preset", "", Steps(0, 255), 0.0),
     TableA => ("A Wavetable", "", List(WAVE_NAMES), 0.0),
     MorphA => ("A Position", "%", Linear(0.0, 100.0), 36.0),
     LevelA => ("A Level", "%", Linear(0.0, 100.0), 82.0),
@@ -76,7 +78,7 @@ parameters! {
     Unison => ("Unison Voices", "", Steps(1, 7), 3.0),
     Detune => ("Unison Detune", "ct", Linear(0.0, 60.0), 13.0),
     Width => ("Stereo Spread", "%", Linear(0.0, 100.0), 66.0),
-    Sub => ("Sine Sub", "%", Linear(0.0, 100.0), 20.0),
+    Sub => ("Sub Level", "%", Linear(0.0, 100.0), 20.0),
     Noise => ("Noise", "%", Linear(0.0, 100.0), 2.0),
     Warp => ("Warp Mode", "", List(WARPS), 0.0),
     WarpAmount => ("Warp Amount", "%", Linear(0.0, 100.0), 0.0),
@@ -122,6 +124,21 @@ parameters! {
     Bend => ("Pitch Bend", "st", Linear(-2.0, 2.0), 0.0),
     Wheel => ("Mod Wheel", "%", Linear(0.0, 100.0), 0.0),
     Pedal => ("Sustain Pedal", "", List(&["Off", "On"]), 0.0),
+    Preset => ("Factory Preset", "", Steps(0, (crate::presets::COUNT - 1) as i32), 0.0),
+    Edition => ("Preset Edition", "", List(&EDITIONS), 0.0),
+    PhaseRandom => ("Random Phase", "%", Linear(0.0, 100.0), 100.0),
+    PulseWarp => ("A Pulse Warp", "%", Linear(-100.0, 100.0), 0.0),
+    SubShape => ("Sub Shape", "", List(SUB_SHAPES), 0.0),
+    ToneShape => ("Tone Shape", "", List(TONE_SHAPES), 0.0),
+    ToneCenter => ("Tone Center", "Hz", Log(180.0, 8_000.0), 1_300.0),
+    ToneMix => ("Tone Mix", "%", Linear(0.0, 100.0), 0.0),
+    KeyTrack => ("Filter Key Track", "%", Linear(-100.0, 100.0), 0.0),
+    FilterEnvelope => ("Filter Envelope", "st", Linear(-48.0, 48.0), 0.0),
+    PitchEnvelope => ("Pitch Envelope", "st", Linear(-48.0, 48.0), 0.0),
+    StereoWidth => ("Output Width", "%", Linear(0.0, 160.0), 100.0),
+    BassMono => ("Bass Mono", "Hz", Linear(0.0, 360.0), 0.0),
+    ReverbDamping => ("Reverb Damping", "%", Linear(0.0, 100.0), 0.0),
+    ReverbDiffusion => ("Reverb Diffusion", "%", Linear(0.0, 100.0), 0.0),
 }
 
 pub(crate) const ROUTES: [[P; 3]; 4] = [
@@ -217,6 +234,12 @@ impl Patch {
 
     pub fn set(&mut self, param: P, value: f32) {
         self.0[param as usize] = PARAMS[param as usize].normalized(value);
+    }
+
+    pub fn set_many(&mut self, changes: &[(P, f32)]) {
+        for &(param, value) in changes {
+            self.set(param, value);
+        }
     }
 
     pub fn get(self, param: P) -> f32 {

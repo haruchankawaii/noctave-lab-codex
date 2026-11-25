@@ -24,6 +24,7 @@ const PROCESSOR_ID: TUID = uid(0xA47E93D1, 0x41B642EC, 0xAD27CD19, 0x3BD18EB5);
 const CONTROLLER_ID: TUID = uid(0x9510CB2A, 0x792B4CFC, 0xA9F22305, 0xD110C4F9);
 const LIST_ID: ProgramListID = 1;
 const STATE_SIZE: usize = 8 + 4 * PARAMS.len();
+const LEGACY_STATE_SIZE: usize = 8 + 4 * P::Preset as usize;
 
 fn copy_ascii<const N: usize>(value: &str, field: &mut [c_char; N]) {
     field.fill(0);
@@ -41,15 +42,23 @@ fn copy_text(value: &str, field: &mut String128) {
 
 fn encode(patch: Patch) -> [u8; STATE_SIZE] {
     let mut bytes = [0; STATE_SIZE];
-    bytes[..8].copy_from_slice(b"NPRISM01");
+    bytes[..8].copy_from_slice(b"NPRISM02");
     for (destination, value) in bytes[8..].as_chunks_mut::<4>().0.iter_mut().zip(patch.0) {
         *destination = value.to_le_bytes();
     }
     bytes
 }
 
-fn decode(bytes: [u8; STATE_SIZE]) -> Option<Patch> {
-    if &bytes[..8] != b"NPRISM01" {
+fn state_size(header: &[u8]) -> Option<usize> {
+    match header {
+        b"NPRISM01" => Some(LEGACY_STATE_SIZE),
+        b"NPRISM02" => Some(STATE_SIZE),
+        _ => None,
+    }
+}
+
+fn decode(bytes: &[u8]) -> Option<Patch> {
+    if state_size(bytes.get(..8)?)? != bytes.len() {
         return None;
     }
     let mut patch = Patch::defaults();
@@ -59,12 +68,13 @@ fn decode(bytes: [u8; STATE_SIZE]) -> Option<Patch> {
             return None;
         }
     }
+    if bytes.len() == LEGACY_STATE_SIZE {
+        presets::add_legacy_selection(&mut patch);
+    }
     Some(patch)
 }
 
-unsafe fn load_state(stream: *mut IBStream) -> Option<Patch> {
-    let stream = ComRef::from_raw(stream)?;
-    let mut data = [0u8; STATE_SIZE];
+unsafe fn read_exact(stream: ComRef<'_, IBStream>, data: &mut [u8]) -> Option<()> {
     let mut at = 0;
     while at < data.len() {
         let mut read = 0;
@@ -75,7 +85,16 @@ unsafe fn load_state(stream: *mut IBStream) -> Option<Patch> {
         }
         at += read as usize;
     }
-    decode(data)
+    Some(())
+}
+
+unsafe fn load_state(stream: *mut IBStream) -> Option<Patch> {
+    let stream = ComRef::from_raw(stream)?;
+    let mut data = [0u8; STATE_SIZE];
+    read_exact(stream, &mut data[..8])?;
+    let size = state_size(&data[..8])?;
+    read_exact(stream, &mut data[8..size])?;
+    decode(&data[..size])
 }
 
 unsafe fn store_state(stream: *mut IBStream, patch: Patch) -> tresult {
@@ -396,8 +415,12 @@ impl IAudioProcessorTrait for Processor {
                     slot.next(frames);
                 }
             }
-            for (id, queue) in queues.iter().enumerate() {
-                if queue.at != usize::MAX {
+            let order = presets::SELECTORS
+                .map(|param| param as usize)
+                .into_iter()
+                .chain((0..PARAMS.len()).filter(|&id| !presets::is_selection(id)));
+            for id in order {
+                if queues[id].at != usize::MAX {
                     active[count] = id;
                     count += 1;
                 }
@@ -408,7 +431,7 @@ impl IAudioProcessorTrait for Processor {
         let mut event = next_event(list, event_index);
         let mut silence = true;
         for frame in 0..frames.max(1) {
-            // IDs are ordered, so simultaneous automated overrides follow a program change.
+            // Simultaneous automation overrides are applied after program and edition changes.
             for &id in &active[..count] {
                 let queue = &mut queues[id];
                 while queue.at <= frame {
@@ -473,13 +496,8 @@ pub(crate) struct EditorState {
 
 impl EditorState {
     fn set(&self, id: usize, value: f32) -> bool {
-        if id == P::Program as usize && value.is_finite() {
-            self.patch
-                .set(factory()[(value.clamp(0.0, 1.0) * 255.0).round() as usize].patch);
-            return true;
-        }
         let mut patch = self.patch.get();
-        if !patch.set_normalized(id, value) {
+        if !presets::set_parameter(&mut patch, id, value) {
             return false;
         }
         self.patch.set(patch);
@@ -488,14 +506,8 @@ impl EditorState {
 
     #[cfg(windows)]
     pub fn edit(&self, id: usize, normalized: f32) {
-        if self
-            .patch
-            .get()
-            .0
-            .get(id)
-            .is_none_or(|&current| current == normalized)
-            || !self.set(id, normalized)
-        {
+        let before = self.patch.get();
+        if !self.set(id, normalized) || self.patch.get() == before {
             return;
         }
         let handler = self.handler.borrow().clone();
@@ -505,7 +517,7 @@ impl EditorState {
                 handler.beginEdit(id as u32);
                 handler.performEdit(id as u32, value);
                 handler.endEdit(id as u32);
-                if id == P::Program as usize {
+                if presets::is_selection(id) {
                     handler.restartComponent(RestartFlags_::kParamValuesChanged);
                 }
             }
@@ -569,13 +581,19 @@ impl IEditControllerTrait for Controller {
         copy_text(parameter.name, &mut info.shortTitle);
         copy_text(parameter.unit, &mut info.units);
         info.stepCount = parameter.steps();
-        info.defaultNormalizedValue = f64::from(factory()[0].patch.0[index as usize]);
+        info.defaultNormalizedValue = f64::from(factory()[0].editions[0].0[index as usize]);
         info.flags = kCanAutomate;
-        if index as usize == P::Program as usize {
+        if index as usize == P::Preset as usize {
             info.flags |= kIsProgramChange | kIsList;
         }
-        if index as usize >= P::Bend as usize {
+        if [P::Bend, P::Wheel, P::Pedal]
+            .iter()
+            .any(|p| *p as i32 == index)
+        {
             info.flags = kIsHidden;
+        }
+        if index == P::Program as i32 {
+            info.flags = kIsHidden | kCanAutomate;
         }
         kResultOk
     }
@@ -587,9 +605,11 @@ impl IEditControllerTrait for Controller {
         if !value.is_finite() {
             return kInvalidArgument;
         }
-        if id as usize == P::Program as usize {
+        if id == P::Preset as u32 {
+            copy_text(factory()[parameter.plain(value as f32) as usize].name, text);
+        } else if id == P::Program as u32 {
             copy_text(
-                &factory()[parameter.plain(value as f32) as usize].name,
+                &presets::legacy_name(parameter.plain(value as f32) as usize),
                 text,
             );
         } else {
@@ -604,10 +624,14 @@ impl IEditControllerTrait for Controller {
         else {
             return kInvalidArgument;
         };
-        let parsed = if id as usize == P::Program as usize {
+        let parsed = if id == P::Preset as u32 {
             factory()
                 .iter()
                 .position(|p| p.name.eq_ignore_ascii_case(text.trim()))
+                .map(|i| parameter.normalized(i as f32))
+        } else if id == P::Program as u32 {
+            (0..presets::LEGACY_COUNT)
+                .find(|&i| presets::legacy_name(i).eq_ignore_ascii_case(text.trim()))
                 .map(|i| parameter.normalized(i as f32))
         } else {
             parameter.parse(&text)
@@ -727,7 +751,7 @@ impl IUnitInfoTrait for Controller {
         ) else {
             return kInvalidArgument;
         };
-        copy_text(&preset.name, text);
+        copy_text(preset.name, text);
         kResultOk
     }
     unsafe fn getProgramInfo(
@@ -852,7 +876,7 @@ impl IPluginFactoryTrait for Factory {
             })
             .to_com_ptr::<FUnknown>(),
             CONTROLLER_ID => ComWrapper::new(Controller(Rc::new(EditorState {
-                patch: Cell::new(factory()[0].patch),
+                patch: Cell::new(factory()[0].editions[0]),
                 handler: RefCell::new(None),
             })))
             .to_com_ptr::<FUnknown>(),
@@ -913,16 +937,36 @@ mod tests {
 
     #[test]
     fn state_roundtrip_keeps_a_program_and_edits() {
-        let mut patch = factory()[151].patch;
+        let mut patch = factory()[151].editions[2];
         patch.set(P::Cutoff, 3456.0);
         patch.set(P::MorphA, 37.25);
         let mut state = encode(patch);
-        let restored = decode(state).unwrap();
+        let restored = decode(&state).unwrap();
         assert_eq!(restored, patch);
         assert!((restored.get(P::Cutoff) - 3456.0).abs() < 0.01);
-        assert_eq!(restored.get(P::Program), 151.0);
+        assert_eq!(restored.get(P::Preset), 151.0);
+        assert_eq!(restored.get(P::Edition), 2.0);
         assert_eq!(restored.get(P::MorphA), 37.25);
         state[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(decode(state).is_none());
+        assert!(decode(&state).is_none());
+    }
+
+    #[test]
+    fn version_one_state_preserves_sound_and_recovers_sidebar_selection() {
+        let legacy_id = 231;
+        let mut before = Patch::defaults();
+        assert!(presets::set_parameter(
+            &mut before,
+            P::Program as usize,
+            legacy_id as f32 / 255.0
+        ));
+        before.set(P::MorphB, 37.25);
+        let mut saved = encode(before);
+        saved[..8].copy_from_slice(b"NPRISM01");
+        let restored = decode(&saved[..LEGACY_STATE_SIZE]).unwrap();
+        assert_eq!(restored, before);
+        assert_eq!(restored.get(P::Preset), 57.0);
+        assert_eq!(restored.get(P::Edition), 3.0);
+        assert!(decode(&saved[..LEGACY_STATE_SIZE - 1]).is_none());
     }
 }
