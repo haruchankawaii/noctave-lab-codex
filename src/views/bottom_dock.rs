@@ -3039,11 +3039,13 @@ fn node_effects_mut(ui_state: &mut DawUi, node: MixerNode) -> Option<&mut Vec<Au
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct FxRackDrag {
     project: Uuid,
     node: MixerNode,
     effect: Uuid,
+    name: String,
+    icon: &'static str,
 }
 
 fn move_rack_effect(
@@ -3343,12 +3345,17 @@ fn show_effect_tab(
                 for (card_idx, mut effect) in effects_snapshot.into_iter().enumerate() {
                     let eff_id = effect.id;
                     let kind = effect.kind();
+                    let name = super::effect_short_name(&effect);
                     let is_selected = Some(eff_id) == selected_id;
+                    let lifted = egui::DragAndDrop::payload::<FxRackDrag>(ui.ctx())
+                        .is_some_and(|drag| drag.project == project_id && drag.node == node
+                            && drag.effect == eff_id);
+                    let lift = ui.ctx().animate_bool_with_time(ui.id().with(("fx_card_lift", eff_id)), lifted, 0.12);
                     let card_w = 304.0_f32;
                     let mut eff_changed = false;
 
                     let card = egui::Frame::NONE
-                        .fill(theme::SURFACE_WHITE)
+                        .fill(egui::lerp(egui::Rgba::from(theme::SURFACE_WHITE)..=egui::Rgba::from(theme::ACCENT_BLUE_SOFT), lift).into())
                         .stroke(Stroke::new(
                             if is_selected { 1.5_f32 } else { 1.0_f32 },
                             if is_selected {
@@ -3377,32 +3384,6 @@ fn show_effect_tab(
                                         11.0,
                                         theme::TEXT_FAINT,
                                     ));
-                                    let title_resp = ui.add(
-                                        egui::Label::new(theme::text_bold(
-                                            format!(
-                                                "{} {}",
-                                                phosphor::regular::DOTS_SIX_VERTICAL,
-                                                super::effect_short_name(&effect),
-                                            ),
-                                            13.0,
-                                            if effect.enabled {
-                                                theme::TEXT_PRIMARY
-                                            } else {
-                                                theme::TEXT_MUTED
-                                            },
-                                        ))
-                                        .sense(Sense::click_and_drag()),
-                                    )
-                                    .on_hover_text("Drag to reorder this effect")
-                                    .on_hover_cursor(egui::CursorIcon::Grab);
-                                    let started = title_resp.drag_started_by(egui::PointerButton::Primary);
-                                    if title_resp.clicked() || started {
-                                        ui_state.select_effect(node, eff_id);
-                                    }
-                                    if started {
-                                        title_resp.dnd_set_drag_payload(FxRackDrag { project: project_id, node, effect: eff_id });
-                                    }
-
                                     let ll_track_id = match node {
                                         MixerNode::Track(id) | MixerNode::Bus(id) => Some(id),
                                         MixerNode::Master => None,
@@ -3413,6 +3394,34 @@ fn show_effect_tab(
                                     };
                                     let is_ll_bypassed = audio.low_latency_recording_active
                                         && audio.low_latency_bypassed_effects.contains(&ll_target);
+                                    let reserved = if is_ll_bypassed { 96.0 } else { 35.0 };
+                                    let (title_rect, title_resp) = ui.allocate_exact_size(
+                                        Vec2::new((ui.available_width() - reserved).max(38.0), 27.0),
+                                        Sense::click_and_drag(),
+                                    );
+                                    let title_resp = title_resp
+                                        .on_hover_text(format!("{name} · Drag the title to reorder"))
+                                        .on_hover_cursor(egui::CursorIcon::Grab);
+                                    if title_resp.hovered() || lifted {
+                                        ui.painter().rect_filled(title_rect, 5.0, theme::ACCENT_BLUE_SOFT);
+                                    }
+                                    ui.painter().with_clip_rect(title_rect.shrink2(Vec2::new(3.0, 0.0))).text(
+                                        Pos2::new(title_rect.left() + 5.0, title_rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        format!("{} {name}", phosphor::regular::DOTS_SIX_VERTICAL),
+                                        theme::font_bold(13.0),
+                                        if effect.enabled { theme::TEXT_PRIMARY } else { theme::TEXT_MUTED },
+                                    );
+                                    let started = title_resp.drag_started_by(egui::PointerButton::Primary);
+                                    if title_resp.clicked() || started {
+                                        ui_state.select_effect(node, eff_id);
+                                    }
+                                    if started {
+                                        title_resp.dnd_set_drag_payload(FxRackDrag {
+                                            project: project_id, node, effect: eff_id, name: name.clone(),
+                                            icon: super::effect_icon(kind),
+                                        });
+                                    }
                                     if is_ll_bypassed {
                                         ui.label(theme::text_semibold(
                                             "LL BYPASS",
@@ -3806,6 +3815,13 @@ fn show_effect_tab(
                     Pos2::new(clip.right(), ui.min_rect().bottom()),
                 ));
                 if let Some(payload) = egui::DragAndDrop::payload::<FxRackDrag>(ui.ctx())
+                    && payload.project == project_id && payload.node == node
+                    && !ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary))
+                {
+                    super::draw_drag_card(ui.ctx(), "fx_rack_drag_ghost", payload.icon,
+                        &payload.name, "Move Effect", false);
+                }
+                if let Some(payload) = egui::DragAndDrop::payload::<FxRackDrag>(ui.ctx())
                     && payload.project == project_id
                     && payload.node == node
                     && rack.width() > 4.0
@@ -3817,6 +3833,10 @@ fn show_effect_tab(
                         .unwrap_or(cards.len());
                     let x = cards.get(boundary).map_or(drop_rect.left(), |(_, rect)| rect.left()) - 6.0;
                     let x = x.clamp(rack.left() + 2.0, rack.right() - 2.0);
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(Pos2::new(x - 5.0, rack.top()), Pos2::new(x + 5.0, rack.bottom())),
+                        5.0, theme::ACCENT_BLUE_TINT,
+                    );
                     ui.painter().line_segment(
                         [Pos2::new(x, rack.top() + 2.0), Pos2::new(x, rack.bottom() - 2.0)],
                         Stroke::new(3.0_f32, ACCENT_BLUE),

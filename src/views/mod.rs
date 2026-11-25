@@ -1367,13 +1367,34 @@ pub fn apply_library_payload_to_track(
 }
 
 fn draw_library_drag_ghost(ctx: &egui::Context, payload: &LibraryDragPayload) {
+    draw_drag_card(
+        ctx,
+        "library_drag_ghost",
+        payload.icon(),
+        &payload.label(),
+        payload.subtitle(),
+        payload.is_instrument(),
+    );
+}
+
+fn draw_drag_card(
+    ctx: &egui::Context,
+    id: &'static str,
+    icon: &str,
+    title: &str,
+    subtitle: &str,
+    is_inst: bool,
+) {
     let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
         return;
     };
-    let origin = pos + egui::vec2(14.0, 10.0);
     let card_w = 216.0_f32;
     let card_h = 42.0_f32;
-    let is_inst = payload.is_instrument();
+    let screen = ctx.content_rect();
+    let origin = egui::pos2(
+        (pos.x + 14.0).min(screen.right() - card_w - 6.0).max(screen.left()),
+        (pos.y + 10.0).min(screen.bottom() - card_h - 6.0).max(screen.top()),
+    );
     let badge_bg = if is_inst {
         theme::ACCENT_BLUE_SOFT
     } else {
@@ -1385,59 +1406,41 @@ fn draw_library_drag_ghost(ctx: &egui::Context, payload: &LibraryDragPayload) {
         theme::ACCENT_CYAN
     };
 
-    egui::Area::new(egui::Id::new("library_drag_ghost"))
-        .order(egui::Order::Tooltip)
-        .interactable(false)
-        .fixed_pos(origin)
-        .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(
-                egui::Vec2::new(card_w, card_h),
-                egui::Sense::hover(),
-            );
-            let p = ui.painter();
-            p.rect_filled(
-                rect.translate(egui::vec2(0.0, 2.0)),
-                egui::CornerRadius::same(9),
-                Color32::from_rgba_unmultiplied(15, 23, 42, 28),
-            );
-            p.rect_filled(rect, egui::CornerRadius::same(9), theme::SURFACE_WHITE);
-            p.rect_stroke(
-                rect,
-                egui::CornerRadius::same(9),
-                Stroke::new(1.5_f32, theme::ACCENT_BLUE),
-                egui::StrokeKind::Inside,
-            );
-            let badge_rect = egui::Rect::from_min_size(
-                egui::Pos2::new(rect.left() + 7.0, rect.center().y - 14.0),
-                egui::Vec2::splat(28.0),
-            );
-            crate::widgets::icon_badge(
-                p,
-                badge_rect,
-                badge_bg,
-                None,
-                payload.icon(),
-                badge_fg,
-                14.0,
-                7,
-            );
-            let tx = badge_rect.right() + 8.0;
-            let p_clip = p.with_clip_rect(rect.shrink(4.0));
-            p_clip.text(
-                egui::Pos2::new(tx, rect.top() + 8.0),
-                egui::Align2::LEFT_TOP,
-                payload.label(),
-                theme::font_semibold(12.0),
-                theme::TEXT_PRIMARY,
-            );
-            p_clip.text(
-                egui::Pos2::new(tx, rect.top() + 23.0),
-                egui::Align2::LEFT_TOP,
-                payload.subtitle(),
-                theme::font_regular(10.0),
-                theme::ACCENT_BLUE,
-            );
-        });
+    let rect = egui::Rect::from_min_size(origin, egui::vec2(card_w, card_h));
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(id)));
+    p.rect_filled(
+        rect.translate(egui::vec2(0.0, 2.0)),
+        egui::CornerRadius::same(9),
+        Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+    );
+    p.rect_filled(rect, egui::CornerRadius::same(9), theme::SURFACE_WHITE);
+    p.rect_stroke(
+        rect,
+        egui::CornerRadius::same(9),
+        Stroke::new(1.5_f32, theme::ACCENT_BLUE),
+        egui::StrokeKind::Inside,
+    );
+    let badge_rect = egui::Rect::from_min_size(
+        egui::Pos2::new(rect.left() + 7.0, rect.center().y - 14.0),
+        egui::Vec2::splat(28.0),
+    );
+    crate::widgets::icon_badge(&p, badge_rect, badge_bg, None, icon, badge_fg, 14.0, 7);
+    let tx = badge_rect.right() + 8.0;
+    let p_clip = p.with_clip_rect(rect.shrink(4.0));
+    p_clip.text(
+        egui::Pos2::new(tx, rect.top() + 8.0),
+        egui::Align2::LEFT_TOP,
+        title,
+        theme::font_semibold(12.0),
+        theme::TEXT_PRIMARY,
+    );
+    p_clip.text(
+        egui::Pos2::new(tx, rect.top() + 23.0),
+        egui::Align2::LEFT_TOP,
+        subtitle,
+        theme::font_regular(10.0),
+        theme::ACCENT_BLUE,
+    );
 }
 
 #[cfg(test)]
@@ -2933,7 +2936,8 @@ mod tests {
         run_frame_events(&ctx, &mut ui, &audio, vec![]);
         let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
         let title = |name| format!("{} {name}", crate::phosphor::regular::DOTS_SIX_VERTICAL);
-        let source = find_rendered_text(&frame, &title(EffectKind::Gain.name())).0.expect("gain card");
+        let source = find_rendered_text(&frame, &title(EffectKind::Gain.name())).0.expect("gain card")
+            + egui::vec2(108.0, 0.0);
         let end = find_rendered_text(&frame, &title("Reverb")).0.expect("reverb card")
             + egui::vec2(160.0, 0.0);
         let click = |pos, pressed| egui::Event::PointerButton {
@@ -2944,8 +2948,9 @@ mod tests {
         };
         run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(source)]);
         run_frame_events(&ctx, &mut ui, &audio, vec![click(source, true)]);
-        let (preview, _) = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(end)]);
+        let (preview, ghost) = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(end)]);
         assert!(!preview.contains(&UiAction::ProjectChanged));
+        assert!(find_rendered_text(&ghost, "Move Effect").0.is_some());
         let (actions, _) = run_frame_events(&ctx, &mut ui, &audio, vec![click(end, false)]);
         assert_eq!(actions.iter().filter(|a| **a == UiAction::ProjectChanged).count(), 1);
         let order = |ui: &DawUi| ui.project.find_track(track).unwrap().effects.iter().map(|fx| fx.id).collect::<Vec<_>>();
