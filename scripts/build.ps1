@@ -14,11 +14,13 @@ try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     & (Join-Path $PSScriptRoot 'build-prism.ps1')
+    & (Join-Path $PSScriptRoot 'build-piano.ps1')
     New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
     $application = 'dist\Noctave Lab.exe'
     Copy-Item -LiteralPath 'target\release\noctave-lab.exe' -Destination $application -Force
     Copy-Item -LiteralPath 'README.md' -Destination 'dist\README.md' -Force
     Copy-Item -LiteralPath 'plugins/noctave-prism/README.md' -Destination 'dist/Noctave Prism.md' -Force
+    Copy-Item -LiteralPath 'plugins/noctave-piano/README.md' -Destination 'dist/Noctave Piano.md' -Force
     Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open Noctave Lab.cmd' -Force
     if (Test-Path -LiteralPath 'dist\Open DAW.cmd' -PathType Leaf) {
         Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open DAW.cmd' -Force

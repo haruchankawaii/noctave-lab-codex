@@ -1,0 +1,644 @@
+#![allow(non_snake_case, unsafe_op_in_unsafe_fn)]
+
+use crate::{
+    patch::{P, PARAMS, PRESETS, Patch},
+    vst::{EditorState, NAME},
+};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::{CStr, c_void},
+    ptr,
+    rc::Rc,
+};
+use vst3::{Class, ComPtr, ComWrapper, Steinberg::*};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleHandleExW,
+    },
+    UI::{
+        Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODS_SELECTED},
+        Input::KeyboardAndMouse::{GetFocus, VK_ESCAPE, VK_RETURN},
+        Shell::{DefSubclassProc, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
+};
+
+const CLASS: &str = "NoctavePianoEditor";
+const WIDTH: i32 = 784;
+const HEIGHT: i32 = 514;
+const PRESET_LIST: i32 = 10;
+const FIRST_PARAM: i32 = 1000;
+const COMMIT: u32 = WM_APP + 1;
+const CANCEL_EDIT: u32 = WM_APP + 2;
+const WHITE: u32 = 0x00ff_ffff;
+const CANVAS: u32 = 0x00fa_f7f5;
+const BORDER: u32 = 0x00f0_e8e2;
+const PRIMARY: u32 = 0x002a_170f;
+const MUTED: u32 = 0x008b_7464;
+const BLUE: u32 = 0x00e6_8416;
+const BLUE_SOFT: u32 = 0x00ff_f4eb;
+const BLUE_EDGE: u32 = 0x00fd_c593;
+const MANROPE: &[u8] = include_bytes!("../../../assets/fonts/Manrope-Regular.ttf");
+
+struct Field {
+    parameter: P,
+    label: &'static str,
+    x: i32,
+    y: i32,
+    width: i32,
+}
+
+const fn field(parameter: P, label: &'static str, x: i32, y: i32, width: i32) -> Field {
+    Field {
+        parameter,
+        label,
+        x,
+        y,
+        width,
+    }
+}
+
+const FIELDS: [Field; 13] = [
+    field(P::Output, "Output", 654, 10, 111),
+    field(P::Tone, "Brightness", 271, 169, 112),
+    field(P::Touch, "Touch", 394, 169, 112),
+    field(P::Width, "Stereo Width", 517, 169, 112),
+    field(P::BendRange, "Bend Range", 640, 169, 112),
+    field(P::Release, "Damper Release", 271, 293, 112),
+    field(P::Hammer, "Key Release", 394, 293, 112),
+    field(P::Resonance, "String Resonance", 517, 293, 112),
+    field(P::PedalNoise, "Pedal Noise", 640, 293, 112),
+    field(P::Hall, "Room Mix", 271, 417, 112),
+    field(P::Size, "Room Size", 394, 417, 112),
+    field(P::Air, "Octave Halo", 517, 417, 112),
+    field(P::Attack, "Attack Fade", 640, 417, 112),
+];
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+fn rect(x: i32, y: i32, width: i32, height: i32) -> RECT {
+    RECT {
+        left: x,
+        top: y,
+        right: x + width,
+        bottom: y + height,
+    }
+}
+
+fn module() -> HINSTANCE {
+    let mut module = ptr::null_mut();
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            wndproc as *const u16,
+            &mut module,
+        );
+    }
+    module
+}
+
+struct Fonts {
+    resource: HANDLE,
+    body: HFONT,
+    label: HFONT,
+    bold: HFONT,
+    title: HFONT,
+    white: HBRUSH,
+}
+
+impl Fonts {
+    unsafe fn new() -> Self {
+        let mut count = 0;
+        let resource = AddFontMemResourceEx(
+            MANROPE.as_ptr().cast(),
+            MANROPE.len() as u32,
+            ptr::null(),
+            &raw mut count,
+        );
+        let font = |height, weight| {
+            CreateFontW(
+                height,
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                0,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                0,
+                wide("Manrope").as_ptr(),
+            )
+        };
+        Self {
+            resource,
+            body: font(-14, 400),
+            label: font(-12, 400),
+            bold: font(-15, 650),
+            title: font(-24, 700),
+            white: CreateSolidBrush(WHITE),
+        }
+    }
+}
+
+impl Drop for Fonts {
+    fn drop(&mut self) {
+        unsafe {
+            for object in [self.body, self.label, self.bold, self.title, self.white] {
+                DeleteObject(object);
+            }
+            if !self.resource.is_null() {
+                RemoveFontMemResourceEx(self.resource);
+            }
+        }
+    }
+}
+
+struct Window {
+    model: Rc<EditorState>,
+    hwnd: Cell<HWND>,
+    shown: Cell<Option<Patch>>,
+    fonts: Fonts,
+}
+
+impl Window {
+    unsafe fn child(&self, class: &str, id: i32, style: u32, bounds: RECT) -> HWND {
+        let hwnd = CreateWindowExW(
+            0,
+            wide(class).as_ptr(),
+            ptr::null(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+            bounds.left,
+            bounds.top,
+            bounds.right - bounds.left,
+            bounds.bottom - bounds.top,
+            self.hwnd.get(),
+            id as usize as HMENU,
+            module(),
+            ptr::null(),
+        );
+        if !hwnd.is_null() {
+            SendMessageW(hwnd, WM_SETFONT, self.fonts.body as usize, 1);
+        }
+        hwnd
+    }
+
+    unsafe fn build(&self) {
+        let list = self.child(
+            "LISTBOX",
+            PRESET_LIST,
+            WS_BORDER
+                | WS_VSCROLL
+                | LBS_OWNERDRAWFIXED as u32
+                | LBS_HASSTRINGS as u32
+                | LBS_NOTIFY as u32
+                | LBS_NOINTEGRALHEIGHT as u32,
+            rect(29, 123, 195, 359),
+        );
+        SendMessageW(list, LB_SETITEMHEIGHT, 0, 23);
+        for preset in PRESETS {
+            SendMessageW(list, LB_ADDSTRING, 0, wide(preset.name).as_ptr() as isize);
+        }
+        for field in &FIELDS {
+            let hwnd = self.child(
+                "EDIT",
+                FIRST_PARAM + field.parameter as i32,
+                ES_AUTOHSCROLL as u32,
+                rect(field.x + 6, field.y + 23, field.width - 12, 18),
+            );
+            SetWindowSubclass(hwnd, Some(edit), 1, 0);
+        }
+        self.sync();
+        SetTimer(self.hwnd.get(), 1, 80, None);
+    }
+
+    unsafe fn sync(&self) {
+        let patch = self.model.patch.get();
+        let previous = self.shown.replace(Some(patch));
+        if previous == Some(patch) {
+            return;
+        }
+        if previous.is_none_or(|past| past.unit(P::Program) != patch.unit(P::Program)) {
+            let list = GetDlgItem(self.hwnd.get(), PRESET_LIST);
+            SendMessageW(list, LB_SETCURSEL, patch.plain(P::Program) as usize, 0);
+        }
+        for field in &FIELDS {
+            let hwnd = GetDlgItem(self.hwnd.get(), FIRST_PARAM + field.parameter as i32);
+            if hwnd != GetFocus()
+                && previous
+                    .is_none_or(|past| past.unit(field.parameter) != patch.unit(field.parameter))
+            {
+                self.rewrite(hwnd, field.parameter as usize);
+            }
+        }
+        InvalidateRect(self.hwnd.get(), ptr::null(), 0);
+    }
+
+    unsafe fn rewrite(&self, hwnd: HWND, id: usize) {
+        let value = PARAMS[id].display(self.model.patch.get().0[id]);
+        SetWindowTextW(hwnd, wide(&value).as_ptr());
+    }
+
+    unsafe fn commit(&self, hwnd: HWND, id: usize) {
+        let mut input = [0u16; 96];
+        let count = GetWindowTextW(hwnd, input.as_mut_ptr(), input.len() as i32).max(0) as usize;
+        if let Some(normalized) = PARAMS[id].parse(&String::from_utf16_lossy(&input[..count])) {
+            self.model.edit(id, normalized);
+        }
+        self.rewrite(hwnd, id);
+        self.sync();
+    }
+
+    unsafe fn paint(&self, dc: HDC) {
+        fill(dc, rect(0, 0, WIDTH, HEIGHT), CANVAS);
+        fill(dc, rect(0, 0, WIDTH, 65), WHITE);
+        fill(dc, rect(0, 64, WIDTH, 1), BORDER);
+        draw_text(dc, self.fonts.title, NAME, rect(20, 7, 300, 32), PRIMARY);
+        draw_text(
+            dc,
+            self.fonts.label,
+            "Sampled Acoustic Grand",
+            rect(22, 39, 300, 19),
+            MUTED,
+        );
+        let preset = &PRESETS[self.model.patch.get().plain(P::Program) as usize];
+        draw_text(
+            dc,
+            self.fonts.title,
+            preset.name,
+            rect(255, 76, 360, 35),
+            PRIMARY,
+        );
+        card(dc, rect(649, 82, 118, 25), BLUE_SOFT, BLUE_EDGE);
+        draw_text(
+            dc,
+            self.fonts.label,
+            preset.category,
+            rect(660, 83, 106, 23),
+            BLUE,
+        );
+        card(dc, rect(15, 76, 224, 421), WHITE, BORDER);
+        draw_text(
+            dc,
+            self.fonts.bold,
+            "Factory Presets",
+            rect(29, 89, 143, 23),
+            PRIMARY,
+        );
+        draw_text(dc, self.fonts.label, "32", rect(198, 89, 26, 23), MUTED);
+        for (y, title) in [
+            (126, "Playing Response"),
+            (250, "Mechanics"),
+            (374, "Room & Halo"),
+        ] {
+            card(dc, rect(255, y, 513, 111), WHITE, BORDER);
+            draw_text(
+                dc,
+                self.fonts.bold,
+                title,
+                rect(271, y + 10, 380, 21),
+                PRIMARY,
+            );
+        }
+        for field in &FIELDS {
+            let control = GetDlgItem(self.hwnd.get(), FIRST_PARAM + field.parameter as i32);
+            draw_text(
+                dc,
+                self.fonts.label,
+                field.label,
+                rect(field.x, field.y, field.width, 17),
+                MUTED,
+            );
+            let border = if control == GetFocus() {
+                BLUE_EDGE
+            } else {
+                BORDER
+            };
+            card(
+                dc,
+                rect(field.x, field.y + 19, field.width, 26),
+                WHITE,
+                border,
+            );
+        }
+    }
+}
+
+unsafe fn fill(dc: HDC, area: RECT, color: u32) {
+    let brush = CreateSolidBrush(color);
+    FillRect(dc, &area, brush);
+    DeleteObject(brush);
+}
+
+unsafe fn card(dc: HDC, r: RECT, fill: u32, edge: u32) {
+    let brush = CreateSolidBrush(fill);
+    let pen = CreatePen(PS_SOLID, 1, edge);
+    let old = SelectObject(dc, brush);
+    let old_pen = SelectObject(dc, pen);
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, 14, 14);
+    SelectObject(dc, old);
+    SelectObject(dc, old_pen);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
+unsafe fn draw_text(dc: HDC, font: HFONT, text: &str, mut area: RECT, color: u32) {
+    let previous = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, color);
+    DrawTextW(
+        dc,
+        wide(text).as_ptr(),
+        -1,
+        &mut area,
+        DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
+    SelectObject(dc, previous);
+}
+
+unsafe extern "system" fn edit(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    let parent = GetParent(hwnd);
+    if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS) {
+        InvalidateRect(parent, ptr::null(), 0);
+    }
+    if msg == WM_KEYDOWN && (wp == VK_RETURN as usize || wp == VK_ESCAPE as usize) {
+        let message = if wp == VK_RETURN as usize {
+            COMMIT
+        } else {
+            CANCEL_EDIT
+        };
+        SendMessageW(parent, message, GetDlgCtrlID(hwnd) as usize, hwnd as isize);
+        SendMessageW(hwnd, EM_SETSEL, 0, -1);
+        return 0;
+    }
+    if msg == WM_CHAR && (wp == VK_RETURN as usize || wp == VK_ESCAPE as usize) {
+        return 0;
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let settings = &*(lp as *const CREATESTRUCTW);
+        let window = &*(settings.lpCreateParams as *const Window);
+        window.hwnd.set(hwnd);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, settings.lpCreateParams as isize);
+        return 1;
+    }
+    let Some(window) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window).as_ref() else {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    };
+    match msg {
+        WM_NCDESTROY => {
+            KillTimer(hwnd, 1);
+            window.hwnd.set(ptr::null_mut());
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        }
+        WM_ERASEBKGND => return 1,
+        WM_TIMER => window.sync(),
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut paint);
+            let back = CreateCompatibleDC(dc);
+            let bitmap = CreateCompatibleBitmap(dc, WIDTH, HEIGHT);
+            if !back.is_null() && !bitmap.is_null() {
+                let before = SelectObject(back, bitmap);
+                window.paint(back);
+                BitBlt(dc, 0, 0, WIDTH, HEIGHT, back, 0, 0, SRCCOPY);
+                SelectObject(back, before);
+            } else {
+                window.paint(dc);
+            }
+            DeleteObject(bitmap);
+            DeleteDC(back);
+            EndPaint(hwnd, &paint);
+        }
+        WM_PRINTCLIENT => window.paint(wp as HDC),
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            SetTextColor(wp as HDC, PRIMARY);
+            SetBkColor(wp as HDC, WHITE);
+            return window.fonts.white as isize;
+        }
+        WM_DRAWITEM => {
+            let draw = &*(lp as *const DRAWITEMSTRUCT);
+            if draw.CtlID == PRESET_LIST as u32 {
+                fill(draw.hDC, draw.rcItem, WHITE);
+                if let Some(preset) = PRESETS.get(draw.itemID as usize) {
+                    let row = draw.rcItem;
+                    let selected = draw.itemState & ODS_SELECTED != 0;
+                    if selected {
+                        card(
+                            draw.hDC,
+                            rect(row.left + 2, row.top + 1, row.right - row.left - 4, 21),
+                            BLUE_SOFT,
+                            BLUE_EDGE,
+                        );
+                    }
+                    draw_text(
+                        draw.hDC,
+                        window.fonts.body,
+                        preset.name,
+                        rect(row.left + 8, row.top, row.right - row.left - 16, 23),
+                        if selected { BLUE } else { PRIMARY },
+                    );
+                }
+                return 1;
+            }
+        }
+        WM_COMMAND => {
+            let id = (wp & 0xffff) as i32;
+            let notification = (wp >> 16) as u32;
+            if id == PRESET_LIST && notification == LBN_SELCHANGE {
+                let index = SendMessageW(lp as HWND, LB_GETCURSEL, 0, 0);
+                if (0..PRESETS.len() as isize).contains(&index) {
+                    let normalized = PARAMS[0].normalized(index as f32);
+                    window.model.edit(0, normalized);
+                    window.sync();
+                }
+            } else if (FIRST_PARAM..FIRST_PARAM + PARAMS.len() as i32).contains(&id)
+                && notification == EN_KILLFOCUS
+            {
+                window.commit(lp as HWND, (id - FIRST_PARAM) as usize);
+            }
+        }
+        COMMIT | CANCEL_EDIT
+            if (FIRST_PARAM as usize..FIRST_PARAM as usize + PARAMS.len()).contains(&wp) =>
+        {
+            let id = wp - FIRST_PARAM as usize;
+            if msg == COMMIT {
+                window.commit(lp as HWND, id);
+            } else {
+                window.rewrite(lp as HWND, id);
+            }
+        }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    0
+}
+
+struct View {
+    model: Rc<EditorState>,
+    window: RefCell<Option<Box<Window>>>,
+}
+
+impl View {
+    fn close(&self) {
+        if let Some(window) = self.window.borrow_mut().take()
+            && !window.hwnd.get().is_null()
+        {
+            unsafe { DestroyWindow(window.hwnd.get()) };
+        }
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl Class for View {
+    type Interfaces = (IPlugView,);
+}
+
+impl IPlugViewTrait for View {
+    unsafe fn isPlatformTypeSupported(&self, kind: FIDString) -> tresult {
+        if !kind.is_null() && CStr::from_ptr(kind) == c"HWND" {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+    unsafe fn attached(&self, parent: *mut c_void, kind: FIDString) -> tresult {
+        if parent.is_null()
+            || self.isPlatformTypeSupported(kind) != kResultOk
+            || self.window.borrow().is_some()
+        {
+            return kResultFalse;
+        }
+        let class = wide(CLASS);
+        let instance = module();
+        if instance.is_null() {
+            return kResultFalse;
+        }
+        let mut spec = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: instance,
+            hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        if RegisterClassExW(&spec) == 0 && GetClassInfoExW(instance, class.as_ptr(), &mut spec) == 0
+        {
+            return kResultFalse;
+        }
+        let mut window = Box::new(Window {
+            model: Rc::clone(&self.model),
+            hwnd: Cell::new(ptr::null_mut()),
+            shown: Cell::new(None),
+            fonts: Fonts::new(),
+        });
+        let hwnd = CreateWindowExW(
+            WS_EX_CONTROLPARENT,
+            class.as_ptr(),
+            wide(NAME).as_ptr(),
+            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            0,
+            0,
+            WIDTH,
+            HEIGHT,
+            parent as HWND,
+            ptr::null_mut(),
+            instance,
+            (&mut *window as *mut Window).cast(),
+        );
+        if hwnd.is_null() {
+            return kResultFalse;
+        }
+        window.build();
+        ShowWindow(hwnd, SW_SHOW);
+        *self.window.borrow_mut() = Some(window);
+        kResultOk
+    }
+    unsafe fn removed(&self) -> tresult {
+        self.close();
+        kResultOk
+    }
+    unsafe fn onWheel(&self, _: f32) -> tresult {
+        kResultFalse
+    }
+    unsafe fn onKeyDown(&self, _: char16, _: i16, _: i16) -> tresult {
+        kResultFalse
+    }
+    unsafe fn onKeyUp(&self, _: char16, _: i16, _: i16) -> tresult {
+        kResultFalse
+    }
+    unsafe fn getSize(&self, size: *mut ViewRect) -> tresult {
+        let Some(size) = size.as_mut() else {
+            return kInvalidArgument;
+        };
+        *size = ViewRect {
+            left: 0,
+            top: 0,
+            right: WIDTH,
+            bottom: HEIGHT,
+        };
+        kResultOk
+    }
+    unsafe fn onSize(&self, size: *mut ViewRect) -> tresult {
+        if size
+            .as_ref()
+            .is_some_and(|size| size.right - size.left == WIDTH && size.bottom - size.top == HEIGHT)
+        {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+    unsafe fn onFocus(&self, _: TBool) -> tresult {
+        kResultOk
+    }
+    unsafe fn setFrame(&self, _: *mut IPlugFrame) -> tresult {
+        kResultOk
+    }
+    unsafe fn canResize(&self) -> tresult {
+        kResultFalse
+    }
+    unsafe fn checkSizeConstraint(&self, size: *mut ViewRect) -> tresult {
+        let Some(size) = size.as_mut() else {
+            return kInvalidArgument;
+        };
+        size.right = size.left + WIDTH;
+        size.bottom = size.top + HEIGHT;
+        kResultOk
+    }
+}
+
+pub(crate) fn unregister() {
+    unsafe { UnregisterClassW(wide(CLASS).as_ptr(), module()) };
+}
+
+pub(crate) fn create(model: Rc<EditorState>) -> *mut IPlugView {
+    ComWrapper::new(View {
+        model,
+        window: RefCell::new(None),
+    })
+    .to_com_ptr::<IPlugView>()
+    .map_or(ptr::null_mut(), ComPtr::into_raw)
+}

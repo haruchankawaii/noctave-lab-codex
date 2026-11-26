@@ -705,12 +705,13 @@ impl App {
             .and_then(|b| serde_json::from_slice::<plugins::PluginScanReport>(&b).ok());
         let needs_initial_scan = cached_scan.is_none();
         let mut plugins = cached_scan.map_or_else(Vec::new, |report| report.plugins);
-        if let Some(prism) = plugins::bundled_prism()
-            && !plugins.iter().any(|plugin| plugin.class_id == prism.class_id
-                && (plugin.path == prism.path || plugin.path.exists()))
-        {
-            plugins.retain(|plugin| plugin.class_id != prism.class_id);
-            plugins.push(prism);
+        for bundled in plugins::bundled_instruments() {
+            if !plugins.iter().any(|plugin| plugin.class_id == bundled.class_id
+                && (plugin.path == bundled.path || plugin.path.exists()))
+            {
+                plugins.retain(|plugin| plugin.class_id != bundled.class_id);
+                plugins.push(bundled);
+            }
         }
         let audio_error = (engine.is_none() && opening_audio.is_none() && !offline_screenshot)
             .then(|| message.clone());

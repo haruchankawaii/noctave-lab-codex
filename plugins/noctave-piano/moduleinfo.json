@@ -1,0 +1,28 @@
+{
+  "Name": "Noctave Piano",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": ""
+  },
+  "Classes": [
+    {
+      "CID": "CFB7E9244E194DBCAC304C40AA04765A",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Piano",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Piano"]
+    },
+    {
+      "CID": "F1DE5CA838EC47CCADC456C68635CC3B",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Piano",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}
