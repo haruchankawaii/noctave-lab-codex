@@ -395,12 +395,7 @@ fn show_midi_clip_editor(
             actions.push(UiAction::ProjectChanged);
         }
 
-        ui.label(theme::text_regular("Vel:", 11.5, theme::TEXT_MUTED));
-        ui.add(
-            egui::Slider::new(&mut ui_state.default_note_velocity, 0.1..=1.0)
-                .max_decimals(2)
-                .show_value(true),
-        );
+        show_note_velocity(ui_state, ui, actions, ti, ci);
     });
 
     ui.add_space(6.0);
@@ -410,6 +405,73 @@ fn show_midi_clip_editor(
     } else {
         draw_piano_roll_canvas(ui_state, ui, audio, actions, track_id, ti, ci);
     }
+}
+
+fn show_note_velocity(
+    ui_state: &mut DawUi,
+    ui: &mut egui::Ui,
+    actions: &mut Vec<UiAction>,
+    ti: usize,
+    ci: usize,
+) {
+    let clip = &ui_state.project.tracks[ti].clips[ci];
+    let ClipContent::Midi { notes } = &clip.content else {
+        return;
+    };
+    let selected = ui_state.selected_note_indices.iter().find_map(|&index| notes.get(index));
+    let Some(note) = selected else {
+        ui.label(theme::text_regular("New Vel", 11.5, theme::TEXT_MUTED));
+        ui.add(egui::Slider::new(&mut ui_state.default_note_velocity, (1.0 / 127.0)..=1.0)
+            .max_decimals(2))
+            .on_hover_text("Velocity for new notes drawn in the roll");
+        return;
+    };
+    let id = ui.make_persistent_id(("edit_note_velocity", clip.id));
+    let mut velocity = (note.velocity * 127.0).round() as u8;
+    ui.label(theme::text_regular("Selected Vel", 11.5, theme::TEXT_MUTED));
+    let response = ui.add_enabled(
+        !clip.locked,
+        egui::DragValue::new(&mut velocity)
+            .range(1..=127)
+            .clamp_existing_to_range(false)
+            .update_while_editing(false),
+    ).on_hover_text("Drag or click to type MIDI velocity for the selected notes (1–127)");
+    let drag = response.dragged();
+    let mut editing = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false) && drag;
+    if response.changed() {
+        if !editing {
+            ui_state.checkpoint();
+        }
+        editing = drag;
+        if let ClipContent::Midi { notes } = &mut ui_state.project.tracks[ti].clips[ci].content {
+            for &index in &ui_state.selected_note_indices {
+                if let Some(note) = notes.get_mut(index) {
+                    note.velocity = f32::from(velocity) / 127.0;
+                }
+            }
+        }
+        ui_state.project_changed();
+        actions.push(UiAction::ProjectChanged);
+    }
+    ui.data_mut(|data| data.insert_temp(id, editing));
+}
+
+fn note_velocity_colors(velocity: f32, selected: bool) -> (Color32, Stroke, Color32) {
+    let velocity = velocity.clamp(0.0, 1.0);
+    let fill: Color32 = egui::lerp(
+        egui::Rgba::from(theme::ACCENT_BLUE_TINT)
+            ..=egui::Rgba::from(Color32::from_rgb(16, 106, 202)),
+        velocity,
+    ).into();
+    let outline = if selected {
+        Stroke::new(1.6_f32, Color32::from_rgb(13, 55, 105))
+    } else {
+        Stroke::new(0.8_f32, fill.gamma_multiply(0.88))
+    };
+    let linear = egui::Rgba::from(fill);
+    let luminance = linear.r() * 0.2126 + linear.g() * 0.7152 + linear.b() * 0.0722;
+    let text = if luminance < 0.19 { Color32::WHITE } else { theme::TEXT_PRIMARY };
+    (fill, outline, text)
 }
 
 #[derive(Clone, Debug)]
@@ -618,24 +680,16 @@ fn draw_piano_roll_canvas(
                 let ny = canvas_rect.top() + row as f32 * row_h + 1.0;
                 let rect = Rect::from_min_size(Pos2::new(nx, ny), Vec2::new(nw, (row_h - 2.0).max(4.0)));
                 let selected = ui_state.selected_note_indices.contains(&idx);
-                let fill = if selected { ACCENT_BLUE } else { ACCENT_PURPLE };
-                p.rect_filled(rect, 3.0, fill.gamma_multiply(0.85));
-                p.rect_stroke(
-                    rect,
-                    3.0,
-                    Stroke::new(
-                        if selected { 1.5_f32 } else { 0.8_f32 },
-                        if selected { Color32::WHITE } else { fill },
-                    ),
-                    StrokeKind::Inside,
-                );
+                let (fill, outline, text) = note_velocity_colors(note.velocity, selected);
+                p.rect_filled(rect, 3.0, fill);
+                p.rect_stroke(rect, 3.0, outline, StrokeKind::Inside);
                 if nw > 26.0 && row_h >= 12.0 {
                     p.text(
                         Pos2::new(rect.left() + 4.0, rect.center().y),
                         Align2::LEFT_CENTER,
                         note_name(note.pitch),
                         theme::font_mono(9.0),
-                        Color32::WHITE,
+                        text,
                     );
                 }
                 hit_note_rects.push((idx, rect));
@@ -1214,13 +1268,15 @@ fn draw_string_roll_canvas(
                 let ny = canvas_rect.top() + display_row as f32 * row_h + 4.0;
                 let rect = Rect::from_min_size(Pos2::new(nx, ny), Vec2::new(nw, row_h - 8.0));
                 let sel = ui_state.selected_note_indices.contains(&idx);
-                p.rect_filled(rect, 4.0, if sel { ACCENT_BLUE } else { ACCENT_CYAN });
+                let (fill, outline, text) = note_velocity_colors(note.velocity, sel);
+                p.rect_filled(rect, 4.0, fill);
+                p.rect_stroke(rect, 4.0, outline, StrokeKind::Inside);
                 p.text(
                     Pos2::new(rect.left() + 6.0, rect.center().y),
                     Align2::LEFT_CENTER,
                     format!("{fret}"),
                     theme::font_mono(10.5),
-                    Color32::WHITE,
+                    text,
                 );
             }
 
