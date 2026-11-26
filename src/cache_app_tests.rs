@@ -68,6 +68,7 @@ fn source_clip(path: &Path) -> Clip {
         source_clip: None,
         audio_edit: Default::default(),
         warp_source: None,
+        midi_controls: Vec::new(),
         locked: false,
         content: ClipContent::Audio {
             path: path.to_string_lossy().into_owned(),

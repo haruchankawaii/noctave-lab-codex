@@ -2600,6 +2600,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "immutable.wav".into(),
                 peaks: vec![0.5],

@@ -867,6 +867,7 @@ fn show_chord_map_modal(
                                     source_clip: None,
                                     audio_edit: Default::default(),
                                     warp_source: None,
+                                    midi_controls: Vec::new(),
                                     content: ClipContent::Midi { notes },
                                 });
                                 ui_state.selected_clip = Some(cid_clip);

@@ -1,5 +1,6 @@
 //! Versioned, non-destructive project data. Audio assets are immutable sources;
 //! clip offsets and lengths describe which portion is played.
+use crate::midi_expression::{self, MidiControlPoint};
 pub use crate::strings::{StringLayout, StringPosition};
 pub use crate::tempo::{TempoCurve, TempoPoint};
 use serde::{Deserialize, Serialize};
@@ -314,6 +315,7 @@ pub struct MidiReplacement {
     pub start_beat: f64,
     pub end_beat: f64,
     pub notes: Vec<Note>,
+    pub controls: Vec<MidiControlPoint>,
 }
 
 /// Derived caches are valid only while their original arrangement, instrument
@@ -419,6 +421,8 @@ pub struct Clip {
     pub audio_edit: crate::clip_audio::AudioClipEdit,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warp_source: Option<crate::audio_warp::WarpSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_controls: Vec<MidiControlPoint>,
     pub content: ClipContent,
 }
 
@@ -1004,6 +1008,9 @@ impl Project {
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
         let mut clip = Clip::midi("Section Slice", start_beat, span, notes);
         clip.id = Uuid::from_bytes(bytes);
+        clip.midi_controls = midi_expression::window(
+            &midi_expression::schedule(&track.clips), start_beat, start_beat + span,
+        );
         Some(clip)
     }
 
@@ -1016,7 +1023,16 @@ impl Project {
     ) {
         match kind {
             RegionCacheKind::Clip => {
+                let controls = midi_expression::schedule(&track.clips);
                 track.clips.retain(|clip| clip.id == region_id);
+                if let Some(clip) = track.clips.first_mut()
+                    && matches!(clip.content, ClipContent::Midi { .. })
+                {
+                    clip.midi_controls = midi_expression::window(&controls, clip.start_beat, clip.end_beat());
+                    for point in &mut clip.midi_controls {
+                        point.beat += clip.source_offset_beats;
+                    }
+                }
             }
             RegionCacheKind::Section => {
                 track.clips = Self::section_midi_clip(track, region_id, start_beat, end_beat)
@@ -1298,12 +1314,13 @@ impl Project {
                     continue;
                 }
             }
-            let clip = Clip::midi(
+            let mut clip = Clip::midi(
                 "MIDI take",
                 take.start_beat,
                 take.end_beat - take.start_beat,
                 take.notes,
             );
+            clip.midi_controls = take.controls;
             created.push((take.track, clip.id));
             retained.push(clip);
             retained.sort_by(|a, b| a.start_beat.total_cmp(&b.start_beat));
@@ -1653,6 +1670,9 @@ impl Project {
                         peaks,
                         source_duration_seconds,
                     } => {
+                        if !clip.midi_controls.is_empty() {
+                            return Err("MIDI controllers require a MIDI clip".into());
+                        }
                         clip.audio_edit.validate()?;
                         if let Some(source) = &clip.warp_source {
                             source.validate()?;
@@ -1675,6 +1695,12 @@ impl Project {
                         }
                         if track.kind != TrackKind::Midi {
                             return Err("MIDI clips must be placed on MIDI tracks".into());
+                        }
+                        for point in &clip.midi_controls {
+                            finite_nonnegative(point.beat, "MIDI controller position")?;
+                            if !point.control.is_valid() {
+                                return Err("MIDI controller value exceeds its range".into());
+                            }
                         }
                         for note in notes {
                             if note.pitch > 127 {
@@ -2199,6 +2225,7 @@ impl Project {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: relative,
                 peaks: wave.peaks(512),
@@ -2264,6 +2291,7 @@ impl Project {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: slash_path(&absolute),
                 peaks: wave.peaks(512),
@@ -2295,12 +2323,14 @@ impl Project {
         for imported_track in imported.tracks {
             let mut track = Track::new(TrackKind::Midi);
             track.name = imported_track.name.clone();
-            track.clips.push(Clip::midi(
+            let mut clip = Clip::midi(
                 imported_track.name,
                 start_beat,
                 imported_track.length_beats,
                 imported_track.notes,
-            ));
+            );
+            clip.midi_controls = imported_track.controls;
+            track.clips.push(clip);
             ids.push(track.id);
             self.tracks.push(track);
         }
@@ -2326,7 +2356,8 @@ impl Project {
             .find_track_mut(track_id)
             .ok_or("Track no longer exists")?;
         for source in imported.tracks {
-            let clip = Clip::midi(source.name, start_beat, source.length_beats, source.notes);
+            let mut clip = Clip::midi(source.name, start_beat, source.length_beats, source.notes);
+            clip.midi_controls = source.controls;
             ids.push(clip.id);
             track.clips.push(clip);
         }
@@ -2419,6 +2450,7 @@ impl Clip {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Midi { notes },
         }
     }
@@ -2616,6 +2648,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             locked: false,
             content: ClipContent::Audio {
                 path: "original.wav".into(),
@@ -2644,6 +2677,7 @@ mod tests {
                     track: preview,
                     start_beat: 8.0,
                     end_beat: 12.0,
+                    controls: vec![],
                     notes: vec![invalid],
                 }])
                 .is_err()
@@ -2654,6 +2688,7 @@ mod tests {
                 track: preview,
                 start_beat: 8.0,
                 end_beat: 12.0,
+                controls: vec![],
                 notes: vec![note],
             }])
             .unwrap();
@@ -2850,6 +2885,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "reference.wav".into(),
                 peaks: vec![0.2],
@@ -3174,6 +3210,7 @@ mod tests {
                 track: id,
                 start_beat: 4.0,
                 end_beat: 5.0,
+                controls: vec![],
                 notes: vec![Note {
                     pitch: 67,
                     start_beat: 0.0,
@@ -3223,6 +3260,7 @@ mod tests {
                 track,
                 start_beat: 0.0,
                 end_beat: 2.0,
+                controls: vec![],
                 notes: vec![],
             })
             .collect();
@@ -3836,6 +3874,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: Vec::new(),
@@ -3877,6 +3916,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.2],
@@ -3930,6 +3970,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.2],
@@ -4061,6 +4102,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "source.wav".into(),
                 peaks: vec![0.1, 0.8],

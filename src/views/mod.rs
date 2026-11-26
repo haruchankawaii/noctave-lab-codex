@@ -1669,6 +1669,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Midi {
                 notes: vec![Note {
                     pitch: 60,
@@ -1781,6 +1782,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "take.wav".into(),
                 peaks: vec![0.1, 0.5, 0.3, 0.7],
@@ -1880,6 +1882,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "guitar.wav".into(),
                 peaks: vec![0.2, 0.5, 0.3],
@@ -1989,6 +1992,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "hum.wav".into(),
                 peaks: vec![0.2, 0.6, 0.3],
@@ -2087,6 +2091,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "drums.wav".into(),
                 peaks: vec![0.4, 0.8, 0.2, 0.6],

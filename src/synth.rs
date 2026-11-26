@@ -1212,11 +1212,29 @@ impl NativeSynth {
         right: &mut [f32],
         events: &[(PluginNoteEvent, i32)],
     ) {
+        self.process_with_controls(left, right, events, &[]);
+    }
+
+    pub(crate) fn process_with_controls(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        events: &[(PluginNoteEvent, i32)],
+        controls: &[(usize, crate::midi_expression::MidiControl)],
+    ) {
+        use crate::midi_expression::MidiControl;
         left.fill(0.0);
         right.fill(0.0);
         let frames = left.len().min(right.len());
         let mut start = 0;
+        let mut controls = controls.iter().copied().peekable();
         while start < frames {
+            while let Some((_, control)) = controls.next_if(|(offset, _)| *offset == start) {
+                match control {
+                    MidiControl::PitchBend(value) => self.pitch_bend(value),
+                    MidiControl::Modulation(value) => self.control_change(1, value),
+                }
+            }
             for &(event, id) in events {
                 if event.offset == start {
                     self.event(event, id);
@@ -1228,7 +1246,8 @@ impl NativeSynth {
                     (event.offset > start && event.offset < frames).then_some(event.offset)
                 })
                 .min()
-                .unwrap_or(frames);
+                .unwrap_or(frames)
+                .min(controls.peek().map_or(frames, |&(offset, _)| offset));
             self.render(&mut left[start..end], &mut right[start..end]);
             start = end;
         }

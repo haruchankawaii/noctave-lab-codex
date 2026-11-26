@@ -953,6 +953,29 @@ impl PluginInstrument {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) fn queue_midi_controls(
+        &self,
+        controls: &[(usize, crate::midi_expression::MidiControl)],
+    ) -> Result<(), String> {
+        use crate::midi_expression::MidiControl;
+        if controls.is_empty() {
+            return Ok(());
+        }
+        let mut plugin = self.lock_plugin();
+        for &(offset, control) in controls {
+            let event = match control {
+                MidiControl::PitchBend(value) => vst3_host::MidiEvent::PitchBend {
+                    channel: MidiChannel::Ch1, value,
+                },
+                MidiControl::Modulation(value) => vst3_host::MidiEvent::ControlChange {
+                    channel: MidiChannel::Ch1, controller: 1, value,
+                },
+            };
+            plugin.send_midi_event_at(event, offset as i32).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn save_state(&self) -> Result<Vec<u8>, String> {
         self.control.save_state()
     }

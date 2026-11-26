@@ -49,6 +49,7 @@ fn fixture() -> (tempfile::TempDir, App, Uuid, PathBuf) {
         source_clip: None,
         audio_edit: Default::default(),
         warp_source: None,
+        midi_controls: Vec::new(),
         content: ClipContent::Audio {
             path: "performed.wav".into(),
             peaks: vec![0.3; 16],
@@ -253,6 +254,7 @@ fn late_recording_guard_and_stale_controls_never_commit_evidence() {
             track,
             start: 0.0,
             notes: vec![],
+            controls: vec![],
             active: HashMap::new(),
             positions: HashMap::new(),
             started_at: Instant::now(),

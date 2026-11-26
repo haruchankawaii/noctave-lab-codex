@@ -636,6 +636,7 @@ mod tests {
                 ..Default::default()
             },
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "guitar.wav".into(),
                 peaks: vec![0.4],

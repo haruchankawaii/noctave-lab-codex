@@ -1759,6 +1759,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: ClipContent::Audio {
                 path: "raw-rhythm.wav".into(),
                 peaks: vec![],

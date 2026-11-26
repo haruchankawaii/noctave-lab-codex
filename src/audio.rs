@@ -3,6 +3,7 @@
 use crate::drums::DrumSynth;
 #[cfg(test)]
 use crate::dsp::EffectChain;
+use crate::midi_expression::{self, MidiControl, MidiControlPoint};
 use crate::model::{AudioInputSource, ClipContent, Project, Track, TrackKind, WaveData, load_wave};
 use crate::plugins::{ParameterInfo, PluginDescriptor, PluginInstrument, PluginNoteEvent};
 use crate::routing::MixerNode;
@@ -2054,9 +2055,15 @@ impl NativeProcessor {
             _ => unreachable!("A native source change constructs a new renderer"),
         }
     }
-    fn process(&mut self, left: &mut [f32], right: &mut [f32], events: &[(PluginNoteEvent, i32)]) {
+    fn process(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        events: &[(PluginNoteEvent, i32)],
+        controls: &[(usize, MidiControl)],
+    ) {
         match self {
-            Self::Synth(synth) => synth.process(left, right, events),
+            Self::Synth(synth) => synth.process_with_controls(left, right, events, controls),
             Self::Drums(drums) => drums.process(left, right, events),
         }
     }
@@ -2114,6 +2121,10 @@ struct RenderTrack {
     audio: Vec<AudioAsset>,
     frozen_instrument: Option<FrozenInstrument>,
     events: Vec<MidiEvent>,
+    controls: Vec<MidiControlPoint>,
+    pending_controls: Vec<(usize, MidiControl)>,
+    sequenced_controls: [MidiControl; 2],
+    chase_controls: bool,
     pending: Vec<(PluginNoteEvent, i32)>,
     audition_releases: std::collections::HashMap<i32, (u8, usize)>,
     delay: std::collections::VecDeque<[f32; 2]>,
@@ -2372,6 +2383,49 @@ impl RenderTrack {
         }
         if let Some(synth) = &mut self.synth {
             synth.panic();
+        }
+        self.reset_sequenced_controls();
+    }
+    fn reset_sequenced_controls(&mut self) {
+        let previous = std::mem::replace(&mut self.sequenced_controls, MidiControl::NEUTRAL);
+        for (value, neutral) in previous.into_iter().zip(MidiControl::NEUTRAL) {
+            if value != neutral {
+                match neutral {
+                    MidiControl::PitchBend(value) => self.pitch_bend(value),
+                    MidiControl::Modulation(value) => self.control_change(1, value),
+                }
+            }
+        }
+    }
+    fn schedule_controls(&mut self, start: f64, end: f64, frames: usize, rate: u32, tempo: &TempoTimeline, chase: bool) {
+        self.pending_controls.clear();
+        let first = self.controls.partition_point(|point| point.beat < start);
+        if chase || self.chase_controls {
+            let mut initial = MidiControl::NEUTRAL;
+            let mut seen = [false; 2];
+            for point in self.controls[..first].iter().rev() {
+                let index = point.control.index();
+                if !seen[index] {
+                    seen[index] = true;
+                    initial[index] = point.control;
+                }
+                if seen[0] && seen[1] {
+                    break;
+                }
+            }
+            for (index, (last, value)) in self.sequenced_controls.iter_mut().zip(initial).enumerate() {
+                if *last != value || self.controls.iter().any(|point| point.control.index() == index) {
+                    self.pending_controls.push((0, value));
+                    *last = value;
+                }
+            }
+            self.chase_controls = false;
+        }
+        for point in self.controls[first..].iter().take_while(|point| point.beat < end) {
+            let offset = (tempo.seconds_between(start, point.beat) * f64::from(rate))
+                .round().clamp(0.0, (frames - 1) as f64) as usize;
+            self.pending_controls.push((offset, point.control));
+            self.sequenced_controls[point.control.index()] = point.control;
         }
     }
     fn control_change(&mut self, controller: u8, value: u8) {
@@ -3000,6 +3054,10 @@ impl Renderer {
                     audio: Vec::new(),
                     frozen_instrument: None,
                     events: Vec::new(),
+                    controls: Vec::new(),
+                    pending_controls: Vec::new(),
+                    sequenced_controls: MidiControl::NEUTRAL,
+                    chase_controls: false,
                     pending: Vec::new(),
                     audition_releases: Default::default(),
                     delay: Default::default(),
@@ -3201,6 +3259,11 @@ impl Renderer {
             rt.audio.clear();
             rt.frozen_instrument = None;
             rt.events.clear();
+            let controls = if frozen { Vec::new() } else { midi_expression::schedule(&track.clips) };
+            if !keep || controls != rt.controls {
+                rt.chase_controls = true;
+            }
+            rt.controls = controls;
             let mut next_voice_id = 0;
             if let Some((cache, path, wave)) = cached {
                 match wave {
@@ -4058,7 +4121,11 @@ impl Renderer {
                 track.release_voices(&released);
                 track.delay.iter_mut().for_each(|frame| *frame = [0.0; 2]);
             }
+            if now_whole_track && !was_whole_track {
+                track.reset_sequenced_controls();
+            }
             if was_whole_track && !now_whole_track {
+                track.chase_controls = true;
                 track.needs_chase = true;
                 track.chase_voices = None;
             } else if !restored.is_empty() {
@@ -4175,6 +4242,11 @@ impl Renderer {
             let mut left = [0.0_f32; BLOCK];
             let mut right = [0.0_f32; BLOCK];
             if track.plugin.is_some() || track.synth.is_some() {
+                if self.playing && !capturing_midi {
+                    track.schedule_controls(self.position, end, frames, self.rate, &self.tempo, self.chase);
+                } else {
+                    track.pending_controls.clear();
+                }
                 let mut events = std::mem::take(&mut track.pending);
                 track.audition_releases.retain(|&voice, (pitch, remaining)| {
                     if *remaining >= frames {
@@ -4230,6 +4302,7 @@ impl Renderer {
                 }
                 if let Some(plugin) = &mut track.plugin {
                     plugin.configure_host_release(track.track.host_release)?;
+                    plugin.queue_midi_controls(&track.pending_controls)?;
                     plugin.process_identified_at_beat(
                         &mut left[..frames],
                         &mut right[..frames],
@@ -4273,7 +4346,7 @@ impl Renderer {
                         track.source_peak = track.source_peak.max(peak);
                     }
                 } else if let Some(synth) = &mut track.synth {
-                    synth.process(&mut left[..frames], &mut right[..frames], &events);
+                    synth.process(&mut left[..frames], &mut right[..frames], &events, &track.pending_controls);
                 }
                 // Reuse the event allocation across timeline/live MIDI blocks.
                 // Dropping it here repeatedly allocated on the render worker.
@@ -8910,6 +8983,36 @@ mod tests {
         renderer.stop();
         renderer.render(&[], &mut output).unwrap();
         assert!(!has_native_audio(&output));
+    }
+
+    #[test]
+    fn midi_expression_changes_a_held_note_inside_the_render_block() {
+        let (mut expressive, track) = native_synth_project(0.0, 1.0);
+        let neutral = expressive.clone();
+        expressive.find_track_mut(track).unwrap().clips[0].midi_controls = vec![
+            MidiControlPoint { beat: 96.0 / 24_000.0, control: MidiControl::PitchBend(16383) },
+            MidiControlPoint { beat: 160.0 / 24_000.0, control: MidiControl::Modulation(100) },
+        ];
+        let mut actual = Renderer::new(expressive, Path::new("."), 48_000).unwrap();
+        let mut reference = Renderer::new(neutral, Path::new("."), 48_000).unwrap();
+        actual.play();
+        reference.play();
+        let mut held = [[0.0; 2]; 256];
+        let mut plain = held;
+        actual.render(&[], &mut held).unwrap();
+        reference.render(&[], &mut plain).unwrap();
+        assert_eq!(&held[..96], &plain[..96]);
+        assert_ne!(&held[100..], &plain[100..]);
+        assert_eq!(actual.tracks[0].synth.as_ref().unwrap().active_voice_count(), 1);
+        actual.seek(0.5);
+        actual.render(&[], &mut held).unwrap();
+        assert_eq!(actual.tracks[0].sequenced_controls, [
+            MidiControl::PitchBend(16383), MidiControl::Modulation(100)
+        ]);
+        assert!(has_native_audio(&held), "seek chases the note and both controllers");
+        actual.seek(1.1);
+        actual.render(&[], &mut held).unwrap();
+        assert_eq!(actual.tracks[0].sequenced_controls, MidiControl::NEUTRAL);
     }
 
     #[test]

@@ -414,6 +414,7 @@ mod tests {
                 track,
                 start: 0.0,
                 notes: vec![],
+                controls: vec![],
                 active: Default::default(),
                 positions: Default::default(),
                 started_at: Instant::now(),

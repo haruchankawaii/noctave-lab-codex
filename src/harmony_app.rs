@@ -610,6 +610,7 @@ mod tests {
                 source_clip: None,
                 audio_edit: Default::default(),
                 warp_source: None,
+                midi_controls: Vec::new(),
                 content: ClipContent::Audio {
                     path: source_path.to_string_lossy().into_owned(),
                     peaks: Vec::new(),

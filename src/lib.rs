@@ -26,6 +26,7 @@ pub mod harmony;
 pub mod ideas;
 pub mod instrument_controls;
 pub mod master_assistant;
+pub mod midi_expression;
 pub mod midi_io;
 pub mod mix_assistant;
 pub mod model;

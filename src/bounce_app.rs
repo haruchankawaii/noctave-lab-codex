@@ -356,6 +356,7 @@ impl App {
             content: result.content.clone(),
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
         });
         project.validate()?;
         self.ui.checkpoint();
@@ -389,6 +390,7 @@ mod tests {
             source_clip: None,
             audio_edit: Default::default(),
             warp_source: None,
+            midi_controls: Vec::new(),
             content: model::ClipContent::Audio {
                 path: "guitar.wav".into(),
                 peaks: Vec::new(),

@@ -1,10 +1,11 @@
 //! Standard MIDI files and real MIDI devices. No synthesized placeholder sound.
+use crate::midi_expression::{self, MidiControl, MidiControlPoint};
 use crate::model::{ClipContent, Note, Project, TrackKind, atomic_write};
 use crate::tempo::{TempoCurve, TempoPoint};
 use midly::{
     Format, Header, MetaMessage, MidiMessage as FileMessage, Smf, Timing, TrackEvent,
     TrackEventKind,
-    num::{u4, u7, u15, u24, u28},
+    num::{u4, u7, u14, u15, u24, u28},
 };
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -22,6 +23,7 @@ const MAX_MIDI_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub struct ImportedMidiTrack {
     pub name: String,
     pub notes: Vec<Note>,
+    pub controls: Vec<MidiControlPoint>,
     pub length_beats: f64,
 }
 
@@ -85,6 +87,8 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
         let mut sustained: HashMap<u8, Vec<(u8, ActiveNote)>> = HashMap::new();
         let mut pedal = [false; 16];
         let mut notes = Vec::new();
+        let mut controls = Vec::new();
+        let mut note_channels = 0_u16;
         let mut incomplete_count = 0;
         for event in events {
             tick = tick
@@ -114,6 +118,7 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
                     let channel = channel.as_int();
                     match message {
                         FileMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
+                            note_channels |= 1 << channel;
                             active
                                 .entry((channel, key.as_int()))
                                 .or_default()
@@ -175,8 +180,19 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
                                 finish_note(&mut notes, pitch, start, tick, ticks_per_beat);
                             }
                         }
+                        FileMessage::Controller { controller, value } if controller.as_int() == 1 => {
+                            controls.push((channel, MidiControlPoint {
+                                beat: tick as f64 / ticks_per_beat,
+                                control: MidiControl::Modulation(value.as_int()),
+                            }));
+                        }
+                        FileMessage::PitchBend { bend } => {
+                            controls.push((channel, MidiControlPoint {
+                                beat: tick as f64 / ticks_per_beat,
+                                control: MidiControl::PitchBend(bend.0.as_int()),
+                            }));
+                        }
                         FileMessage::Controller { .. }
-                        | FileMessage::PitchBend { .. }
                         | FileMessage::ProgramChange { .. }
                         | FileMessage::Aftertouch { .. }
                         | FileMessage::ChannelAftertouch { .. } => {
@@ -218,6 +234,17 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
         if notes.is_empty() {
             continue;
         }
+        let controls = if note_channels.count_ones() == 1 {
+            let channel = note_channels.trailing_zeros() as u8;
+            controls.into_iter().filter_map(|(ch, point)| (ch == channel).then_some(point)).collect()
+        } else {
+            if !controls.is_empty() {
+                imported.warnings.push(format!(
+                    "{name}: pitch bend and modulation on multiple channels require separate MIDI tracks"
+                ));
+            }
+            Vec::new()
+        };
         notes.sort_by(|a, b| {
             a.start_beat
                 .total_cmp(&b.start_beat)
@@ -231,6 +258,7 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
         imported.tracks.push(ImportedMidiTrack {
             name,
             notes,
+            controls,
             length_beats,
         });
     }
@@ -255,7 +283,7 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
         );
     }
     if has_expression {
-        imported.warnings.push("Controller/program/bend/pressure data is not represented in editable note clips; preserve the original MIDI file for those events".into());
+        imported.warnings.push("Unsupported controller, program change or pressure events were omitted".into());
     }
     Ok(imported)
 }
@@ -408,6 +436,16 @@ pub fn export_file(project: &Project, path: impl AsRef<Path>) -> Result<(), Stri
                     },
                 ));
             }
+        }
+        for point in midi_expression::schedule(&track.clips) {
+            let message = match point.control {
+                MidiControl::PitchBend(value) => FileMessage::PitchBend { bend: midly::PitchBend(u14::new(value)) },
+                MidiControl::Modulation(value) => FileMessage::Controller { controller: u7::new(1), value: u7::new(value) },
+            };
+            events.push((beats_to_ticks(point.beat)?, 1, TrackEventKind::Midi {
+                channel: u4::new(channel),
+                message,
+            }));
         }
         let end = events.iter().map(|e| e.0).max().unwrap_or(0).max(last_tick);
         events.push((end, 3, TrackEventKind::Meta(MetaMessage::EndOfTrack)));
@@ -1064,6 +1102,31 @@ mod tests {
         );
         fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn midi_file_round_trip_retains_bend_and_modulation_on_one_held_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("expression.mid");
+        let mut project = Project::new();
+        let id = project.add_track(TrackKind::Midi);
+        let mut clip = crate::model::Clip::midi("Held A", 1.0, 2.0, vec![Note {
+            pitch: 69, velocity: 42.0 / 127.0, start_beat: 0.0, length_beats: 2.0, string_position: None,
+        }]);
+        clip.midi_controls = vec![
+            MidiControlPoint { beat: 0.5, control: MidiControl::PitchBend(14310) },
+            MidiControlPoint { beat: 0.75, control: MidiControl::Modulation(98) },
+        ];
+        project.find_track_mut(id).unwrap().clips.push(clip);
+        export_file(&project, &path).unwrap();
+        let read = import_file(path).unwrap();
+        let track = &read.tracks[0];
+        assert_eq!(track.notes.len(), 1);
+        assert_eq!(track.notes[0].velocity, 42.0 / 127.0);
+        assert_eq!(track.controls[..2], [
+            MidiControlPoint { beat: 1.5, control: MidiControl::PitchBend(14310) },
+            MidiControlPoint { beat: 1.75, control: MidiControl::Modulation(98) },
+        ]);
+    }
+
     #[test]
     fn midi_zero_velocity_is_note_off_and_bend_is_signed() {
         assert_eq!(

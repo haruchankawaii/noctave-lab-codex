@@ -6,6 +6,7 @@ use noctave_lab::{
     auto_mix, bass, cache, export, harmony,
     ideas::{self, IdeaAnalysis, IdeaPreviewMode},
     master_assistant,
+    midi_expression::{MidiControl, MidiControlPoint},
     midi_io::{self, MidiInputSession, MidiMessage},
     mix_assistant,
     model::{
@@ -178,6 +179,7 @@ struct MidiTake {
     track: Uuid,
     start: f64,
     notes: Vec<Note>,
+    controls: Vec<MidiControlPoint>,
     active: HashMap<u8, (f64, f32)>,
     positions: HashMap<u8, StringPosition>,
     started_at: Instant,
@@ -481,6 +483,7 @@ struct App {
     midi_ports: Vec<midi_io::MidiPort>,
     midi_selected: Option<usize>,
     sustained: HashSet<(Uuid, u8)>,
+    live_midi_controls: HashMap<Uuid, [MidiControl; 2]>,
     deferred: HashMap<(Uuid, u8, u8), usize>,
     live_notes: LiveNotes,
     takes: HashMap<Uuid, MidiTake>,
@@ -749,6 +752,7 @@ impl App {
             midi_ports: midi_io::input_ports().unwrap_or_default(),
             midi_selected: None,
             sustained: HashSet::new(),
+            live_midi_controls: HashMap::new(),
             deferred: HashMap::new(),
             live_notes: LiveNotes::default(),
             takes: HashMap::new(),
@@ -1387,6 +1391,10 @@ impl App {
                         track,
                         start,
                         notes: Vec::new(),
+                        controls: self.live_midi_controls.get(&track).into_iter().flatten()
+                            .copied()
+                            .filter(|control| *control != MidiControl::NEUTRAL[control.index()])
+                            .map(|control| MidiControlPoint { beat: 0.0, control }).collect(),
                         active: HashMap::new(),
                         positions: HashMap::new(),
                         started_at,
@@ -1570,13 +1578,15 @@ impl App {
                     .iter()
                     .map(|note| note.start_beat + note.length_beats)
                     .fold(0.0, f64::max);
-                let length = (end - take.start).max(note_end);
+                let control_end = take.controls.iter().map(|point| point.beat + 1e-6).fold(0.0, f64::max);
+                let length = (end - take.start).max(note_end).max(control_end);
                 if length > 0.0 && !take.notes.is_empty() {
                     replacements.push(MidiReplacement {
                         track: take.track,
                         start_beat: take.start,
                         end_beat: take.start + length,
                         notes: take.notes,
+                        controls: take.controls,
                     });
                 }
             }
@@ -1712,6 +1722,7 @@ impl App {
         self.live_notes.held.clear();
         self.note_routes.clear();
         self.sustained.clear();
+        self.live_midi_controls.clear();
         self.deferred.clear();
     }
     fn release_track_notes(&mut self, track: Uuid) {
@@ -1740,6 +1751,7 @@ impl App {
         });
         self.note_routes.retain(|_, routes| !routes.is_empty());
         self.sustained.retain(|(id, _)| *id != track);
+        self.live_midi_controls.remove(&track);
         self.deferred.retain(|(id, _, _), _| *id != track);
     }
     fn note_at(
@@ -1922,9 +1934,9 @@ impl App {
                 MidiMessage::NoteOff { channel, pitch } => {
                     self.consume_midi_note_routes(channel, pitch)
                 }
-                MidiMessage::ControlChange {
+                MidiMessage::PitchBend { channel, .. } | MidiMessage::ControlChange {
                     channel,
-                    controller: 64 | 120 | 123,
+                    controller: 1 | 64 | 120 | 123,
                     ..
                 } => {
                     let mut all = targets.clone();
@@ -2066,16 +2078,18 @@ impl App {
                     MidiMessage::ControlChange {
                         controller, value, ..
                     } => {
+                        if controller == 1 {
+                            self.capture_midi_control(track, MidiControl::Modulation(value), event.received_at);
+                        }
                         if let Some(engine) = &self.engine {
                             engine.controller(track, controller, value);
                         }
                     }
                     MidiMessage::PitchBend { value, .. } => {
+                        let value = (i32::from(value) + 8192).clamp(0, 16383) as u16;
+                        self.capture_midi_control(track, MidiControl::PitchBend(value), event.received_at);
                         if let Some(engine) = &self.engine {
-                            engine.pitch_bend(
-                                track,
-                                (i32::from(value) + 8192).clamp(0, 16383) as u16,
-                            );
+                            engine.pitch_bend(track, value);
                         }
                     }
                     MidiMessage::ProgramChange { .. } => {
@@ -2092,6 +2106,20 @@ impl App {
                 self.note_routes.retain(|(ch, _), _| *ch != channel);
             }
             self.note_routes.retain(|_, routes| !routes.is_empty());
+        }
+    }
+    fn capture_midi_control(&mut self, track: Uuid, control: MidiControl, received_at: Instant) {
+        let track = external_drums_app::shared_kit_for_lane(&self.ui.project, track).unwrap_or(track);
+        let live = self.live_midi_controls.entry(track).or_insert(MidiControl::NEUTRAL);
+        let previous = std::mem::replace(&mut live[control.index()], control);
+        if previous == control {
+            return;
+        }
+        let current = self.position();
+        if let Some(take) = self.takes.get_mut(&track)
+            && let Some(beat) = take.beat_at(current, &self.ui.project, Some(received_at), Instant::now())
+        {
+            take.controls.push(MidiControlPoint { beat: (beat - take.start).max(0.0), control });
         }
     }
     fn export(&mut self, path: PathBuf, format: export::ExportFormat) {
@@ -4156,6 +4184,7 @@ impl App {
                         source_clip: Some(source.id),
                         audio_edit: Default::default(),
                         warp_source: None,
+                        midi_controls: Vec::new(),
                         locked: false,
                         content: ClipContent::Midi {
                             notes: result.notes,
@@ -5886,6 +5915,7 @@ mod tests {
             midi_ports: Vec::new(),
             midi_selected: None,
             sustained: HashSet::new(),
+            live_midi_controls: HashMap::new(),
             deferred: HashMap::new(),
             live_notes: LiveNotes::default(),
             takes: HashMap::new(),
@@ -6013,6 +6043,7 @@ mod tests {
             track,
             start,
             notes: Vec::new(),
+            controls: Vec::new(),
             active: HashMap::new(),
             positions: HashMap::new(),
             started_at: Instant::now(),
@@ -6813,6 +6844,31 @@ mod tests {
         assert!(app.takes.is_empty());
     }
     #[test]
+    fn midi_take_keeps_hardware_velocity_bend_and_modulation() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = offline_app(directory.path());
+        let id = app.ui.project.add_track(TrackKind::Midi);
+        app.ui.project.find_track_mut(id).unwrap().armed = true;
+        app.ui.selected_track = Some(id);
+        app.takes.insert(id, take(id, 0.0));
+        let incoming = [[0x90, 69, 22], [0xe0, 5, 99], [0xb0, 1, 74], [0xe0, 0, 64], [0x80, 69, 0]];
+        app.route_midi_events(incoming.into_iter().map(|data| event(midi_io::decode_message(&data).unwrap())).collect());
+        app.stop_recording();
+        let clip = &app.ui.project.find_track(id).unwrap().clips[0];
+        let notes = clip.effective_notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!((notes[0].pitch, notes[0].velocity), (69, 22.0 / 127.0));
+        let controls: Vec<_> = clip.midi_controls.iter().map(|point| point.control).collect();
+        assert_eq!(controls, [
+            MidiControl::PitchBend(12677), MidiControl::Modulation(74), MidiControl::PitchBend(8192),
+        ]);
+        let path = directory.path().join("Expression take.json");
+        app.ui.project.save(&path).unwrap();
+        let restored = Project::load(path).unwrap();
+        assert_eq!(restored.find_track(id).unwrap().clips[0].midi_controls, clip.midi_controls);
+    }
+
+    #[test]
     fn unloading_one_instrument_clears_only_its_live_key_highlights() {
         let directory = tempfile::tempdir().unwrap();
         let mut app = offline_app(directory.path());
@@ -7166,6 +7222,7 @@ mod tests {
                 source_clip: None,
                 audio_edit: Default::default(),
                 warp_source: None,
+                midi_controls: Vec::new(),
                 locked: false,
                 content: ClipContent::Audio {
                     path: app
