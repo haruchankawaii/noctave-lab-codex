@@ -27,6 +27,10 @@ fn soft_clip(x: f32) -> f32 {
     x / (1.0 + x * x).sqrt()
 }
 
+fn biased_clip(input: f32, bias: f32, gain: f32) -> f32 {
+    soft_clip(soft_clip(input + bias) * gain) - soft_clip(soft_clip(bias) * gain)
+}
+
 #[derive(Default)]
 struct AmpChannel {
     previous: f32,
@@ -113,9 +117,9 @@ impl Amp {
                 let drive = state.previous + (driven - state.previous) * (substep as f32 * 0.25);
                 let grit = match s.mode {
                     AmpMode::Direct | AmpMode::Clean => soft_clip(drive),
-                    AmpMode::Overdrive => soft_clip(soft_clip(drive + 0.09) * 1.55) - 0.136,
-                    AmpMode::HighGain => soft_clip(soft_clip(drive + 0.085) * 2.7) - 0.223,
-                    AmpMode::Fuzz => soft_clip(soft_clip(drive + 0.21) * 5.2) - 0.73,
+                    AmpMode::Overdrive => biased_clip(drive, 0.09, 1.55),
+                    AmpMode::HighGain => biased_clip(drive, 0.085, 2.7),
+                    AmpMode::Fuzz => biased_clip(drive, 0.21, 5.2),
                 };
                 state.decimation[0] += self.anti_alias * (grit - state.decimation[0]);
                 state.decimation[1] +=

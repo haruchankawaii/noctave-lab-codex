@@ -58,13 +58,12 @@ impl Parameter {
             return Some(self.normalized(index as f32));
         }
         let unit = self.unit.to_ascii_lowercase();
-        let value = input
-            .strip_suffix(&unit)
-            .unwrap_or(&input)
-            .trim()
-            .replace(',', ".")
-            .parse::<f32>()
-            .ok()?;
+        let (number, scale) = match input.strip_suffix(&unit) {
+            Some(number) => (number, 1.0),
+            None if unit == "ms" && input.ends_with('s') => (&input[..input.len() - 1], 1_000.0),
+            None => (input.as_str(), 1.0),
+        };
+        let value = number.trim().replace(',', ".").parse::<f32>().ok()? * scale;
         value.is_finite().then(|| self.normalized(value))
     }
 }
@@ -112,9 +111,12 @@ parameters! {
     Width: Parameter::continuous("Stereo Width", "%", 0.0, 100.0);
     Delay: Parameter::continuous("Echo", "%", 0.0, 65.0);
     Space: Parameter::continuous("Space", "%", 0.0, 100.0);
-    Release: Parameter::continuous("Release", "ms", 10.0, 600.0);
+    Release: Parameter::continuous("Release", "ms", 10.0, 4_000.0);
     Bend: Parameter::continuous("Pitch Bend", "st", -2.0, 2.0);
     Wheel: Parameter::continuous("Mod Wheel", "%", 0.0, 100.0);
+    Pedal: Parameter::continuous("Sustain Pedal", "%", 0.0, 100.0);
+    SustainHold: Parameter::continuous("Sustain Hold", "ms", 0.0, 6_000.0);
+    Legato: Parameter::discrete("Legato", &["Off", "Hammer / Pull"]);
 }
 
 pub const EDITABLE_END: usize = P::Bend as usize;
@@ -139,6 +141,7 @@ impl Patch {
             result.0[id + 1] = PARAMS[id + 1].normalized(value);
         }
         result.0[P::Bend as usize] = BEND_CENTER;
+        result.0[P::Legato as usize] = f32::from(u8::from(PRESETS[index].category == "Lead"));
         result
     }
 
@@ -150,7 +153,8 @@ impl Patch {
             let index = parameter.plain(value) as usize;
             if index != self.plain(P::Program) as usize {
                 let mut next = Self::from_program(index);
-                next.0[EDITABLE_END..].copy_from_slice(&self.0[EDITABLE_END..]);
+                let live = EDITABLE_END..P::SustainHold as usize;
+                next.0[live.clone()].copy_from_slice(&self.0[live]);
                 *self = next;
             }
         } else {

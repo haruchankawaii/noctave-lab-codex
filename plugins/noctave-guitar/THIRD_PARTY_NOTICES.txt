@@ -1,5 +1,17 @@
 ## Guitar recordings
 
+EG-IPT Dataset (Electric Guitar Instrumental Playing Techniques), version 1
+(2025), by Marco Fiorini, Nicolas Brochec, Joakim Borg, and Riccardo Pasini.
+Dataset: https://doi.org/10.5281/zenodo.15205644
+Paper: https://doi.org/10.5281/zenodo.15699591
+Licence: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Noctave Guitar uses the bridge and neck DI recordings of the Gibson SG Standard
+for picked notes, hammer-ons, and pull-offs. They are resampled to 48 kHz, trimmed,
+filtered for mains hum, level-matched, and pitch-calibrated. Legato attacks are
+isolated and crossfaded into a matched sustain for longer notes.
+
 Guitar-TECHS v1 (2025), by Hegel Emmanuel Pedroza Villalobos, Termeh Taheri,
 Wallace Abreu, Ryan Corey, and Iran R. Roman.
 Dataset: https://doi.org/10.5281/zenodo.14963133
@@ -8,7 +20,8 @@ Project: https://guitar-techs.github.io/
 Licence: Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 
-Noctave Guitar extracts individual direct-input recordings from players 1 and 2.
+Noctave Guitar extracts palm mutes and harmonics from the individual direct-input
+recordings of players 1 and 2.
 The recordings are trimmed, filtered, level-matched, pitch-calibrated and packed
 as 48 kHz mono PCM. No changes imply any endorsement by the original authors.
 The sample bank derivative is available under the same CC BY 4.0 licence.
