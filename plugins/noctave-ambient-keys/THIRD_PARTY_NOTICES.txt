@@ -1,0 +1,37 @@
+Noctave Ambient Keys — recording and font credits
+
+A Sampled Celesta, by Neil Bickford
+Mustel celesta recorded at UCLA. The source is the Tuned Denoised Mix SoundFont.
+https://gitlab.com/echoparallax/a-sampled-celesta
+Audio licensed CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+Versilian Community Sample Library, by Versilian Studios LLC and contributors
+https://versilian-studios.com/vcsl/
+https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e
+Audio licensed CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+Kalimba, FreePats
+Performed and recorded by Xavimart, Gonzalo, and Roberto. Edited by Roberto.
+https://freepats.zenvoid.org/Ethnic/kalimba.html
+Audio licensed CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+Hang tuned in D minor, FreePats
+Performed by Mar, recorded by Gonzalo and Roberto at Medialab-Prado.
+https://freepats.zenvoid.org/ChromaticPercussion/hang.html
+Audio licensed CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+Glasses of water, FreePats
+https://freepats.zenvoid.org/ChromaticPercussion/glass.html
+Audio licensed CC0 1.0 Universal: https://creativecommons.org/publicdomain/zero/1.0/
+
+Greg Sullivan's E-Pianos — Yamaha CP80 v1.3, Hohner Pianet T v1.3, Wurlitzer EP200 v1.1
+Original recordings by Greg Sullivan. SFZ mapping and FLAC conversion by kinwie.
+https://github.com/sfzinstruments/GregSullivan.E-Pianos/tree/8c3e581acda3594b553948ff0222d4f84a698376
+Licensed Creative Commons Attribution 3.0 Unported:
+https://creativecommons.org/licenses/by/3.0/
+https://creativecommons.org/licenses/by/3.0/legalcode
+Noctave selected zones and takes, trimmed and faded recordings, resampled audio,
+adjusted sample gains, and remapped the selected recordings for the VST3 bank.
+Those edits and the new presets are by Noctave.
+
+Manrope is shipped under the SIL Open Font License 1.1. See Manrope-OFL.txt.

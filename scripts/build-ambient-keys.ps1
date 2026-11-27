@@ -1,0 +1,40 @@
+param([switch]$SkipChecks)
+
+$ErrorActionPreference = 'Stop'
+$workspace = Split-Path -Parent $PSScriptRoot
+$testBank = $env:NOCTAVE_AMBIENT_KEYS_TEST_BANK
+Push-Location $workspace
+try {
+    python -B scripts/prepare-ambient-keys-bank.py
+    if ($LASTEXITCODE -ne 0) { throw 'Noctave Ambient Keys sample bank preparation failed' }
+    $manifest = 'plugins/noctave-ambient-keys/Cargo.toml'
+    $target = 'target/ambient-keys'
+    $bank = 'target/ambient-keys-bank/Ambient Keys.pcm'
+    $env:NOCTAVE_AMBIENT_KEYS_TEST_BANK = (Resolve-Path -LiteralPath $bank).Path
+    if (-not $SkipChecks) {
+        cargo test --manifest-path $manifest --locked --target-dir $target --release -- --include-ignored
+        if ($LASTEXITCODE -ne 0) { throw 'Noctave Ambient Keys tests failed' }
+        cargo clippy --manifest-path $manifest --locked --target-dir $target --all-targets -- -D warnings
+        if ($LASTEXITCODE -ne 0) { throw 'Noctave Ambient Keys lint failed' }
+    }
+    cargo build --manifest-path $manifest --locked --target-dir $target --release
+    if ($LASTEXITCODE -ne 0) { throw 'Noctave Ambient Keys build failed' }
+
+    $plugin = 'dist/Plugins/Noctave Ambient Keys.vst3'
+    $resources = Join-Path $plugin 'Contents/Resources'
+    $binaries = Join-Path $plugin 'Contents/x86_64-win'
+    New-Item -ItemType Directory -Force -Path $resources,$binaries | Out-Null
+    $bankDestination = Join-Path $resources 'Ambient Keys.pcm'
+    if (-not (Test-Path -LiteralPath $bankDestination -PathType Leaf) -or (Get-FileHash -LiteralPath $bank).Hash -ne (Get-FileHash -LiteralPath $bankDestination).Hash) {
+        Copy-Item -LiteralPath $bank -Destination $bankDestination -Force
+    }
+    foreach ($resource in 'moduleinfo.json','README.md','THIRD_PARTY_NOTICES.txt') {
+        Copy-Item -LiteralPath (Join-Path 'plugins/noctave-ambient-keys' $resource) -Destination $resources -Force
+    }
+    Copy-Item -LiteralPath 'assets/fonts/Manrope-OFL.txt' -Destination $resources -Force
+    Copy-Item -LiteralPath (Join-Path $target 'release/noctave_ambient_keys.dll') -Destination (Join-Path $binaries 'Noctave Ambient Keys.vst3') -Force
+    Write-Output (Join-Path $workspace $plugin)
+} finally {
+    $env:NOCTAVE_AMBIENT_KEYS_TEST_BANK = $testBank
+    Pop-Location
+}

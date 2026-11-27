@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Ambient Keys",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "E6CF04F15DBA493A9D281A852F4B73C0",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Ambient Keys",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Sampler"]
+    },
+    {
+      "CID": "54F27938B10C4A629CCD5472BD68A052",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Ambient Keys",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}

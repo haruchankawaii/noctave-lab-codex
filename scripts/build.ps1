@@ -17,6 +17,7 @@ try {
     & (Join-Path $PSScriptRoot 'build-piano.ps1')
     & (Join-Path $PSScriptRoot 'build-guitar.ps1')
     & (Join-Path $PSScriptRoot 'build-bass.ps1')
+    & (Join-Path $PSScriptRoot 'build-ambient-keys.ps1')
     New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
     $application = 'dist\Noctave Lab.exe'
     Copy-Item -LiteralPath 'target\release\noctave-lab.exe' -Destination $application -Force
@@ -25,6 +26,7 @@ try {
     Copy-Item -LiteralPath 'plugins/noctave-piano/README.md' -Destination 'dist/Noctave Piano.md' -Force
     Copy-Item -LiteralPath 'plugins/noctave-guitar/README.md' -Destination 'dist/Noctave Guitar.md' -Force
     Copy-Item -LiteralPath 'plugins/noctave-bass/README.md' -Destination 'dist/Noctave Bass.md' -Force
+    Copy-Item -LiteralPath 'plugins/noctave-ambient-keys/README.md' -Destination 'dist/Noctave Ambient Keys.md' -Force
     Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open Noctave Lab.cmd' -Force
     if (Test-Path -LiteralPath 'dist\Open DAW.cmd' -PathType Leaf) {
         Copy-Item -LiteralPath 'scripts\launch.cmd' -Destination 'dist\Open DAW.cmd' -Force

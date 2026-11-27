@@ -21,7 +21,7 @@ use windows_sys::Win32::{
         GetModuleHandleExW,
     },
     UI::{
-        Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODS_COMBOBOXEDIT, ODS_SELECTED},
+        Controls::{DRAWITEMSTRUCT, EM_SETCUEBANNER, EM_SETSEL, ODS_COMBOBOXEDIT, ODS_SELECTED},
         Input::KeyboardAndMouse::{GetFocus, VK_ESCAPE, VK_RETURN},
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -32,6 +32,9 @@ const WIDTH: i32 = 784;
 const HEIGHT: i32 = 514;
 const PRESET_LIST: i32 = 10;
 const FAVORITES_FILTER: i32 = 11;
+const PRESET_SEARCH: i32 = 12;
+const PRESET_CATEGORY: i32 = 13;
+const SHOW_PRESET_SEARCH: bool = PRESETS.len() >= 50;
 const FIRST_PARAM: i32 = 1000;
 const COMMIT: u32 = WM_APP + 1;
 const CANCEL_EDIT: u32 = WM_APP + 2;
@@ -187,6 +190,36 @@ impl Window {
             rect(30, 115, 158, 23),
         );
         SetWindowTextW(filter, wide("Favorites only").as_ptr());
+        let list_bounds = if SHOW_PRESET_SEARCH {
+            let search = self.child(
+                "EDIT",
+                PRESET_SEARCH,
+                WS_BORDER | ES_AUTOHSCROLL as u32,
+                rect(29, 143, 195, 26),
+            );
+            SendMessageW(
+                search,
+                EM_SETCUEBANNER,
+                0,
+                wide("Search presets").as_ptr() as isize,
+            );
+            let category = self.child(
+                "COMBOBOX",
+                PRESET_CATEGORY,
+                CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
+                rect(29, 174, 195, 207),
+            );
+            let mut categories: Vec<_> = PRESETS.iter().map(|preset| preset.category).collect();
+            categories.sort_unstable();
+            categories.dedup();
+            for label in std::iter::once("All categories").chain(categories) {
+                SendMessageW(category, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
+            }
+            SendMessageW(category, CB_SETCURSEL, 0, 0);
+            rect(29, 208, 195, 274)
+        } else {
+            rect(29, 144, 195, 338)
+        };
         let list = self.child(
             "LISTBOX",
             PRESET_LIST,
@@ -196,7 +229,7 @@ impl Window {
                 | LBS_HASSTRINGS as u32
                 | LBS_NOTIFY as u32
                 | LBS_NOINTEGRALHEIGHT as u32,
-            rect(29, 144, 195, 338),
+            list_bounds,
         );
         SendMessageW(list, LB_SETITEMHEIGHT, 0, 23);
         SetWindowSubclass(list, Some(favorites::preset_list), 1, 0);
@@ -219,6 +252,9 @@ impl Window {
                     (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32 | WS_VSCROLL,
                     rect(field.x, field.y + 19, field.width, 215),
                 );
+                if SHOW_PRESET_SEARCH {
+                    SendMessageW(hwnd, CB_SETDROPPEDWIDTH, field.width.max(165) as usize, 0);
+                }
                 for choice in choices {
                     SendMessageW(hwnd, CB_ADDSTRING, 0, wide(choice).as_ptr() as isize);
                 }
@@ -234,10 +270,33 @@ impl Window {
         let hwnd = self.hwnd.get();
         let list = GetDlgItem(hwnd, PRESET_LIST);
         let checked = SendMessageW(GetDlgItem(hwnd, FAVORITES_FILTER), BM_GETCHECK, 0, 0) != 0;
+        let (query, category) = if SHOW_PRESET_SEARCH {
+            let text = |id| {
+                let mut buf = [0; 128];
+                let count =
+                    GetWindowTextW(GetDlgItem(hwnd, id), buf.as_mut_ptr(), buf.len() as i32);
+                String::from_utf16_lossy(&buf[..count.max(0) as usize])
+            };
+            let combo = GetDlgItem(hwnd, PRESET_CATEGORY);
+            let category =
+                (SendMessageW(combo, CB_GETCURSEL, 0, 0) > 0).then(|| text(PRESET_CATEGORY));
+            (text(PRESET_SEARCH).trim().to_lowercase(), category)
+        } else {
+            (String::new(), None)
+        };
         let filtered: Vec<_> = {
             let favorites = self.favorites.borrow();
             (0..PRESETS.len())
                 .filter(|&index| !checked || favorites.contains(index))
+                .filter(|&index| {
+                    let preset = &PRESETS[index];
+                    category
+                        .as_deref()
+                        .is_none_or(|filter| preset.category == filter)
+                        && (query.is_empty()
+                            || preset.name.to_lowercase().contains(&query)
+                            || preset.category.to_lowercase().contains(&query))
+                })
                 .collect()
         };
         let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0).max(0) as usize;
@@ -553,7 +612,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_COMMAND => {
             let id = (wp & 0xffff) as i32;
             let notification = (wp >> 16) as u32;
-            if id == FAVORITES_FILTER && notification == BN_CLICKED {
+            if (id == FAVORITES_FILTER && notification == BN_CLICKED)
+                || (id == PRESET_SEARCH && notification == EN_CHANGE)
+                || (id == PRESET_CATEGORY && notification == CBN_SELCHANGE)
+            {
                 window.filter_presets();
             } else if id == PRESET_LIST && notification == LBN_SELCHANGE {
                 let row = SendMessageW(lp as HWND, LB_GETCURSEL, 0, 0);

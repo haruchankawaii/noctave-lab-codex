@@ -106,6 +106,7 @@ const BUNDLED_INSTRUMENTS: &[(&str, Option<&str>)] = &[
     ("Noctave Piano", Some("Concert Grand.pcm")),
     ("Noctave Guitar", Some("Electric Guitar.pcm")),
     ("Noctave Bass", Some("Electric Bass.pcm")),
+    ("Noctave Ambient Keys", Some("Ambient Keys.pcm")),
 ];
 
 pub fn is_bundled_instrument(name: &str) -> bool {
