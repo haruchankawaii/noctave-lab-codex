@@ -99,7 +99,7 @@ pub fn show(
                         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
 
-                            let assist_resp = theme::primary_button(ui, "Mix assistant ▾", 30.0);
+                            let assist_resp = theme::primary_button(ui, "Mix assistant", 30.0);
                             if theme::active_pill_button(ui, "Mono", ui_state.monitor_mono, 28.0)
                                 .on_hover_text("Listen to the master output in mono")
                                 .clicked()
