@@ -23,24 +23,6 @@ pub fn show(
     theme::main_card_frame()
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
-            // ── 1. Top Mixing Header Bar (46px) ──
-            let w = ui.available_width();
-            let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(w, 46.0), Sense::hover());
-            ui.painter().rect_filled(
-                hdr_rect,
-                CornerRadius {
-                    nw: 12,
-                    ne: 12,
-                    sw: 0,
-                    se: 0,
-                },
-                SURFACE_WHITE,
-            );
-            ui.painter().line_segment(
-                [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
-            );
-
             let track_count = ui_state
                 .project
                 .tracks
@@ -50,11 +32,14 @@ pub fn show(
             let bus_count = ui_state.project.routing.buses.len();
             let total_channels = track_count + bus_count + 1;
 
-            ui.scope_builder(
-                egui::UiBuilder::new().max_rect(hdr_rect.shrink2(Vec2::new(14.0, 8.0))),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.set_height(30.0);
+            egui::Frame::NONE
+                .fill(SURFACE_WHITE)
+                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .corner_radius(CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 })
+                .inner_margin(Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
 
                         ui.label(theme::text_bold("Mixing", 14.5, TEXT_PRIMARY));
@@ -96,7 +81,10 @@ pub fn show(
                                 });
                             });
 
-                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(ui.available_size_before_wrap().x.max(221.0), 30.0),
+                            egui::Layout::right_to_left(Align::Center),
+                            |ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
 
                             let assist_resp = theme::primary_button(ui, "Mix assistant", 30.0);
@@ -139,8 +127,7 @@ pub fn show(
                             }
                         });
                     });
-                },
-            );
+                });
 
             // ── 2. Channel Strips Horizontal Scroll Area ──
             let pad = 12.0;

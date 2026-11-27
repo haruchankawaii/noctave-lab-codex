@@ -21,8 +21,11 @@ pub fn show(
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
+    let extra_status_width = if audio.count_in_beats_remaining > 0.0 { 90.0 } else { 0.0 }
+        + if audio.low_latency_recording_active { 86.0 } else { 0.0 };
+    let compact = ctx.content_rect().width() < 1_265.0 + extra_status_width;
     egui::TopBottomPanel::top("top_bar")
-        .exact_height(56.0)
+        .exact_height(if compact { 86.0 } else { 56.0 })
         .frame(
             egui::Frame::NONE
                 .fill(SURFACE_WHITE)
@@ -31,14 +34,11 @@ pub fn show(
         )
         .show(ctx, |ui| {
             let full = ui.available_rect_before_wrap();
-            let avail_mid = full.width();
-            let centered_rect = Rect::from_min_max(
-                Pos2::new(full.left(), (full.center().y - 17.0).max(full.top())),
-                Pos2::new(full.right(), (full.center().y + 17.0).min(full.bottom())),
-            );
-            ui.scope_builder(
+            let row_top = if compact { full.top() + 6.0 } else { full.center().y - 17.0 };
+            let transport_rect = Rect::from_min_size(Pos2::new(full.left(), row_top), Vec2::new(full.width(), 34.0));
+            let transport = ui.scope_builder(
                 egui::UiBuilder::new()
-                    .max_rect(centered_rect)
+                    .max_rect(transport_rect)
                     .layout(egui::Layout::left_to_right(Align::Center)),
                 |ui| {
                     ui.set_height(34.0);
@@ -211,7 +211,6 @@ pub fn show(
                     ui.add_space(4.0);
 
                     // ── CENTER: Uniform Transport Controls (Play/Pause, Stop, Record) + Readout Pills ──
-                    let show_full_transport = avail_mid > 760.0;
 
                 // Circular Play / Pause (32x32 vector)
                 let (play_rect, play_resp) =
@@ -363,10 +362,8 @@ pub fn show(
                 }
 
                 // Playhead | BPM | Time Signature | Key Signature Pills (matching header style)
-                if show_full_transport {
-                    ui.add_space(2.0);
-                    draw_transport_pills(ui_state, ui, audio, actions);
-                }
+                ui.add_space(2.0);
+                draw_transport_pills(ui_state, ui, audio, actions);
 
                 if audio.count_in_beats_remaining > 0.0 {
                     let (ci_r, _) = ui.allocate_exact_size(Vec2::new(82.0, 24.0), Sense::hover());
@@ -514,9 +511,18 @@ pub fn show(
                     actions.push(UiAction::Panic);
                 }
 
-                // ── RIGHT CLUSTER: Export | Settings | Help | Layout Toggles | Undo/Redo | AI Tools | CPU/RAM ──
-                let avail_right_w = (full.right() - ui.min_rect().right()).max(0.0);
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            });
+            let tools_rect = if compact {
+                transport_rect.translate(Vec2::new(0.0, 38.0))
+            } else {
+                Rect::from_min_max(
+                    Pos2::new(transport.response.rect.right(), transport_rect.top()),
+                    transport_rect.right_bottom(),
+                )
+            };
+            ui.scope_builder(egui::UiBuilder::new().max_rect(tools_rect)
+                .layout(egui::Layout::right_to_left(Align::Center)), |ui| {
+                    ui.set_height(34.0);
                     ui.spacing_mut().item_spacing.x = 5.0;
 
                     // Sky Blue Export Button
@@ -766,7 +772,7 @@ pub fn show(
                     });
 
                     // CPU / RAM Status Pill (strict 30px height, shown when space allows without overlap)
-                    if full.width() > 960.0 && avail_right_w > 495.0 {
+                    if tools_rect.width() > 495.0 {
                         let cpu_str = audio
                             .performance
                             .cpu_percent
@@ -808,7 +814,6 @@ pub fn show(
                             ui_state.open_cache();
                         }
                     }
-                });
             });
         });
 }

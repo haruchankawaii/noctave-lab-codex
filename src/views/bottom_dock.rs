@@ -152,11 +152,21 @@ pub fn show(
                     ui.set_min_height(body_h);
                     match ui_state.bottom_tab {
                         BottomTab::Clip => show_clip_tab(ui_state, ui, audio, actions),
-                        BottomTab::Instrumen => show_instrument_tab(ui_state, ui, audio, actions),
+                        BottomTab::Instrumen => {
+                            egui::ScrollArea::vertical().id_salt("dock_instrument_body")
+                                .auto_shrink([false, false]).show(ui, |ui| {
+                                    show_instrument_tab(ui_state, ui, audio, actions);
+                                });
+                        }
                         BottomTab::Efek => show_effect_tab(ui_state, ui, audio, actions),
                         BottomTab::Harmony => show_harmony_tab(ui_state, ui, audio, actions),
                         BottomTab::Bass => show_bass_tab(ui_state, ui, audio, actions),
-                        BottomTab::Song => show_song_tab(ui_state, ui, audio, actions),
+                        BottomTab::Song => {
+                            egui::ScrollArea::vertical().id_salt("dock_song_body")
+                                .auto_shrink([false, false]).show(ui, |ui| {
+                                    show_song_tab(ui_state, ui, audio, actions);
+                                });
+                        }
                         BottomTab::Rhythm => show_rhythm_tab(ui_state, ui, audio, actions),
                     }
                 });
@@ -2345,7 +2355,7 @@ fn show_synth_editor(
     mut settings: SynthSettings,
 ) {
     let mut changed = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} Noctave Synth — {}", phosphor::regular::PIANO_KEYS, track.name),
             13.0,
@@ -2381,17 +2391,17 @@ fn show_synth_editor(
     });
 
     ui.add_space(8.0);
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        ui.columns(3, |cols| {
+    responsive_sections(ui, 3, 230.0, |index, ui| match index {
             // Column 1: OSC 1 & OSC 2
-            theme::inner_card_frame().show(&mut cols[0], |ui| {
+        0 => {
+            theme::inner_card_frame().show(ui, |ui| {
                 ui.label(theme::text_bold("OSCILLATORS", 11.5, ACCENT_BLUE));
                 ui.add_space(4.0);
                 for (lbl, osc, salt) in [
                     ("OSC 1", &mut settings.osc1, "o1"),
                     ("OSC 2", &mut settings.osc2, "o2"),
                 ] {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(theme::text_semibold(lbl, 11.5, theme::TEXT_PRIMARY));
                         egui::ComboBox::from_id_salt(("synth_wf", track.id, salt))
                             .width(86.0)
@@ -2405,7 +2415,7 @@ fn show_synth_editor(
                                 }
                             });
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         changed |= widgets::knob_f32(
                             ui,
                             ui.id().with(("lvl", salt)),
@@ -2433,12 +2443,14 @@ fn show_synth_editor(
                     });
                 }
             });
+        }
 
             // Column 2: FILTER & AMP ENV
-            theme::inner_card_frame().show(&mut cols[1], |ui| {
+        1 => {
+            theme::inner_card_frame().show(ui, |ui| {
                 ui.label(theme::text_bold("FILTER & ENVELOPE", 11.5, ACCENT_PURPLE));
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     changed |= widgets::knob_log_hz(
                         ui,
                         ui.id().with("synth_cut"),
@@ -2476,7 +2488,7 @@ fn show_synth_editor(
                     );
                 });
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     changed |= widgets::knob_f32(
                         ui,
                         ui.id().with("amp_a"),
@@ -2527,12 +2539,14 @@ fn show_synth_editor(
                     );
                 });
             });
+        }
 
             // Column 3: OUTPUT & SUB
-            theme::inner_card_frame().show(&mut cols[2], |ui| {
+        2 => {
+            theme::inner_card_frame().show(ui, |ui| {
                 ui.label(theme::text_bold("SUB & OUTPUT", 11.5, ACCENT_GREEN));
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     changed |= widgets::knob_f32(
                         ui,
                         ui.id().with("synth_sub"),
@@ -2583,7 +2597,8 @@ fn show_synth_editor(
                     );
                 });
             });
-        });
+        }
+        _ => unreachable!(),
     });
 
     if changed {
@@ -2610,7 +2625,7 @@ fn show_drums_editor(
     mut settings: crate::drums::DrumSettings,
 ) {
     let mut changed = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} Noctave Drums — {}", phosphor::regular::METRONOME, track.name),
             13.0,
@@ -2647,15 +2662,13 @@ fn show_drums_editor(
         .selected_drum_piece
         .min(DrumPiece::ALL.len().saturating_sub(1));
 
-    ui.columns(2, |cols| {
+    responsive_sections(ui, 2, 252.0, |index, ui| match index {
         // Left: 12-Piece Pad Bank
-        theme::inner_card_frame().show(&mut cols[0], |ui| {
+        0 => {
+        theme::inner_card_frame().show(ui, |ui| {
             ui.label(theme::text_bold("KIT PADS (Click to audition)", 11.5, ACCENT_AMBER));
             ui.add_space(4.0);
-            egui::Grid::new("drum_pad_grid")
-                .num_columns(4)
-                .spacing([6.0, 6.0])
-                .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
                     for (idx, piece) in DrumPiece::ALL.iter().enumerate() {
                         let active = idx == sel_idx;
                         if theme::active_pill_button(ui, piece.name(), active, 28.0).clicked() {
@@ -2666,15 +2679,14 @@ fn show_drums_editor(
                                 velocity: ui_state.drum_audition_velocity,
                             });
                         }
-                        if (idx + 1) % 4 == 0 {
-                            ui.end_row();
-                        }
                     }
                 });
         });
+        }
 
         // Right: Selected Piece + Global Room Controls
-        theme::inner_card_frame().show(&mut cols[1], |ui| {
+        1 => {
+        theme::inner_card_frame().show(ui, |ui| {
             let piece_def = DrumPiece::ALL[sel_idx];
             ui.label(theme::text_bold(
                 format!("{} — PAD & ROOM DETAILS", piece_def.name()),
@@ -2683,7 +2695,7 @@ fn show_drums_editor(
             ));
             ui.add_space(4.0);
             let p = &mut settings.pieces[sel_idx];
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 changed |= widgets::knob_f32(
                     ui,
                     ui.id().with(("dtune", sel_idx)),
@@ -2746,7 +2758,7 @@ fn show_drums_editor(
                 );
             });
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 changed |= widgets::knob_f32(
                     ui,
                     ui.id().with("d_room_mix"),
@@ -2797,6 +2809,8 @@ fn show_drums_editor(
                 );
             });
         });
+        }
+        _ => unreachable!(),
     });
 
     if changed {
@@ -2833,7 +2847,7 @@ fn show_vst_instrument_editor(
         && track.render_cache.is_some()
         && ui_state.frozen_clips_for_track(track).is_some_and(|clips| !clips.is_empty());
     if frozen {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(theme::text_bold(format!("{plugin_name} · Frozen"), 13.0, theme::TEXT_PRIMARY));
             if theme::primary_button(ui, "Unfreeze Track", 28.0).clicked() {
                 actions.push(UiAction::UnfreezeTrack { track: track.id });
@@ -2843,7 +2857,7 @@ fn show_vst_instrument_editor(
         return;
     }
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} {} — {}", phosphor::regular::SLIDERS, plugin_name, track.name),
             13.0,
@@ -2882,14 +2896,12 @@ fn show_vst_instrument_editor(
             });
         }
 
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            ui.checkbox(&mut ui_state.show_all_vst_params, "All Parameters");
-            ui.add_sized(
-                Vec2::new(150.0, 26.0),
-                egui::TextEdit::singleline(&mut ui_state.param_search)
-                    .hint_text("Search parameters..."),
-            );
-        });
+        ui.add_sized(
+            Vec2::new(150.0, 26.0),
+            egui::TextEdit::singleline(&mut ui_state.param_search)
+                .hint_text("Search parameters..."),
+        );
+        ui.checkbox(&mut ui_state.show_all_vst_params, "All Parameters");
     });
 
     ui.add_space(6.0);
@@ -2905,7 +2917,7 @@ fn show_vst_instrument_editor(
             for port in &audio.instrument_outputs {
                 let source = crate::routing::InstrumentOutput { track: track.id, index: port.index };
                 let connected = buses.iter().find(|bus| bus.instrument_input == Some(source));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let channels = if port.channels == 1 { "Mono" } else { "Stereo" };
                     ui.label(format!("{} · {channels}", port.name));
                     egui::ComboBox::from_id_salt((track.id, port.index))
@@ -2955,13 +2967,14 @@ fn show_vst_instrument_editor(
             theme::TEXT_MUTED,
         ));
     } else {
-        let col_w = ((ui.available_width() - 24.0) / 4.0).max(160.0);
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Grid::new("vst_inst_params_grid")
-                .num_columns(4)
-                .spacing([8.0, 8.0])
-                .show(ui, |ui| {
-                    for (i, param) in filtered.iter().enumerate() {
+        let gap = 8.0;
+        let width = ui.available_width();
+        let columns = card_columns(width, 157.0, gap, 4);
+        let col_w = (width - (columns - 1) as f32 * gap) / columns as f32;
+        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+        for row in filtered.chunks(columns) {
+            ui.horizontal(|ui| {
+                    for param in row {
                         let (new_val, _) = widgets::draw_interactive_param_card(
                             ui,
                             ui.id().with(("vst_p", param.id)),
@@ -2981,11 +2994,31 @@ fn show_vst_instrument_editor(
                                 value: f64::from(v),
                             });
                         }
-                        if (i + 1) % 4 == 0 {
-                            ui.end_row();
-                        }
                     }
-                });
+            });
+        }
+    }
+}
+
+fn card_columns(width: f32, minimum: f32, gap: f32, maximum: usize) -> usize {
+    (((width + gap) / (minimum + gap)).floor() as usize).clamp(1, maximum)
+}
+
+// Keep controls together within a section, and give each section a full row
+// when two cards cannot fit beside each other.
+fn responsive_sections(
+    ui: &mut egui::Ui,
+    sections: usize,
+    min_width: f32,
+    mut draw: impl FnMut(usize, &mut egui::Ui),
+) {
+    let columns = card_columns(ui.available_width(), min_width, ui.spacing().item_spacing.x, sections);
+    for row in (0..sections).step_by(columns) {
+        let count = columns.min(sections - row);
+        ui.columns(count, |cells| {
+            for (column, cell) in cells.iter_mut().enumerate() {
+                draw(row + column, cell);
+            }
         });
     }
 }
@@ -5864,7 +5897,7 @@ fn show_song_tab(
     _audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(theme::text_bold(
             format!("{} Song Structure & Accompaniment", phosphor::regular::LIST),
             13.0,
@@ -5930,7 +5963,7 @@ fn show_song_tab(
 
     ui.columns(2, |cols| {
         // Left: Sections list
-        egui::ScrollArea::vertical().show(&mut cols[0], |ui| {
+        egui::ScrollArea::vertical().max_height(172.0).show(&mut cols[0], |ui| {
             for sec in &ui_state.project.sections {
                 let active = Some(sec.id) == ui_state.selected_section;
                 let lbl = format!(
@@ -5952,14 +5985,14 @@ fn show_song_tab(
                 let mut sec = ui_state.project.sections[idx].clone();
                 let mut changed = false;
                 theme::inner_card_frame().show(&mut cols[1], |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(theme::text_semibold("Name:", 11.5, theme::TEXT_MUTED));
                         changed |= ui
                             .add_sized(Vec2::new(140.0, 24.0), egui::TextEdit::singleline(&mut sec.name))
                             .changed();
                         changed |= ui.checkbox(&mut sec.locked, "Lock").changed();
                     });
-                    ui.add_enabled_ui(!ui_state.project.sections[idx].locked, |ui| ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!ui_state.project.sections[idx].locked, |ui| ui.horizontal_wrapped(|ui| {
                         ui.label(theme::text_semibold("Start:", 11.5, theme::TEXT_MUTED));
                         changed |= ui
                             .add(egui::DragValue::new(&mut sec.start_beat).speed(1.0).range(0.0..=512.0))
@@ -5969,7 +6002,7 @@ fn show_song_tab(
                             .add(egui::DragValue::new(&mut sec.length_beats).speed(1.0).range(4.0..=256.0))
                             .changed();
                     }));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(theme::text_semibold("Energy:", 11.5, theme::TEXT_MUTED));
                         changed |= ui
                             .add(egui::Slider::new(&mut sec.design.energy, 0.0..=1.0).max_decimals(2))
@@ -6011,10 +6044,7 @@ fn show_song_tab(
                         }
                     });
                     ui.add_space(4.0);
-                    egui::Grid::new(("sec_design_sliders", sec_id))
-                        .num_columns(4)
-                        .spacing([8.0, 4.0])
-                        .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                             ui.label(theme::text_semibold("Tension:", 10.5, theme::TEXT_MUTED));
                             changed |= ui
                                 .add(egui::Slider::new(&mut sec.design.tension, 0.0..=1.0).max_decimals(2))

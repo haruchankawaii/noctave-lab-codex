@@ -183,14 +183,12 @@ pub fn draw_interactive_param_card(
     }
     if !read_only {
         let mut normalized = display_progress;
-        ui.push_id(id, |ui| {
-            if numeric_pill(ui, entry, &mut normalized, 0.0..=1.0, |v| format!("{:.2}%", v * 100.0))
-                .on_hover_text("Type a value from 0 to 100% of the plug-in parameter's range")
-                .changed()
-            {
-                updated = Some(normalized);
-            }
-        });
+        if numeric_pill(ui, id, entry, &mut normalized, 0.0..=1.0, |v| format!("{:.2}%", v * 100.0))
+            .on_hover_text("Type a value from 0 to 100% of the plug-in parameter's range")
+            .changed()
+        {
+            updated = Some(normalized);
+        }
     }
     if steps > 0 {
         updated = updated.map(|value| (value * steps as f32).round() / steps as f32);
@@ -228,35 +226,37 @@ fn parse_knob_value(text: &str, display: &str) -> Option<f64> {
 
 fn numeric_pill(
     ui: &mut Ui,
+    id: Id,
     rect: Rect,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
     format: impl Fn(f32) -> String,
 ) -> Response {
     let display = format(*value);
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = Vec2::new(3.0, 2.0);
-        ui.spacing_mut().interact_size = rect.size();
-        ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, theme::font_mono(10.0));
-        ui.put(rect, egui::DragValue::new(value)
-            .range(range.clone())
-            .clamp_existing_to_range(false)
-            .speed(f64::from(*range.end() - *range.start()) / 300.0)
-            .update_while_editing(false)
-            .custom_formatter(|value, _| {
-                let label = format(value as f32);
-                if parse_knob_value(&label, &label).is_some_and(|shown| (shown - value).abs() < 1e-6) {
-                    return label;
-                }
-                let split = label.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').len();
-                let (number, unit) = label.split_at(split);
-                let (number, unit) = number.strip_suffix(":1").map_or((number, unit), |n| (n, ":1"));
-                let value = if unit == "%" { value * 100.0 } else { value };
-                let value = if number.starts_with('+') { format!("{value:+.3}") } else { format!("{value:.3}") };
-                format!("{}{unit}", value.trim_end_matches('0').trim_end_matches('.'))
-            })
-            .custom_parser(|text| parse_knob_value(text, &display)))
-    }).inner
+    // The enclosing card or knob has already reserved this rectangle.
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect)
+        .layout(egui::Layout::left_to_right(egui::Align::Center)));
+    ui.spacing_mut().button_padding = Vec2::new(3.0, 2.0);
+    ui.spacing_mut().interact_size = rect.size();
+    ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, theme::font_mono(10.0));
+    ui.put(rect, egui::DragValue::new(value)
+        .range(range.clone())
+        .clamp_existing_to_range(false)
+        .speed(f64::from(*range.end() - *range.start()) / 300.0)
+        .update_while_editing(false)
+        .custom_formatter(|value, _| {
+            let label = format(value as f32);
+            if parse_knob_value(&label, &label).is_some_and(|shown| (shown - value).abs() < 1e-6) {
+                return label;
+            }
+            let split = label.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').len();
+            let (number, unit) = label.split_at(split);
+            let (number, unit) = number.strip_suffix(":1").map_or((number, unit), |n| (n, ":1"));
+            let value = if unit == "%" { value * 100.0 } else { value };
+            let value = if number.starts_with('+') { format!("{value:+.3}") } else { format!("{value:.3}") };
+            format!("{}{unit}", value.trim_end_matches('0').trim_end_matches('.'))
+        })
+        .custom_parser(|text| parse_knob_value(text, &display)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -379,8 +379,8 @@ pub fn knob_f32(
     if let Some(n) = changed_norm {
         *value = min + (max - min) * n;
     }
-    ui.push_id(id, |ui| numeric_pill(ui, pill, value, min..=max, fmt)
-        .on_hover_text(format!("Click to type {label}")));
+    numeric_pill(ui, id, pill, value, min..=max, fmt)
+        .on_hover_text(format!("Click to type {label}"));
     before != *value
 }
 
@@ -407,10 +407,8 @@ pub fn knob_log_hz(
     if let Some(n) = changed_norm {
         *freq = (log_min + (log_max - log_min) * n).exp();
     }
-    ui.push_id(id, |ui| {
-        numeric_pill(ui, pill, freq, min_hz..=max_hz, |v| format!("{v:.1} Hz"))
-            .on_hover_text(format!("Click to type {label} in Hz. kHz also accepted."))
-    });
+    numeric_pill(ui, id, pill, freq, min_hz..=max_hz, |v| format!("{v:.1} Hz"))
+        .on_hover_text(format!("Click to type {label} in Hz. kHz also accepted."));
     before != *freq
 }
 

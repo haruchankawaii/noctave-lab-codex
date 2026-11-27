@@ -96,27 +96,14 @@ pub fn show(
     theme::main_card_frame()
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
-            // ── 1. Top Arrange Toolbar (34px, clean segmented controls) ──
-            let card_w = ui.available_width();
-            let (tb_rect, _) = ui.allocate_exact_size(Vec2::new(card_w, 38.0), Sense::hover());
-            ui.painter().rect_filled(
-                tb_rect,
-                CornerRadius {
-                    nw: 12,
-                    ne: 12,
-                    sw: 0,
-                    se: 0,
-                },
-                SURFACE_SUBTLE,
-            );
-            ui.painter().line_segment(
-                [tb_rect.left_bottom(), tb_rect.right_bottom()],
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
-            );
-
-            ui.scope_builder(egui::UiBuilder::new().max_rect(tb_rect.shrink2(Vec2::new(10.0, 5.0))), |ui| {
-                ui.horizontal(|ui| {
-                    ui.set_height(28.0);
+            egui::Frame::NONE
+                .fill(SURFACE_SUBTLE)
+                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .corner_radius(CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 })
+                .inner_margin(Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
                     // Pointer / Pencil segmented switcher
@@ -233,7 +220,10 @@ pub fn show(
                     }
 
                     // Right cluster: Zoom & Snap
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(ui.available_size_before_wrap().x.max(154.0), 26.0),
+                        egui::Layout::right_to_left(Align::Center),
+                        |ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         let snap_lbl = format!("{} {}", icons::MAGNET, snap_name(ui_state.snap_beats));
                         if toolbar_pill(ui, &snap_lbl, ui_state.snap_enabled)
@@ -324,7 +314,7 @@ pub fn show(
                 .data(|d| d.get_temp::<f32>(vscroll_store_id).unwrap_or(0.0))
                 .clamp(0.0, max_vscroll);
 
-            let grid_w = ui.available_width().max(header_w + 240.0);
+            let grid_w = ui.available_width();
             let vscroll_w = if max_vscroll > 0.0 { 9.0_f32 } else { 0.0_f32 };
             let grid_h = ruler_h + sec_h + harm_h + tempo_h + tracks_view_h;
             let (full_grid_rect, _) =

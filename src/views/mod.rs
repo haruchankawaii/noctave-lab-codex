@@ -24,14 +24,25 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
     // 1. Top transport & header bar (54px)
     top_bar::show(ui_state, ctx, audio, &mut actions);
 
-    // 2. Left library browser (220px)
+    let sidebar_min = [if ui_state.show_library { 150.0 } else { 0.0 },
+        if ui_state.show_inspector { 180.0 } else { 0.0 }];
+    let preferred = [
+        if ui_state.show_library { library::preferred_width(ctx) } else { 0.0 },
+        if ui_state.show_inspector { inspector::preferred_width(ctx) } else { 0.0 },
+    ];
+    let minimum = sidebar_min.iter().sum::<f32>();
+    let extra = preferred.iter().sum::<f32>() - minimum;
+    let scale = ((ctx.content_rect().width() - 540.0 - minimum) / extra.max(1.0)).clamp(0.0, 1.0);
+    let panel_width = |index: usize| sidebar_min[index] + (preferred[index] - sidebar_min[index]) * scale;
+
+    // 2. Left library browser
     if ui_state.show_library {
-        library::show(ui_state, ctx, audio, &mut actions);
+        library::show(ui_state, ctx, audio, &mut actions, panel_width(0));
     }
 
     // 3. Right track / channel inspector (248px)
     if ui_state.show_inspector {
-        inspector::show(ui_state, ctx, audio, &mut actions);
+        inspector::show(ui_state, ctx, audio, &mut actions, panel_width(1));
     }
 
     // 4. Center workspace: stacked rounded cards (Arrange/Mixing card + Bottom Dock card)
@@ -49,7 +60,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(theme::text_semibold(
                                 "Audio Engine:",
                                 11.5,
@@ -77,7 +88,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(theme::text_semibold(
                                 &ui_state.status_toast,
                                 11.5,
@@ -102,7 +113,14 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
 
             if ui_state.show_bottom_dock {
                 let avail_h = full_rect.height().max(260.0);
-                let min_top_h = 190.0_f32.min((avail_h * 0.45).max(110.0));
+                let minimum_workspace = if ui_state.workspace == WorkspaceTab::Mixing {
+                    190.0_f32
+                } else {
+                    let tempo = if ui_state.show_tempo_lane { 34.0 } else { 0.0 };
+                    let toolbar_row = if full_rect.width() < 800.0 { 36.0 } else { 0.0 };
+                    176.0 + tempo + toolbar_row
+                };
+                let min_top_h = minimum_workspace.min((avail_h - splitter_h - 140.0).max(110.0));
                 let max_dock_h = (avail_h - splitter_h - min_top_h).max(120.0);
                 let min_dock_h = 140.0_f32.min(max_dock_h);
                 let mut dock_h = ui

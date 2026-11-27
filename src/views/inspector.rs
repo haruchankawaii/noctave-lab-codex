@@ -14,17 +14,19 @@ use eframe::egui::{
 };
 use uuid::Uuid;
 
+pub(super) fn preferred_width(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::new("inspector_panel_width")))
+        .unwrap_or(252.0).clamp(180.0, 450.0)
+}
+
 pub fn show(
     ui_state: &mut DawUi,
     ctx: &egui::Context,
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
+    panel_w: f32,
 ) {
     let width_id = egui::Id::new("inspector_panel_width");
-    let mut panel_w = ctx
-        .data(|d| d.get_temp::<f32>(width_id))
-        .unwrap_or(252.0)
-        .clamp(180.0, 450.0);
 
     let panel_resp = egui::SidePanel::right("inspector_panel")
         .exact_width(panel_w)
@@ -159,7 +161,7 @@ pub fn show(
             }
             if hresp.dragged()
                 && let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
-                    panel_w = (panel_rect.right() - pos.x).clamp(180.0, 450.0);
+                    let panel_w = (panel_rect.right() - pos.x).clamp(180.0, 450.0);
                     ctx.data_mut(|d| d.insert_temp(width_id, panel_w));
                     ctx.request_repaint();
                 }

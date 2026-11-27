@@ -14,17 +14,19 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 
+pub(super) fn preferred_width(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::new("library_panel_width")))
+        .unwrap_or(224.0).clamp(150.0, 420.0)
+}
+
 pub fn show(
     ui_state: &mut DawUi,
     ctx: &egui::Context,
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
+    panel_w: f32,
 ) {
     let width_id = egui::Id::new("library_panel_width");
-    let mut panel_w = ctx
-        .data(|d| d.get_temp::<f32>(width_id))
-        .unwrap_or(224.0)
-        .clamp(150.0, 420.0);
 
     let panel_resp = egui::SidePanel::left("library_panel")
         .exact_width(panel_w)
@@ -568,7 +570,7 @@ pub fn show(
             }
             if hresp.dragged()
                 && let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
-                    panel_w = (pos.x - panel_rect.left()).clamp(150.0, 420.0);
+                    let panel_w = (pos.x - panel_rect.left()).clamp(150.0, 420.0);
                     ctx.data_mut(|d| d.insert_temp(width_id, panel_w));
                     ctx.request_repaint();
                 }
