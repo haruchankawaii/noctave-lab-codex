@@ -83,6 +83,10 @@ pub fn draw_interactive_param_card(
         Pos2::new(rect.right() - 22.0, rect.top() + 3.0),
         Vec2::new(18.0, 18.0),
     );
+    let bar_rect = Rect::from_min_max(
+        Pos2::new(rect.left() + 10.0, rect.bottom() - 10.0),
+        Pos2::new(rect.right() - 10.0, rect.bottom() - 6.0),
+    );
     let mut reset_clicked = false;
     if !read_only {
         if resp.clicked()
@@ -102,9 +106,21 @@ pub fn draw_interactive_param_card(
                 1.0
             };
             let delta_norm = (delta.x - delta.y) * 0.0055 * fine;
-            if delta_norm.abs() > 0.0 {
-                updated = Some((progress + delta_norm).clamp(0.0, 1.0));
-            }
+            let drag_id = id.with("unrounded_drag_value");
+            let value = ui.data_mut(|data| {
+                let previous = if resp.drag_started() { progress } else {
+                    data.get_temp(drag_id).unwrap_or(progress)
+                };
+                let value = (previous + delta_norm).clamp(0.0, 1.0);
+                data.insert_temp(drag_id, value);
+                value
+            });
+            updated = Some(value);
+        }
+        let bar = ui.interact(bar_rect.expand2(Vec2::new(0.0, 3.0)), id.with("bar"), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        if (bar.clicked() || bar.dragged()) && let Some(pos) = bar.interact_pointer_pos() {
+            updated = Some(((pos.x - bar_rect.left()) / bar_rect.width()).clamp(0.0, 1.0));
         }
     }
     let p = ui.painter();
@@ -171,10 +187,6 @@ pub fn draw_interactive_param_card(
         TEXT_PRIMARY,
     );
 
-    let bar_rect = Rect::from_min_max(
-        Pos2::new(rect.left() + 10.0, rect.bottom() - 10.0),
-        Pos2::new(rect.right() - 10.0, rect.bottom() - 6.0),
-    );
     p.rect_filled(bar_rect, CornerRadius::same(2), BORDER_SUBTLE);
     if display_progress > 0.01 {
         let fill_w = (bar_rect.width() * display_progress).max(4.0);

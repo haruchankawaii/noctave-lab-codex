@@ -539,6 +539,7 @@ pub enum EngineEvent {
     },
     PluginState {
         track_id: Uuid,
+        reference: crate::model::PluginRef,
         state: Vec<u8>,
     },
     /// Sent only after the worker has built the instrument and can accept MIDI/editor requests.
@@ -6511,6 +6512,7 @@ fn render_worker(
                             reference.parameters.clear();
                             let _ = events.send(EngineEvent::PluginState {
                                 track_id: query.track_id,
+                                reference: query.reference.clone(),
                                 state,
                             });
                         } else {

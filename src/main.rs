@@ -471,6 +471,7 @@ struct App {
     parameters: Vec<UiParameter>,
     instrument_outputs: HashMap<Uuid, Vec<plugins::InstrumentOutputPort>>,
     parameter_track: Option<Uuid>,
+    last_instrument_edit: Option<(Uuid, Uuid, u32, Instant)>,
     effect_controls: effect_app::EffectRuntime,
     jobs: Vec<Receiver<JobResult>>,
     render_cancellations: Vec<Arc<AtomicBool>>,
@@ -741,6 +742,7 @@ impl App {
             parameters: Vec::new(),
             instrument_outputs: HashMap::new(),
             parameter_track: None,
+            last_instrument_edit: None,
             effect_controls: effect_app::EffectRuntime::default(),
             jobs: Vec::new(),
             render_cancellations: Vec::new(),
@@ -1013,6 +1015,42 @@ impl App {
             }
         }
     }
+    fn set_instrument_parameter(&mut self, track: Uuid, id: u32, value: f64) {
+        if !(0.0..=1.0).contains(&value) || self.parameter_track != Some(track) {
+            return;
+        }
+        let Some(index) = self.parameters.iter().position(|p| p.id == id && !p.read_only) else {
+            return;
+        };
+        let Some(track_model) = self.ui.project.find_track(track) else { return };
+        let Some(plugin) = &track_model.plugin else { return };
+        if plugin.parameters.get(&id) == Some(&value) {
+            return;
+        }
+        let factory_program = self.parameters[index].step_count > 0
+            && matches!(self.parameters[index].name.as_str(), "Factory Preset" | "Legacy Factory Preset")
+            && matches!(plugin.name.as_str(), "Noctave Piano" | "Noctave Guitar" | "Noctave Prism");
+        let project = self.ui.project.id;
+        let now = Instant::now();
+        if !self.last_instrument_edit.is_some_and(|(p, t, i, time)| {
+            (p, t, i) == (project, track, id) && now.duration_since(time) < Duration::from_millis(500)
+        }) {
+            self.ui.checkpoint();
+        }
+        let target = self.ui.project.find_track_mut(track).unwrap();
+        let plugin = target.plugin.as_mut().unwrap();
+        if factory_program {
+            plugin.parameters.clear();
+        }
+        plugin.parameters.insert(id, value);
+        target.render_cache = None;
+        self.last_instrument_edit = Some((project, track, id, now));
+        self.parameters[index].value = value;
+        self.parameters[index].pending = self.engine.is_some();
+        self.ui.project_changed();
+        self.sync_needed = true;
+    }
+
     fn sync(&mut self) {
         self.ui.invalidate_freeze_badges();
         // History/imports can still contain a 0.18 rack. Normalize before the
@@ -3565,14 +3603,7 @@ impl App {
                 }
             }
             UiAction::SetParameter { track, id, value } => {
-                if self.parameter_track == Some(track)
-                    && let Some(parameter) = self.parameters.iter_mut().find(|p| p.id == id)
-                {
-                    parameter.value = value.clamp(0.0, 1.0);
-                    parameter.pending = true;
-                }
-                self.sync_needed = true;
-                self.message = format!("Updated instrument parameter on track {track}");
+                self.set_instrument_parameter(track, id, value);
             }
             UiAction::RouteInstrumentOutput { source, bus, name } => {
                 let mut candidate = self.ui.project.clone();
@@ -4416,27 +4447,37 @@ impl App {
                 }
                 EngineEvent::Parameters { track_id, values } => {
                     if self.ui.selected_track == Some(track_id) {
+                        let previous = std::mem::take(&mut self.parameters);
+                        let edits = self.ui.project.find_track(track_id)
+                            .and_then(|track| track.plugin.as_ref()).map(|plugin| &plugin.parameters);
                         self.parameters = values
                             .into_iter()
-                            .map(|p| UiParameter {
+                            .map(|p| {
+                                let pending_value = edits.and_then(|edits| edits.get(&p.id).copied()).filter(|&value| {
+                                    self.parameter_track == Some(track_id) && (p.value - value).abs() > 1e-6
+                                        && previous.iter().any(|old| old.id == p.id && old.pending && old.value == value)
+                                });
+                                UiParameter {
                                 id: p.id,
                                 name: p.name,
-                                value: p.value,
+                                value: pending_value.unwrap_or(p.value),
                                 read_only: p.read_only,
                                 can_automate: p.can_automate,
                                 step_count: p.step_count,
-                                pending: false,
+                                pending: pending_value.is_some(),
                                 default_value: p.default,
                                 display: p.display,
                                 unit: p.unit,
+                                }
                             })
                             .collect();
                         self.parameter_track = Some(track_id);
                     }
                 }
-                EngineEvent::PluginState { track_id, state } => {
+                EngineEvent::PluginState { track_id, reference, state } => {
                     if let Some(track) = self.ui.project.find_track_mut(track_id)
                         && let Some(plugin) = &mut track.plugin
+                        && *plugin == reference
                     {
                         let changed = plugin.state != state || !plugin.parameters.is_empty();
                         plugin.state = state;
@@ -5904,6 +5945,7 @@ mod tests {
             parameters: Vec::new(),
             instrument_outputs: HashMap::new(),
             parameter_track: None,
+            last_instrument_edit: None,
             effect_controls: effect_app::EffectRuntime::default(),
             jobs: Vec::new(),
             render_cancellations: Vec::new(),
@@ -6867,6 +6909,29 @@ mod tests {
         app.ui.project.save(&path).unwrap();
         let restored = Project::load(path).unwrap();
         assert_eq!(restored.find_track(id).unwrap().clips[0].midi_controls, clip.midi_controls);
+    }
+
+    #[test]
+    fn instrument_parameter_edits_are_saved_and_undo_as_one_gesture() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = offline_app(directory.path());
+        let id = app.ui.project.add_track(TrackKind::Midi);
+        app.ui.project.find_track_mut(id).unwrap().plugin = Some(instrument(
+            "CFB7E9244E194DBCAC304C40AA04765A", "Noctave Piano",
+        ));
+        app.parameter_track = Some(id);
+        app.parameters.push(UiParameter {
+            id: 9, name: "Room Mix".into(), value: 0.2, default_value: 0.2, step_count: 0,
+            read_only: false, can_automate: true, pending: false, display: "17%".into(), unit: "%".into(),
+        });
+        app.perform(UiAction::SetParameter { track: id, id: 9, value: 0.5 });
+        app.perform(UiAction::SetParameter { track: id, id: 9, value: 0.6 });
+        let path = directory.path().join("Instrument edits.json");
+        app.ui.project.save(&path).unwrap();
+        let restored = Project::load(path).unwrap();
+        assert_eq!(restored.find_track(id).unwrap().plugin.as_ref().unwrap().parameters[&9], 0.6);
+        assert!(app.ui.undo());
+        assert!(app.ui.project.find_track(id).unwrap().plugin.as_ref().unwrap().parameters.is_empty());
     }
 
     #[test]
