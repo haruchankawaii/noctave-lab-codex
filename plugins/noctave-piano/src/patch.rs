@@ -31,8 +31,12 @@ impl Parameter {
     pub fn parse(self, text: &str) -> Option<f32> {
         let input = text.trim().to_ascii_lowercase();
         let unit = self.unit.to_ascii_lowercase();
-        let input = input.strip_suffix(&unit).unwrap_or(&input).trim();
-        let value = input.replace(',', ".").parse::<f32>().ok()?;
+        let (number, scale) = match input.strip_suffix(&unit) {
+            Some(number) => (number, 1.0),
+            None if unit == "ms" && input.ends_with('s') => (&input[..input.len() - 1], 1_000.0),
+            None => (input.as_str(), 1.0),
+        };
+        let value = number.trim().replace(',', ".").parse::<f32>().ok()? * scale;
         value.is_finite().then(|| self.normalized(value))
     }
 }
@@ -54,7 +58,7 @@ parameters! {
     Tone: "Brightness", "%", -100.0, 100.0, 0;
     Touch: "Touch", "%", -75.0, 75.0, 0;
     Width: "Stereo Width", "%", 0.0, 145.0, 0;
-    Release: "Damper Release", "ms", 35.0, 700.0, 0;
+    Release: "Damper Release", "ms", 35.0, 2_000.0, 0;
     Hammer: "Key Release", "%", 0.0, 100.0, 0;
     Resonance: "String Resonance", "%", 0.0, 100.0, 0;
     PedalNoise: "Pedal Noise", "%", 0.0, 100.0, 0;

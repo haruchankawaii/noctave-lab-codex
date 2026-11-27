@@ -936,6 +936,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn envelope_release_accepts_two_seconds_in_both_units() {
+        for id in [P::Release, P::ModRelease] {
+            let param = &PARAMS[id as usize];
+            let normalized = param.parse("2 s").unwrap();
+            assert_eq!(param.parse("2000 ms"), Some(normalized));
+            assert_eq!(param.display(normalized), "2000 ms");
+        }
+    }
+
+    #[test]
     fn state_roundtrip_keeps_a_program_and_edits() {
         let mut patch = factory()[151].editions[2];
         patch.set(P::Cutoff, 3456.0);

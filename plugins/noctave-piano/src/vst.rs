@@ -41,7 +41,7 @@ fn copy_text(value: &str, field: &mut String128) {
 
 fn encode(patch: Patch) -> [u8; STATE_SIZE] {
     let mut bytes = [0; STATE_SIZE];
-    bytes[..8].copy_from_slice(b"NCTPST01");
+    bytes[..8].copy_from_slice(b"NCTPST02");
     for (destination, value) in bytes[8..].as_chunks_mut::<4>().0.iter_mut().zip(patch.0) {
         *destination = value.to_le_bytes();
     }
@@ -49,13 +49,22 @@ fn encode(patch: Patch) -> [u8; STATE_SIZE] {
 }
 
 fn decode(bytes: [u8; STATE_SIZE]) -> Option<Patch> {
-    if &bytes[..8] != b"NCTPST01" {
-        return None;
-    }
+    let legacy = match &bytes[..8] {
+        b"NCTPST01" => true,
+        b"NCTPST02" => false,
+        _ => return None,
+    };
     let mut patch = Patch::from_program(0);
     for (id, chunk) in bytes[8..].as_chunks::<4>().0.iter().enumerate() {
-        let value = f32::from_le_bytes(*chunk);
-        if !(0.0..=1.0).contains(&value) || !patch.apply(id, value) {
+        let mut value = f32::from_le_bytes(*chunk);
+        if !(0.0..=1.0).contains(&value) {
+            return None;
+        }
+        if legacy && id == P::Release as usize {
+            let old_ms = 35.0 + value * (700.0 - 35.0);
+            value = PARAMS[id].normalized(old_ms);
+        }
+        if !patch.apply(id, value) {
             return None;
         }
     }
@@ -925,6 +934,19 @@ extern "system" fn GetPluginFactory() -> *mut IPluginFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_accepts_two_seconds_and_reads_legacy_times() {
+        let id = P::Release as usize;
+        let control = PARAMS[id];
+        assert_eq!(control.parse("2 s"), Some(1.0));
+        assert_eq!(control.display(1.0), "2000 ms");
+
+        let mut old = encode(Patch::from_program(0));
+        old[..8].copy_from_slice(b"NCTPST01");
+        old[8 + id * 4..12 + id * 4].copy_from_slice(&0.5_f32.to_le_bytes());
+        assert!((decode(old).unwrap().plain(P::Release) - 367.5).abs() < 0.001);
+    }
 
     #[test]
     fn state_roundtrip_keeps_a_program_and_edits() {

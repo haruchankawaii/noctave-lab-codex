@@ -215,6 +215,8 @@ impl Param {
                 .parse::<f32>()
                 .ok()?
                 * 1_000.0
+        } else if self.unit == "ms" && text.strip_suffix("ms").is_none() && clean.ends_with('s') {
+            clean.trim_end_matches('s').trim_end().replace(',', ".").parse::<f32>().ok()? * 1_000.0
         } else {
             clean.replace(',', ".").parse::<f32>().ok()?
         };
