@@ -1,0 +1,31 @@
+Noctave Strings recording and dependency credits
+
+VS Chamber Orchestra 2 Community Edition — Versilian Studios
+Recordings by Sam Gossner and Simon Dalzell. Sample cutting by Elan Hickler.
+Selected material includes the solo violin and contrabass, and the violin,
+viola, and cello sections.
+https://versilian-studios.com/vsco-community/
+https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e/Strings
+https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/LICENSE
+Recordings dedicated under CC0 1.0 Universal.
+
+Karoryfer × Bigcat Cello — Karoryfer Lecolds and Bigcat Instruments
+Cello performed by Kamila Borowiak.
+Selected material includes non-vibrato arco, staccato, pizzicato,
+harmonic slides, and body taps.
+https://shop.karoryfer.com/pages/free-karoryfer-x-bigcat-cello
+https://github.com/sfzinstruments/karoryfer-bigcat.cello/tree/6fd75fbfc1dbb3109bf26220ba1adea46188a18b
+https://github.com/sfzinstruments/karoryfer-bigcat.cello/blob/6fd75fbfc1dbb3109bf26220ba1adea46188a18b/LICENSE
+Recordings dedicated under CC0 1.0 Universal.
+
+Noctave Lab selected, trimmed, leveled, retuned, looped, and remapped the
+recordings into the sample bank. CC0 license text and summary:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Manrope is licensed under the SIL Open Font License 1.1. See Manrope-OFL.txt.
+Rust dependencies come from the locked crates.io release versions in Cargo.lock.
+VST3 Rust bindings and com-scrape-types: MIT or Apache-2.0.
+https://github.com/coupler-rs/vst3-rs
+windows-sys and windows-link: MIT or Apache-2.0.
+https://github.com/microsoft/windows-rs

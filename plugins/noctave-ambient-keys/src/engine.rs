@@ -1,7 +1,7 @@
 use std::{io, sync::Arc};
 
 use crate::{
-    bank::{Bank, CROSSFADE, RATE, Sample},
+    bank::{Bank, Mapping, RATE, Sample},
     effects::Space,
     patch::{BEND_CENTER, P, Patch, Playback, SOUNDS},
 };
@@ -101,29 +101,11 @@ impl Head {
     }
 
     fn next(&mut self, bank: &Bank, bend: f64) -> Option<[f32; 2]> {
-        let mut output = bank.read(self.sample, self.position)?;
-        let increment = self.speed * bend;
-        if self.direction < 0. {
-            let fade = (self.position as f32 / 227.).min(1.);
-            output = output.map(|sample| sample * fade);
-        } else if self.sample.loop_end > 0 {
-            let end = self.sample.loop_end as f64;
-            let start = self.sample.loop_start as f64;
-            let remaining = end - self.position;
-            if remaining < CROSSFADE as f64 {
-                let amount = 1. - (remaining / CROSSFADE as f64) as f32;
-                let smooth = amount * amount * (3. - 2. * amount);
-                let blend = bank.read(self.sample, start - remaining)?;
-                output = std::array::from_fn(|channel| {
-                    output[channel] + smooth * (blend[channel] - output[channel])
-                });
-            }
-            if self.position + increment >= end {
-                self.position -= end - start;
-            }
-        }
-        self.position += increment * self.direction;
-        Some(output)
+        bank.play(
+            self.sample,
+            &mut self.position,
+            self.speed * bend * self.direction,
+        )
     }
 }
 
@@ -310,13 +292,14 @@ impl Keys {
     fn head(&mut self, sound: usize, pitch: f32, velocity: u8) -> Option<Head> {
         let key = pitch.round().clamp(0., 127.) as u8;
         let sequence = &mut self.round_robin[sound][usize::from(key)];
-        let sample = self.bank.select(
-            sound,
-            key,
-            velocity,
-            usize::from(*sequence),
-            self.settings.playback,
-        )?;
+        let mapping = match self.settings.playback {
+            Playback::Natural => Mapping::Natural,
+            Playback::Chromatic => Mapping::Chromatic,
+            Playback::Reverse => Mapping::Extended,
+        };
+        let sample = self
+            .bank
+            .select(sound, key, velocity, usize::from(*sequence), mapping)?;
         *sequence = sequence.wrapping_add(1);
         Some(Head::new(sample, pitch, self.rate, self.settings.playback))
     }

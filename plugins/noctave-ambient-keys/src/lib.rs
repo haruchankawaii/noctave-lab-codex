@@ -1,4 +1,6 @@
+#[path = "../../shared/stereo_bank.rs"]
 mod bank;
+#[path = "../../shared/sampled_space.rs"]
 mod effects;
 mod engine;
 #[cfg(windows)]

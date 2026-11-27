@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Strings",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "F79703DAFC4A47ADA2B3325E39FD50F2",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Strings",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Sampler"]
+    },
+    {
+      "CID": "FE0EE73FA60243938F032D63A162602C",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Strings",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}

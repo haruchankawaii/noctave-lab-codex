@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use crate::patch::{Playback, SOUNDS};
+use crate::profile::{BANK_MAGIC, BANK_RESOURCE, BANK_SOURCES};
 
 pub const RATE: f64 = 44_100.0;
 pub const CROSSFADE: usize = 2048;
@@ -13,7 +13,7 @@ const MAX_BYTES: u64 = 320 * 1024 * 1024;
 const FIXED: u8 = 2;
 const NATURAL_SCALE: u8 = 4;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
     pub frames: usize,
     pub root: u8,
@@ -23,6 +23,13 @@ pub struct Sample {
     pub fixed: bool,
     channels: usize,
     offset: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mapping {
+    Natural,
+    Chromatic,
+    Extended,
 }
 
 struct Layer {
@@ -54,7 +61,7 @@ impl Bank {
     pub fn shared(path: &Path) -> io::Result<Arc<Self>> {
         let mut shared = SHARED
             .lock()
-            .map_err(|_| io::Error::other("Ambient Keys bank unavailable"))?;
+            .map_err(|_| io::Error::other(format!("{BANK_RESOURCE} is unavailable")))?;
         if let Some(bank) = shared.upgrade() {
             return Ok(bank);
         }
@@ -64,22 +71,27 @@ impl Bank {
     }
 
     fn open(path: &Path) -> io::Result<Self> {
-        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid Ambient Keys.pcm");
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid {BANK_RESOURCE}"),
+            )
+        };
         if !(16..=MAX_BYTES).contains(&fs::metadata(path)?.len()) {
             return Err(invalid());
         }
         let pcm = fs::read(path)?.into_boxed_slice();
-        if pcm.get(..8) != Some(b"NCTKEY01") || pcm.get(8..12) != Some(&(RATE as u32).to_le_bytes())
+        if pcm.get(..8) != Some(BANK_MAGIC) || pcm.get(8..12) != Some(&(RATE as u32).to_le_bytes())
         {
             return Err(invalid());
         }
         let count =
             u32::from_le_bytes(pcm.get(12..16).ok_or_else(invalid)?.try_into().unwrap()) as usize;
-        if !(SOUNDS.len() - 1..=4096).contains(&count) {
+        if !(BANK_SOURCES - 1..=4096).contains(&count) {
             return Err(invalid());
         }
         let base = 16 + count * RECORD;
-        let mut sources: Vec<_> = (0..SOUNDS.len())
+        let mut sources: Vec<_> = (0..BANK_SOURCES)
             .map(|_| Source {
                 flags: 0,
                 notes: std::array::from_fn(|_| Vec::new()),
@@ -174,16 +186,16 @@ impl Bank {
         key: u8,
         velocity: u8,
         take: usize,
-        mode: Playback,
+        mode: Mapping,
     ) -> Option<Sample> {
         let source = self.sources.get(sound)?;
-        let key = if source.flags & FIXED != 0 && mode == Playback::Chromatic {
+        let key = if source.flags & FIXED != 0 && mode == Mapping::Chromatic {
             60
         } else {
             key
         };
         let root = source.nearest[usize::from(key)];
-        if source.flags & NATURAL_SCALE != 0 && mode == Playback::Natural && key != root {
+        if source.flags & NATURAL_SCALE != 0 && mode == Mapping::Natural && key != root {
             return None;
         }
         let layers = &source.notes[usize::from(root)];
@@ -194,7 +206,33 @@ impl Bank {
     }
 
     #[inline]
-    pub fn read(&self, sample: Sample, position: f64) -> Option<[f32; 2]> {
+    pub fn play(&self, sample: Sample, position: &mut f64, delta: f64) -> Option<[f32; 2]> {
+        let mut output = self.read(sample, *position)?;
+        if delta < 0.0 {
+            let fade = (*position as f32 / 227.0).min(1.0);
+            output = output.map(|sample| sample * fade);
+        } else if sample.loop_end > 0 {
+            let end = sample.loop_end as f64;
+            let start = sample.loop_start as f64;
+            let remaining = end - *position;
+            if remaining < CROSSFADE as f64 {
+                let amount = 1.0 - (remaining / CROSSFADE as f64) as f32;
+                let smooth = amount * amount * (3.0 - 2.0 * amount);
+                let blend = self.read(sample, start - remaining)?;
+                output = std::array::from_fn(|channel| {
+                    output[channel] + smooth * (blend[channel] - output[channel])
+                });
+            }
+            if *position + delta >= end {
+                *position -= end - start;
+            }
+        }
+        *position += delta;
+        Some(output)
+    }
+
+    #[inline]
+    fn read(&self, sample: Sample, position: f64) -> Option<[f32; 2]> {
         if position < 0.0 {
             return None;
         }

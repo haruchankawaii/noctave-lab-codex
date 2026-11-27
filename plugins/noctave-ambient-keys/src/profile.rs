@@ -5,6 +5,8 @@ use crate::patch::P;
 pub(crate) type Engine = crate::engine::Keys;
 pub(crate) const NAME: &str = "Noctave Ambient Keys";
 pub(crate) const BANK_RESOURCE: &str = "Ambient Keys.pcm";
+pub(crate) const BANK_MAGIC: &[u8; 8] = b"NCTKEY01";
+pub(crate) const BANK_SOURCES: usize = crate::patch::SOUNDS.len();
 pub(crate) const SUBCATEGORY: &str = "Instrument|Sampler";
 pub(crate) const PROCESSOR_ID: TUID = uid(0xE6CF04F1, 0x5DBA493A, 0x9D281A85, 0x2F4B73C0);
 pub(crate) const CONTROLLER_ID: TUID = uid(0x54F27938, 0xB10C4A62, 0x9CCD5472, 0xBD68A052);
