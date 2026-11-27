@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Guitar",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "63E45953926F43349D24161AD07EBBB9",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Guitar",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Guitar"]
+    },
+    {
+      "CID": "823F195B2C20441FA3C4B3FA003C9E63",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Guitar",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}

@@ -94,30 +94,34 @@ pub fn default_search_paths() -> Vec<PathBuf> {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             paths.push(PathBuf::from(local).join("Programs/Common/VST3"));
         }
-        paths.extend(BUNDLED_INSTRUMENTS.iter().filter_map(|name| bundled_path(name)));
+        paths.extend(BUNDLED_INSTRUMENTS.iter().filter_map(|&(name, bank)| bundled_path(name, bank)));
     }
     paths.sort();
     paths.dedup();
     paths
 }
 
-const BUNDLED_INSTRUMENTS: &[&str] = &["Noctave Prism", "Noctave Piano"];
+const BUNDLED_INSTRUMENTS: &[(&str, Option<&str>)] = &[
+    ("Noctave Prism", None),
+    ("Noctave Piano", Some("Concert Grand.pcm")),
+    ("Noctave Guitar", Some("Electric Guitar.pcm")),
+];
 
-fn bundled_path(name: &str) -> Option<PathBuf> {
+fn bundled_path(name: &str, bank: Option<&str>) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let file = format!("{name}.vst3");
     let bundle = exe.parent()?.join("Plugins").join(&file);
     (bundle.join("Contents/x86_64-win").join(file).is_file()
-        && (name != "Noctave Piano" || bundle.join("Contents/Resources/Concert Grand.pcm").is_file()))
+        && bank.is_none_or(|file| bundle.join("Contents/Resources").join(file).is_file()))
         .then_some(bundle)
 }
 
 pub fn bundled_instruments() -> impl Iterator<Item = PluginDescriptor> {
-    BUNDLED_INSTRUMENTS.iter().filter_map(|name| bundled_instrument(name))
+    BUNDLED_INSTRUMENTS.iter().filter_map(|&(name, bank)| bundled_instrument(name, bank))
 }
 
-fn bundled_instrument(name: &str) -> Option<PluginDescriptor> {
-    let bundle = bundled_path(name)?;
+fn bundled_instrument(name: &str, bank: Option<&str>) -> Option<PluginDescriptor> {
+    let bundle = bundled_path(name, bank)?;
     // Discover bundled instruments from static metadata without opening their banks.
     let metadata = vst3_host::discovery::read_module_info(&bundle).ok()??;
     metadata.classes.into_iter().find_map(|class| {

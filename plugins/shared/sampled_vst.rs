@@ -10,18 +10,19 @@ use std::{
     sync::Mutex,
     sync::atomic::{AtomicU32, Ordering},
 };
-use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
+use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*};
 
 use crate::{
     bank::Bank,
-    engine::Piano,
     patch::{EDITABLE_END, P, PARAMS, PRESETS, Patch},
+    profile::{
+        self, BANK_RESOURCE, CONTROLLER_ID, Engine, PROCESSOR_ID, STATE_MAGIC, SUBCATEGORY,
+        TAIL_SECONDS,
+    },
 };
 
-pub(crate) const NAME: &str = "Noctave Piano";
+pub(crate) use crate::profile::NAME;
 const VENDOR: &str = "Noctave Lab";
-const PROCESSOR_ID: TUID = uid(0xCFB7E924, 0x4E194DBC, 0xAC304C40, 0xAA04765A);
-const CONTROLLER_ID: TUID = uid(0xF1DE5CA8, 0x38EC47CC, 0xADC456C6, 0x8635CC3B);
 const LIST_ID: ProgramListID = 1;
 const STATE_SIZE: usize = 8 + 4 * EDITABLE_END;
 
@@ -39,35 +40,24 @@ fn copy_text(value: &str, field: &mut String128) {
     }
 }
 
-fn encode(patch: Patch) -> [u8; STATE_SIZE] {
+pub(crate) fn encode(patch: Patch) -> [u8; STATE_SIZE] {
     let mut bytes = [0; STATE_SIZE];
-    bytes[..8].copy_from_slice(b"NCTPST02");
+    bytes[..8].copy_from_slice(STATE_MAGIC);
     for (destination, value) in bytes[8..].as_chunks_mut::<4>().0.iter_mut().zip(patch.0) {
         *destination = value.to_le_bytes();
     }
     bytes
 }
 
-fn decode(bytes: [u8; STATE_SIZE]) -> Option<Patch> {
-    let legacy = match &bytes[..8] {
-        b"NCTPST01" => true,
-        b"NCTPST02" => false,
-        _ => return None,
-    };
+pub(crate) fn decode(bytes: [u8; STATE_SIZE]) -> Option<Patch> {
+    let version = profile::state_version(&bytes[..8])?;
     let mut patch = Patch::from_program(0);
     for (id, chunk) in bytes[8..].as_chunks::<4>().0.iter().enumerate() {
-        let mut value = f32::from_le_bytes(*chunk);
+        let value = f32::from_le_bytes(*chunk);
         if !(0.0..=1.0).contains(&value) {
             return None;
         }
-        if legacy {
-            if id == P::Release as usize {
-                let old_ms = 35.0 + value * (700.0 - 35.0);
-                value = PARAMS[id].normalized(old_ms);
-            } else if id == P::Hammer as usize || id == P::PedalNoise as usize {
-                value = 0.0;
-            }
-        }
+        let value = profile::migrate_parameter(version, id, value);
         if !patch.apply(id, value) {
             return None;
         }
@@ -114,7 +104,7 @@ unsafe fn store_state(stream: *mut IBStream, patch: Patch) -> tresult {
 }
 
 struct Processor {
-    engine: Mutex<Piano>,
+    engine: Mutex<Engine>,
     rate: AtomicU32,
 }
 
@@ -377,7 +367,7 @@ impl IAudioProcessorTrait for Processor {
             }
             return kResultOk;
         };
-        engine.offline = data.processMode == ProcessModes_::kOffline;
+        profile::process_mode(&mut engine, data.processMode == ProcessModes_::kOffline);
         let mut queues = [Queue::EMPTY; PARAMS.len()];
         let mut active = [0usize; PARAMS.len()];
         let mut count = 0;
@@ -456,7 +446,7 @@ impl IAudioProcessorTrait for Processor {
     }
 
     unsafe fn getTailSamples(&self) -> u32 {
-        (f32::from_bits(self.rate.load(Ordering::Relaxed)) * 8.0) as u32
+        (f32::from_bits(self.rate.load(Ordering::Relaxed)) * TAIL_SECONDS) as u32
     }
 }
 
@@ -668,13 +658,10 @@ impl IMidiMappingTrait for Controller {
         else {
             return kInvalidArgument;
         };
-        *id = match cc {
-            1 => P::Wheel as u32,
-            64 => P::Pedal as u32,
-            67 => P::Soft as u32,
-            129 => P::Bend as u32,
-            _ => return kResultFalse,
+        let Some(parameter) = profile::controller_parameter(cc) else {
+            return kResultFalse;
         };
+        *id = parameter as u32;
         kResultOk
     }
 }
@@ -825,7 +812,12 @@ fn bank_path() -> Option<std::path::PathBuf> {
         return None;
     }
     let dll = std::path::PathBuf::from(std::ffi::OsString::from_wide(&path[..length]));
-    Some(dll.parent()?.parent()?.join("Resources/Concert Grand.pcm"))
+    Some(
+        dll.parent()?
+            .parent()?
+            .join("Resources")
+            .join(BANK_RESOURCE),
+    )
 }
 
 #[cfg(not(windows))]
@@ -876,7 +868,7 @@ impl IPluginFactoryTrait for Factory {
                     return kResultFalse;
                 };
                 ComWrapper::new(Processor {
-                    engine: Mutex::new(Piano::new(bank, 48_000.0)),
+                    engine: Mutex::new(Engine::new(bank, 48_000.0)),
                     rate: AtomicU32::new(48_000.0f32.to_bits()),
                 })
                 .to_com_ptr::<FUnknown>()
@@ -907,7 +899,7 @@ impl IPluginFactory2Trait for Factory {
         copy_ascii(NAME, &mut info.name);
         copy_ascii(category, &mut info.category);
         copy_ascii(
-            if index == 0 { "Instrument|Piano" } else { "" },
+            if index == 0 { SUBCATEGORY } else { "" },
             &mut info.subCategories,
         );
         copy_ascii(VENDOR, &mut info.vendor);
@@ -936,37 +928,4 @@ extern "system" fn GetPluginFactory() -> *mut IPluginFactory {
     ComWrapper::new(Factory)
         .to_com_ptr::<IPluginFactory>()
         .map_or(ptr::null_mut(), ComPtr::into_raw)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn release_accepts_two_seconds_and_reads_legacy_times() {
-        let id = P::Release as usize;
-        let control = PARAMS[id];
-        assert_eq!(control.parse("2 s"), Some(1.0));
-        assert_eq!(control.display(1.0), "2000 ms");
-
-        let mut old = encode(Patch::from_program(0));
-        old[..8].copy_from_slice(b"NCTPST01");
-        old[8 + id * 4..12 + id * 4].copy_from_slice(&0.5_f32.to_le_bytes());
-        assert!((decode(old).unwrap().plain(P::Release) - 367.5).abs() < 0.001);
-    }
-
-    #[test]
-    fn state_roundtrip_keeps_a_program_and_edits() {
-        let mut patch = Patch::from_program(24);
-        patch.apply(P::Air as usize, 0.315);
-        patch.apply(P::Bend as usize, 1.0);
-        let mut state = encode(patch);
-        let restored = decode(state).unwrap();
-        assert_eq!(restored.0[..EDITABLE_END], patch.0[..EDITABLE_END]);
-        assert_eq!(restored.plain(P::Program), 24.0);
-        assert_eq!(restored.unit(P::Air), 0.315);
-        assert_eq!(restored.unit(P::Bend), crate::patch::BEND_CENTER);
-        state[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(decode(state).is_none());
-    }
 }

@@ -2,6 +2,7 @@
 
 use crate::{
     patch::{P, PARAMS, PRESETS, Patch},
+    profile::{self, EDITOR_CLASS as CLASS, EDITOR_GROUPS, EDITOR_SUBTITLE, FIELDS},
     vst::{EditorState, NAME},
 };
 use std::{
@@ -19,14 +20,13 @@ use windows_sys::Win32::{
         GetModuleHandleExW,
     },
     UI::{
-        Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODS_SELECTED},
+        Controls::{DRAWITEMSTRUCT, EM_SETSEL, ODS_COMBOBOXEDIT, ODS_SELECTED},
         Input::KeyboardAndMouse::{GetFocus, VK_ESCAPE, VK_RETURN},
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
 
-const CLASS: &str = "NoctavePianoEditor";
 const WIDTH: i32 = 784;
 const HEIGHT: i32 = 514;
 const PRESET_LIST: i32 = 10;
@@ -41,9 +41,9 @@ const MUTED: u32 = 0x008b_7464;
 const BLUE: u32 = 0x00e6_8416;
 const BLUE_SOFT: u32 = 0x00ff_f4eb;
 const BLUE_EDGE: u32 = 0x00fd_c593;
-const MANROPE: &[u8] = include_bytes!("../../../assets/fonts/Manrope-Regular.ttf");
+const MANROPE: &[u8] = include_bytes!("../../assets/fonts/Manrope-Regular.ttf");
 
-struct Field {
+pub(crate) struct Field {
     parameter: P,
     label: &'static str,
     x: i32,
@@ -51,7 +51,7 @@ struct Field {
     width: i32,
 }
 
-const fn field(parameter: P, label: &'static str, x: i32, y: i32, width: i32) -> Field {
+pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, width: i32) -> Field {
     Field {
         parameter,
         label,
@@ -60,22 +60,6 @@ const fn field(parameter: P, label: &'static str, x: i32, y: i32, width: i32) ->
         width,
     }
 }
-
-const FIELDS: [Field; 13] = [
-    field(P::Output, "Output", 654, 10, 111),
-    field(P::Tone, "Brightness", 271, 169, 112),
-    field(P::Touch, "Touch", 394, 169, 112),
-    field(P::Width, "Stereo Width", 517, 169, 112),
-    field(P::BendRange, "Bend Range", 640, 169, 112),
-    field(P::Release, "Damper Release", 271, 293, 112),
-    field(P::Hammer, "Key Noise", 394, 293, 112),
-    field(P::Resonance, "String Resonance", 517, 293, 112),
-    field(P::PedalNoise, "Pedal Noise", 640, 293, 112),
-    field(P::Hall, "Room Mix", 271, 417, 112),
-    field(P::Size, "Room Size", 394, 417, 112),
-    field(P::Air, "Octave Halo", 517, 417, 112),
-    field(P::Attack, "Attack Fade", 640, 417, 112),
-];
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -208,13 +192,29 @@ impl Window {
             SendMessageW(list, LB_ADDSTRING, 0, wide(preset.name).as_ptr() as isize);
         }
         for field in &FIELDS {
-            let hwnd = self.child(
-                "EDIT",
-                FIRST_PARAM + field.parameter as i32,
-                ES_AUTOHSCROLL as u32,
-                rect(field.x + 6, field.y + 23, field.width - 12, 18),
-            );
-            SetWindowSubclass(hwnd, Some(edit), 1, 0);
+            let id = FIRST_PARAM + field.parameter as i32;
+            let choices = profile::choices(field.parameter);
+            if choices.is_empty() {
+                let hwnd = self.child(
+                    "EDIT",
+                    id,
+                    ES_AUTOHSCROLL as u32,
+                    rect(field.x + 6, field.y + 23, field.width - 12, 18),
+                );
+                SetWindowSubclass(hwnd, Some(edit), 1, 0);
+            } else {
+                let hwnd = self.child(
+                    "COMBOBOX",
+                    id,
+                    (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32 | WS_VSCROLL,
+                    rect(field.x, field.y + 19, field.width, 215),
+                );
+                for choice in choices {
+                    SendMessageW(hwnd, CB_ADDSTRING, 0, wide(choice).as_ptr() as isize);
+                }
+                SendMessageW(hwnd, CB_SETITEMHEIGHT, usize::MAX, 17);
+                SendMessageW(hwnd, CB_SETITEMHEIGHT, 0, 22);
+            }
         }
         self.sync();
         SetTimer(self.hwnd.get(), 1, 80, None);
@@ -236,7 +236,11 @@ impl Window {
                 && previous
                     .is_none_or(|past| past.unit(field.parameter) != patch.unit(field.parameter))
             {
-                self.rewrite(hwnd, field.parameter as usize);
+                if profile::choices(field.parameter).is_empty() {
+                    self.rewrite(hwnd, field.parameter as usize);
+                } else {
+                    SendMessageW(hwnd, CB_SETCURSEL, patch.plain(field.parameter) as usize, 0);
+                }
             }
         }
         InvalidateRect(self.hwnd.get(), ptr::null(), 0);
@@ -265,7 +269,7 @@ impl Window {
         draw_text(
             dc,
             self.fonts.label,
-            "Sampled Acoustic Grand",
+            EDITOR_SUBTITLE,
             rect(22, 39, 300, 19),
             MUTED,
         );
@@ -293,12 +297,14 @@ impl Window {
             rect(29, 89, 143, 23),
             PRIMARY,
         );
-        draw_text(dc, self.fonts.label, "32", rect(198, 89, 26, 23), MUTED);
-        for (y, title) in [
-            (126, "Playing Response"),
-            (250, "Mechanics"),
-            (374, "Room & Halo"),
-        ] {
+        draw_text(
+            dc,
+            self.fonts.label,
+            &PRESETS.len().to_string(),
+            rect(198, 89, 26, 23),
+            MUTED,
+        );
+        for (y, title) in [126, 250, 374].into_iter().zip(EDITOR_GROUPS) {
             card(dc, rect(255, y, 513, 111), WHITE, BORDER);
             draw_text(
                 dc,
@@ -459,6 +465,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 return 1;
             }
+            if let Some(field) = FIELDS
+                .iter()
+                .find(|field| draw.CtlID == FIRST_PARAM as u32 + field.parameter as u32)
+                && let Some(label) = profile::choices(field.parameter).get(draw.itemID as usize)
+            {
+                let row = draw.rcItem;
+                let selected =
+                    draw.itemState & ODS_SELECTED != 0 && draw.itemState & ODS_COMBOBOXEDIT == 0;
+                fill(draw.hDC, row, if selected { BLUE_SOFT } else { WHITE });
+                draw_text(
+                    draw.hDC,
+                    window.fonts.body,
+                    label,
+                    rect(
+                        row.left + 4,
+                        row.top,
+                        row.right - row.left - 5,
+                        row.bottom - row.top,
+                    ),
+                    if selected { BLUE } else { PRIMARY },
+                );
+                return 1;
+            }
         }
         WM_COMMAND => {
             let id = (wp & 0xffff) as i32;
@@ -470,10 +499,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     window.model.edit(0, normalized);
                     window.sync();
                 }
-            } else if (FIRST_PARAM..FIRST_PARAM + PARAMS.len() as i32).contains(&id)
-                && notification == EN_KILLFOCUS
-            {
-                window.commit(lp as HWND, (id - FIRST_PARAM) as usize);
+            } else if (FIRST_PARAM..FIRST_PARAM + PARAMS.len() as i32).contains(&id) {
+                let id = (id - FIRST_PARAM) as usize;
+                if notification == EN_KILLFOCUS {
+                    window.commit(lp as HWND, id);
+                } else if notification == CBN_SELCHANGE {
+                    let index = SendMessageW(lp as HWND, CB_GETCURSEL, 0, 0);
+                    if index >= 0 {
+                        window.model.edit(id, PARAMS[id].normalized(index as f32));
+                        window.sync();
+                    }
+                }
             }
         }
         COMMIT | CANCEL_EDIT

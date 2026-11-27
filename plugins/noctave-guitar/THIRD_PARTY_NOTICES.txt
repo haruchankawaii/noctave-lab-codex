@@ -1,0 +1,19 @@
+## Guitar recordings
+
+Guitar-TECHS v1 (2025), by Hegel Emmanuel Pedroza Villalobos, Termeh Taheri,
+Wallace Abreu, Ryan Corey, and Iran R. Roman.
+Dataset: https://doi.org/10.5281/zenodo.14963133
+Paper: https://doi.org/10.1109/ICASSP49660.2025.10887996
+Project: https://guitar-techs.github.io/
+Licence: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Noctave Guitar extracts individual direct-input recordings from players 1 and 2.
+The recordings are trimmed, filtered, level-matched, pitch-calibrated and packed
+as 48 kHz mono PCM. No changes imply any endorsement by the original authors.
+The sample bank derivative is available under the same CC BY 4.0 licence.
+
+## Editor font
+
+Manrope is provided under the SIL Open Font License. The full text is included
+in Manrope-OFL.txt.
