@@ -1,0 +1,31 @@
+## Electric bass recordings
+
+Black And Blue Basses v1.002 by Karoryfer Samples (D. Smolken and contributors).
+https://shop.karoryfer.com/pages/free-black-and-blue-basses
+https://github.com/sfzinstruments/karoryfer.black-and-blue-basses/releases/tag/v1.002
+Creative Commons CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+The original dedication is included as Karoryfer-CC0.txt.
+Selected darkblack and babyblue recordings are trimmed, pitch-calibrated,
+level-matched, looped where appropriate, and repacked as 48 kHz mono PCM.
+
+Funky Slap Bass line and Slap Bass line over an Am chord progression by Serolillo.
+https://commons.wikimedia.org/wiki/File:Funky_Slap_Bass_line.ogg
+https://commons.wikimedia.org/wiki/File:Slap_Bass_line_over_an_Am_chord_progression.ogg
+Creative Commons Attribution 2.5 Generic
+https://creativecommons.org/licenses/by/2.5/
+
+Slap bass on a 6 string by Felipe Andreoli, available on Wikimedia Commons.
+https://commons.wikimedia.org/wiki/File:Slap_bass_on_a_6_string.ogv
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+For the slap and pop articulations, Noctave Bass extracts short individual
+attacks, downmixes them to mono, resamples, filters, level-matches and tunes
+them, then crossfades into matched DI sustains from Black And Blue Basses.
+The edited recordings retain their respective underlying audio licenses.
+
+## Editor font
+
+Manrope is provided under the SIL Open Font License. The full text is included
+in Manrope-OFL.txt.

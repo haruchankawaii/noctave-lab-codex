@@ -1029,7 +1029,7 @@ impl App {
         }
         let factory_program = self.parameters[index].step_count > 0
             && matches!(self.parameters[index].name.as_str(), "Factory Preset" | "Legacy Factory Preset")
-            && matches!(plugin.name.as_str(), "Noctave Piano" | "Noctave Guitar" | "Noctave Prism");
+            && plugins::is_bundled_instrument(&plugin.name);
         let project = self.ui.project.id;
         let now = Instant::now();
         if !self.last_instrument_edit.is_some_and(|(p, t, i, time)| {
@@ -1807,7 +1807,7 @@ impl App {
         self.ui.project.find_track(track).is_some_and(|track| {
             matches!(track.native_instrument, Some(noctave_lab::synth::NativeInstrument::Synth(_)))
                 || track.plugin.as_ref().is_some_and(|plugin| {
-                    matches!(plugin.name.as_str(), "Noctave Piano" | "Noctave Prism" | "Noctave Guitar")
+                    plugins::is_bundled_instrument(&plugin.name)
                 })
         })
     }

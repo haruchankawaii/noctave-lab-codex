@@ -105,7 +105,12 @@ const BUNDLED_INSTRUMENTS: &[(&str, Option<&str>)] = &[
     ("Noctave Prism", None),
     ("Noctave Piano", Some("Concert Grand.pcm")),
     ("Noctave Guitar", Some("Electric Guitar.pcm")),
+    ("Noctave Bass", Some("Electric Bass.pcm")),
 ];
+
+pub fn is_bundled_instrument(name: &str) -> bool {
+    BUNDLED_INSTRUMENTS.iter().any(|&(bundled, _)| bundled == name)
+}
 
 fn bundled_path(name: &str, bank: Option<&str>) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;

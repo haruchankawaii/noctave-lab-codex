@@ -4,6 +4,8 @@ mod engine;
 #[cfg(windows)]
 #[path = "../../shared/favorites.rs"]
 mod favorites;
+#[path = "../../shared/sampled_parameter.rs"]
+mod parameter;
 mod patch;
 mod profile;
 #[cfg(windows)]

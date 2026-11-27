@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Bass",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "EA5D72B3CB694F918A6ECF3BA5D70846",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Bass",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Bass"]
+    },
+    {
+      "CID": "6C28AC3981F2476A97D013B58874A2E5",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Bass",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}
