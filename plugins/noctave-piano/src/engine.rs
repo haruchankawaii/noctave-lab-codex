@@ -539,13 +539,18 @@ mod tests {
     }
 
     #[test]
-    fn damper_releases_after_pedal_up_and_mechanical_sounds_are_recorded() {
+    fn damper_releases_after_pedal_up_with_mechanical_sounds_muted_by_default() {
         let mut piano = Piano::new(recorded_bank(), 48_000.0);
+        for index in 0..PRESETS.len() {
+            let patch = Patch::from_program(index);
+            assert_eq!(patch.unit(P::Hammer), 0.0);
+            assert_eq!(patch.unit(P::PedalNoise), 0.0);
+        }
         piano.parameter(P::Pedal as usize, 1.0);
         piano.note_on(48, 0, 1, 0.76, 0.0);
         measure_voice(&mut piano, 2400);
         piano.note_off(48, 0, 1);
-        assert!(piano.releases.iter().flatten().count() >= 2);
+        assert!(piano.releases.iter().all(Option::is_none));
         measure_voice(&mut piano, 16_000);
         assert_eq!(piano.notes.iter().flatten().next().unwrap().decay, 1.0);
         piano.parameter(P::Pedal as usize, 0.0);

@@ -68,7 +68,7 @@ const FIELDS: [Field; 13] = [
     field(P::Width, "Stereo Width", 517, 169, 112),
     field(P::BendRange, "Bend Range", 640, 169, 112),
     field(P::Release, "Damper Release", 271, 293, 112),
-    field(P::Hammer, "Key Release", 394, 293, 112),
+    field(P::Hammer, "Key Noise", 394, 293, 112),
     field(P::Resonance, "String Resonance", 517, 293, 112),
     field(P::PedalNoise, "Pedal Noise", 640, 293, 112),
     field(P::Hall, "Room Mix", 271, 417, 112),

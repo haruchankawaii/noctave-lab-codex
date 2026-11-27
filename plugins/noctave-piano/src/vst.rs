@@ -60,9 +60,13 @@ fn decode(bytes: [u8; STATE_SIZE]) -> Option<Patch> {
         if !(0.0..=1.0).contains(&value) {
             return None;
         }
-        if legacy && id == P::Release as usize {
-            let old_ms = 35.0 + value * (700.0 - 35.0);
-            value = PARAMS[id].normalized(old_ms);
+        if legacy {
+            if id == P::Release as usize {
+                let old_ms = 35.0 + value * (700.0 - 35.0);
+                value = PARAMS[id].normalized(old_ms);
+            } else if id == P::Hammer as usize || id == P::PedalNoise as usize {
+                value = 0.0;
+            }
         }
         if !patch.apply(id, value) {
             return None;
