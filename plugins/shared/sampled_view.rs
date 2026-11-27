@@ -1,6 +1,7 @@
 #![allow(non_snake_case, unsafe_op_in_unsafe_fn)]
 
 use crate::{
+    favorites::{self, Favorites},
     patch::{P, PARAMS, PRESETS, Patch},
     profile::{self, EDITOR_CLASS as CLASS, EDITOR_GROUPS, EDITOR_SUBTITLE, FIELDS},
     vst::{EditorState, NAME},
@@ -30,6 +31,7 @@ use windows_sys::Win32::{
 const WIDTH: i32 = 784;
 const HEIGHT: i32 = 514;
 const PRESET_LIST: i32 = 10;
+const FAVORITES_FILTER: i32 = 11;
 const FIRST_PARAM: i32 = 1000;
 const COMMIT: u32 = WM_APP + 1;
 const CANCEL_EDIT: u32 = WM_APP + 2;
@@ -150,6 +152,8 @@ struct Window {
     model: Rc<EditorState>,
     hwnd: Cell<HWND>,
     shown: Cell<Option<Patch>>,
+    favorites: RefCell<Favorites>,
+    filtered: RefCell<Vec<usize>>,
     fonts: Fonts,
 }
 
@@ -176,6 +180,13 @@ impl Window {
     }
 
     unsafe fn build(&self) {
+        let filter = self.child(
+            "BUTTON",
+            FAVORITES_FILTER,
+            BS_AUTOCHECKBOX as u32,
+            rect(30, 115, 158, 23),
+        );
+        SetWindowTextW(filter, wide("Favorites only").as_ptr());
         let list = self.child(
             "LISTBOX",
             PRESET_LIST,
@@ -185,12 +196,11 @@ impl Window {
                 | LBS_HASSTRINGS as u32
                 | LBS_NOTIFY as u32
                 | LBS_NOINTEGRALHEIGHT as u32,
-            rect(29, 123, 195, 359),
+            rect(29, 144, 195, 338),
         );
         SendMessageW(list, LB_SETITEMHEIGHT, 0, 23);
-        for preset in PRESETS {
-            SendMessageW(list, LB_ADDSTRING, 0, wide(preset.name).as_ptr() as isize);
-        }
+        SetWindowSubclass(list, Some(favorites::preset_list), 1, 0);
+        self.filter_presets();
         for field in &FIELDS {
             let id = FIRST_PARAM + field.parameter as i32;
             let choices = profile::choices(field.parameter);
@@ -220,15 +230,64 @@ impl Window {
         SetTimer(self.hwnd.get(), 1, 80, None);
     }
 
+    unsafe fn filter_presets(&self) {
+        let hwnd = self.hwnd.get();
+        let list = GetDlgItem(hwnd, PRESET_LIST);
+        let checked = SendMessageW(GetDlgItem(hwnd, FAVORITES_FILTER), BM_GETCHECK, 0, 0) != 0;
+        let filtered: Vec<_> = {
+            let favorites = self.favorites.borrow();
+            (0..PRESETS.len())
+                .filter(|&index| !checked || favorites.contains(index))
+                .collect()
+        };
+        let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0).max(0) as usize;
+        SendMessageW(list, WM_SETREDRAW, 0, 0);
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
+        for &index in &filtered {
+            SendMessageW(
+                list,
+                LB_ADDSTRING,
+                0,
+                wide(PRESETS[index].name).as_ptr() as isize,
+            );
+        }
+        let last = filtered.len().saturating_sub(1);
+        *self.filtered.borrow_mut() = filtered;
+        self.select_program(self.model.patch.get());
+        SendMessageW(list, LB_SETTOPINDEX, top.min(last), 0);
+        SendMessageW(list, WM_SETREDRAW, 1, 0);
+        InvalidateRect(list, ptr::null(), 0);
+        InvalidateRect(hwnd, ptr::null(), 0);
+    }
+
+    unsafe fn select_program(&self, patch: Patch) {
+        let index = patch.plain(P::Program) as usize;
+        let row = self
+            .filtered
+            .borrow()
+            .iter()
+            .position(|&id| id == index)
+            .unwrap_or(usize::MAX);
+        SendMessageW(
+            GetDlgItem(self.hwnd.get(), PRESET_LIST),
+            LB_SETCURSEL,
+            row,
+            0,
+        );
+    }
+
     unsafe fn sync(&self) {
+        let changed = self.favorites.borrow_mut().refresh();
+        if changed {
+            self.filter_presets();
+        }
         let patch = self.model.patch.get();
         let previous = self.shown.replace(Some(patch));
         if previous == Some(patch) {
             return;
         }
         if previous.is_none_or(|past| past.unit(P::Program) != patch.unit(P::Program)) {
-            let list = GetDlgItem(self.hwnd.get(), PRESET_LIST);
-            SendMessageW(list, LB_SETCURSEL, patch.plain(P::Program) as usize, 0);
+            self.select_program(patch);
         }
         for field in &FIELDS {
             let hwnd = GetDlgItem(self.hwnd.get(), FIRST_PARAM + field.parameter as i32);
@@ -300,7 +359,7 @@ impl Window {
         draw_text(
             dc,
             self.fonts.label,
-            &PRESETS.len().to_string(),
+            &self.filtered.borrow().len().to_string(),
             rect(198, 89, 26, 23),
             MUTED,
         );
@@ -444,7 +503,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let draw = &*(lp as *const DRAWITEMSTRUCT);
             if draw.CtlID == PRESET_LIST as u32 {
                 fill(draw.hDC, draw.rcItem, WHITE);
-                if let Some(preset) = PRESETS.get(draw.itemID as usize) {
+                if let Some(index) = window.filtered.borrow().get(draw.itemID as usize).copied() {
+                    let preset = &PRESETS[index];
                     let row = draw.rcItem;
                     let selected = draw.itemState & ODS_SELECTED != 0;
                     if selected {
@@ -459,9 +519,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         draw.hDC,
                         window.fonts.body,
                         preset.name,
-                        rect(row.left + 8, row.top, row.right - row.left - 16, 23),
+                        rect(row.left + 8, row.top, row.right - row.left - 35, 23),
                         if selected { BLUE } else { PRIMARY },
                     );
+                    favorites::draw_star(draw.hDC, row, window.favorites.borrow().contains(index));
                 }
                 return 1;
             }
@@ -492,9 +553,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_COMMAND => {
             let id = (wp & 0xffff) as i32;
             let notification = (wp >> 16) as u32;
-            if id == PRESET_LIST && notification == LBN_SELCHANGE {
-                let index = SendMessageW(lp as HWND, LB_GETCURSEL, 0, 0);
-                if (0..PRESETS.len() as isize).contains(&index) {
+            if id == FAVORITES_FILTER && notification == BN_CLICKED {
+                window.filter_presets();
+            } else if id == PRESET_LIST && notification == LBN_SELCHANGE {
+                let row = SendMessageW(lp as HWND, LB_GETCURSEL, 0, 0);
+                let index = window.filtered.borrow().get(row as usize).copied();
+                if let Some(index) = index {
                     let normalized = PARAMS[0].normalized(index as f32);
                     window.model.edit(0, normalized);
                     window.sync();
@@ -508,6 +572,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     if index >= 0 {
                         window.model.edit(id, PARAMS[id].normalized(index as f32));
                         window.sync();
+                    }
+                }
+            }
+        }
+        favorites::TOGGLE_STAR => {
+            let index = window.filtered.borrow().get(wp).copied();
+            if let Some(index) = index {
+                let saved = window.favorites.borrow_mut().toggle(index);
+                match saved {
+                    Ok(()) => window.filter_presets(),
+                    Err(error) => {
+                        MessageBoxW(
+                            hwnd,
+                            wide(&error.to_string()).as_ptr(),
+                            wide("Save favorite").as_ptr(),
+                            MB_ICONWARNING,
+                        );
                     }
                 }
             }
@@ -588,6 +669,8 @@ impl IPlugViewTrait for View {
             model: Rc::clone(&self.model),
             hwnd: Cell::new(ptr::null_mut()),
             shown: Cell::new(None),
+            favorites: RefCell::new(Favorites::new(NAME)),
+            filtered: RefCell::new(Vec::new()),
             fonts: Fonts::new(),
         });
         let hwnd = CreateWindowExW(

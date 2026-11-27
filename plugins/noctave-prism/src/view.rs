@@ -25,6 +25,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{
+    favorites::{self, Favorites},
     params::{EDITIONS, P, PARAMS, Patch, ROUTES, Scale},
     presets::{CATEGORIES, COUNT, factory},
     synth::{display_wave, pulse_phase},
@@ -39,6 +40,7 @@ const CATEGORY: usize = 11;
 const PRESETS: usize = 12;
 const PREVIOUS: usize = 13;
 const NEXT: usize = 14;
+const FAVORITES_FILTER: usize = 15;
 const TAB: usize = 20;
 const EDITION: usize = 30;
 const TONE_PAGE: usize = 3;
@@ -154,6 +156,7 @@ struct Window {
     search: Cell<HWND>,
     category: Cell<HWND>,
     filter: RefCell<Vec<usize>>,
+    favorites: RefCell<Favorites>,
     shown: Cell<Option<Patch>>,
     updating: Cell<bool>,
     fonts: Fonts,
@@ -285,6 +288,13 @@ impl Window {
         self.category.set(category);
         SendMessageW(category, CB_SETCURSEL, 0, 0);
         ShowWindow(category, SW_SHOW);
+        self.child(
+            "BUTTON",
+            "Favorites only",
+            FAVORITES_FILTER,
+            WS_VISIBLE | BS_AUTOCHECKBOX as u32,
+            rect(32, 188, 220, 21),
+        );
         self.presets.set(self.child(
             "LISTBOX",
             "",
@@ -296,8 +306,9 @@ impl Window {
                 | LBS_NOINTEGRALHEIGHT as u32
                 | LBS_OWNERDRAWFIXED as u32
                 | LBS_HASSTRINGS as u32,
-            rect(30, 198, 228, 391),
+            rect(30, 213, 228, 376),
         ));
+        SetWindowSubclass(self.presets.get(), Some(favorites::preset_list), 1, 0);
         SendMessageW(self.presets.get(), LB_SETITEMHEIGHT, 0, 22);
         self.button("Previous", PREVIOUS, rect(30, 603, 108, 28));
         self.button("Next", NEXT, rect(150, 603, 108, 28));
@@ -533,17 +544,26 @@ impl Window {
         self.updating.set(true);
         let search = read_text(self.search.get()).trim().to_lowercase();
         let selection = SendMessageW(self.category.get(), CB_GETCURSEL, 0, 0).max(0) as usize;
+        let only_favorites = SendMessageW(
+            GetDlgItem(self.hwnd.get(), FAVORITES_FILTER as i32),
+            BM_GETCHECK,
+            0,
+            0,
+        ) != 0;
+        let favorites = self.favorites.borrow();
         SendMessageW(list, WM_SETREDRAW, 0, 0);
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
         let mut matching: Vec<_> = factory()
             .iter()
             .enumerate()
-            .filter(|(_, preset)| {
+            .filter(|(index, preset)| {
                 (selection == 0 || preset.category + 1 == selection)
                     && (search.is_empty() || preset.name.to_lowercase().contains(&search))
+                    && (!only_favorites || favorites.contains(*index))
             })
             .map(|(index, _)| index)
             .collect();
+        drop(favorites);
         matching.sort_unstable_by_key(|&index| {
             let preset = &factory()[index];
             (preset.category, preset.name)
@@ -615,6 +635,10 @@ impl Window {
     }
 
     unsafe fn sync(&self) {
+        let favorites_changed = self.favorites.borrow_mut().refresh();
+        if favorites_changed {
+            self.refresh_favorites();
+        }
         let patch = self.model.patch.get();
         let before = self.shown.replace(Some(patch));
         if before == Some(patch) {
@@ -639,6 +663,14 @@ impl Window {
         }
         self.updating.set(false);
         InvalidateRect(self.hwnd.get(), ptr::null(), 0);
+    }
+
+    unsafe fn refresh_favorites(&self) {
+        let list = self.presets.get();
+        let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0).max(0) as usize;
+        self.filter_bank();
+        let last = self.filter.borrow().len().saturating_sub(1);
+        SendMessageW(list, LB_SETTOPINDEX, top.min(last), 0);
     }
 
     unsafe fn paint(&self, dc: HDC) {
@@ -1156,10 +1188,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         factory()[index].name,
                         row.left + 9,
                         row.top,
-                        row.right - row.left - 18,
+                        row.right - row.left - 36,
                         22,
                         if selected { BLUE } else { TEXT },
                     );
+                    favorites::draw_star(draw.hDC, row, view.favorites.borrow().contains(index));
                 }
                 return 1;
             }
@@ -1200,6 +1233,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match id {
                 SEARCH if notification == EN_CHANGE => view.filter_bank(),
                 CATEGORY if notification == CBN_SELCHANGE => view.filter_bank(),
+                FAVORITES_FILTER if notification == BN_CLICKED => view.filter_bank(),
                 PRESETS if notification == LBN_SELCHANGE => {
                     let row = SendMessageW(view.presets.get(), LB_GETCURSEL, 0, 0);
                     let index = view.filter.borrow().get(row as usize).copied();
@@ -1240,6 +1274,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     view.commit(id - BASE, lp as HWND)
                 }
                 _ => {}
+            }
+            return 0;
+        }
+        favorites::TOGGLE_STAR => {
+            let index = view.filter.borrow().get(wp).copied();
+            if let Some(index) = index {
+                let saved = view.favorites.borrow_mut().toggle(index);
+                match saved {
+                    Ok(()) => view.refresh_favorites(),
+                    Err(error) => {
+                        MessageBoxW(
+                            hwnd,
+                            w(&error.to_string()).as_ptr(),
+                            w("Save favorite").as_ptr(),
+                            MB_ICONWARNING,
+                        );
+                    }
+                }
             }
             return 0;
         }
@@ -1355,6 +1407,7 @@ impl IPlugViewTrait for View {
             search: Cell::new(ptr::null_mut()),
             category: Cell::new(ptr::null_mut()),
             filter: RefCell::new(Vec::new()),
+            favorites: RefCell::new(Favorites::new(NAME)),
             shown: Cell::new(None),
             updating: Cell::new(false),
             fonts: Fonts::new(),

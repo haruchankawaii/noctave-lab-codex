@@ -1,5 +1,8 @@
 mod bank;
 mod engine;
+#[cfg(windows)]
+#[path = "../../shared/favorites.rs"]
+mod favorites;
 mod patch;
 mod profile;
 mod stream;
