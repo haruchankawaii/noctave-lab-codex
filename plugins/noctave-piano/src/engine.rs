@@ -1,8 +1,9 @@
-use std::sync::Arc;
+use std::{io, sync::Arc};
 
 use crate::{
     bank::{Bank, MAX_KEY, MIN_KEY, RATE, Sample},
     patch::{BEND_CENTER, P, Patch},
+    stream::Stream,
 };
 
 const VOICES: usize = 88;
@@ -14,6 +15,7 @@ struct Tap {
     sample: Sample,
     phase: f64,
     step: f64,
+    previous: [f32; 2],
 }
 
 impl Tap {
@@ -23,13 +25,25 @@ impl Tap {
             sample,
             phase: 0.0,
             step: f64::from(RATE / rate) * (semitones / 12.0).exp2(),
+            previous: [0.0; 2],
         }
     }
 
-    fn next(&mut self, bank: &Bank, speed: f32) -> Option<[f32; 2]> {
-        let value = bank.interpolate(self.sample, self.phase)?;
+    fn next(
+        &mut self,
+        stream: &Stream,
+        slot: usize,
+        speed: f32,
+        offline: bool,
+    ) -> Option<[f32; 2]> {
+        if (self.phase as usize).saturating_add(1) >= self.sample.frames {
+            return None;
+        }
+        self.previous = stream
+            .sample(slot, self.sample, self.phase, offline)
+            .unwrap_or_else(|| self.previous.map(|channel| channel * 0.96));
         self.phase += self.step * f64::from(speed);
-        Some(value)
+        Some(self.previous)
     }
 }
 
@@ -138,6 +152,8 @@ impl Settings {
 pub struct Piano {
     pub patch: Patch,
     bank: Arc<Bank>,
+    stream: Stream,
+    pub offline: bool,
     rate: f32,
     settings: Settings,
     notes: [Option<Voice>; VOICES],
@@ -158,7 +174,9 @@ impl Piano {
         let patch = Patch::from_program(0);
         Self {
             patch,
+            stream: Stream::new(Arc::clone(&bank), VOICES * 2 + RELEASES),
             bank,
+            offline: true,
             rate,
             settings: Settings::new(patch),
             notes: [None; VOICES],
@@ -175,10 +193,14 @@ impl Piano {
         }
     }
 
-    pub fn prepare(&mut self, rate: f32) {
-        let patch = self.patch;
-        *self = Self::new(Arc::clone(&self.bank), rate);
-        self.load_patch(patch);
+    pub fn prepare(&mut self, rate: f32) -> io::Result<()> {
+        self.stream.start()?;
+        self.rate = rate;
+        self.smoothing = 1.0 - (-1.0 / (0.0025 * rate)).exp();
+        self.tone_pole = 1.0 - (-std::f32::consts::TAU * 1_650.0 / rate).exp();
+        self.room = Room::new(rate);
+        self.reset();
+        Ok(())
     }
 
     pub fn reset(&mut self) {
@@ -268,10 +290,8 @@ impl Piano {
                     })
                     .map_or(0, |(i, _)| i)
             });
-        if let Some(mut replaced) = self.notes[index]
-            && let Some(pcm) = replaced.main.next(&self.bank, self.speed)
-        {
-            for (hold, source) in self.stolen.iter_mut().zip(pcm) {
+        if let Some(replaced) = self.notes[index] {
+            for (hold, source) in self.stolen.iter_mut().zip(replaced.main.previous) {
                 *hold += source * replaced.gain * replaced.damper;
             }
         }
@@ -413,9 +433,12 @@ impl Piano {
         for sample in &mut self.stolen {
             *sample *= 0.985;
         }
-        for slot in &mut self.notes {
+        for (index, slot) in self.notes.iter_mut().enumerate() {
             let Some(voice) = slot.as_mut() else { continue };
-            let Some(source) = voice.main.next(&self.bank, self.speed) else {
+            let Some(source) = voice
+                .main
+                .next(&self.stream, index * 2, self.speed, self.offline)
+            else {
                 *slot = None;
                 continue;
             };
@@ -427,7 +450,8 @@ impl Piano {
                 *channel += sample * gain;
             }
             if let Some(halo) = voice.halo.as_mut()
-                && let Some(source) = halo.next(&self.bank, self.speed)
+                && let Some(source) =
+                    halo.next(&self.stream, index * 2 + 1, self.speed, self.offline)
             {
                 let rise = (ms / 125.0).min(1.0);
                 stereo[0] += source[1] * gain * air * rise * 0.48;
@@ -438,10 +462,13 @@ impl Piano {
                 *slot = None;
             }
         }
-        for slot in &mut self.releases {
+        for (index, slot) in self.releases.iter_mut().enumerate() {
             let Some(tail) = slot.as_mut() else { continue };
             let speed = if tail.follows_bend { self.speed } else { 1.0 };
-            if let Some(sample) = tail.sample.next(&self.bank, speed) {
+            if let Some(sample) =
+                tail.sample
+                    .next(&self.stream, VOICES * 2 + index, speed, self.offline)
+            {
                 for (output, input) in stereo.iter_mut().zip(sample) {
                     *output += input * tail.gain;
                 }

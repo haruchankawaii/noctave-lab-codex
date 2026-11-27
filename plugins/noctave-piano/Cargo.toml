@@ -8,7 +8,6 @@ description = "Noctave Lab's sampled acoustic grand piano"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-memmap2 = "0.9"
 vst3 = "0.3.0"
 
 [target.'cfg(windows)'.dependencies]

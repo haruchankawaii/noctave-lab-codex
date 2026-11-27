@@ -1,7 +1,6 @@
-use memmap2::{Mmap, MmapOptions};
 use std::{
     fs::File,
-    io,
+    io::{self, Read, Seek, SeekFrom},
     path::Path,
     sync::{Arc, Mutex, Weak},
 };
@@ -16,7 +15,9 @@ const ROOTS: usize = 30;
 const STRINGS: usize = 23;
 const KEYS: usize = 88;
 const LAYERS: usize = 16;
-const FRAME_BYTES: usize = 6;
+pub const FRAME_BYTES: usize = 6;
+pub const PAGE_FRAMES: usize = 8_192;
+pub const PREFIX_FRAMES: usize = PAGE_FRAMES * 2;
 // The original SFZ velocity boundaries correspond to actual recorded attacks.
 const VELOCITY_TOP: [u8; LAYERS] = [
     26, 34, 36, 43, 46, 50, 56, 64, 72, 80, 88, 96, 104, 112, 120, 127,
@@ -26,12 +27,13 @@ const VELOCITY_TOP: [u8; LAYERS] = [
 pub struct Sample {
     pub root: u8,
     pub frames: usize,
-    offset: usize,
+    pub offset: usize,
+    prefix: usize,
 }
 
 pub struct Bank {
-    data: Mmap,
-    _file: File,
+    file: Mutex<File>,
+    prefixes: Vec<u8>,
     attacks: [[Sample; LAYERS]; ROOTS],
     hammer: [Sample; KEYS],
     resonance: [[Sample; 3]; STRINGS],
@@ -68,32 +70,33 @@ impl Bank {
             use std::os::windows::fs::OpenOptionsExt;
             options.share_mode(1); // Share readers. A mapped sample bank stays immutable.
         }
-        let file = options.open(path)?;
-        // The bank is a packaged, read-only resource. The Windows handle denies
-        // writes and deletion while any voice can address these pages.
-        let data = unsafe { MmapOptions::new().map(&file)? };
+        let mut file = options.open(path)?;
+        let length = file.metadata()?.len();
         let invalid = || {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Invalid or incomplete Concert Grand.pcm",
             )
         };
-        if data.get(..8) != Some(b"NCTPNO01")
-            || data.get(8..12) != Some(&48_000_u32.to_le_bytes())
-            || data.get(12..16) != Some(&(ENTRIES as u32).to_le_bytes())
+        let mut header = [0; HEADER_SIZE];
+        file.read_exact(&mut header)?;
+        if &header[..8] != b"NCTPNO01"
+            || header[8..12] != 48_000_u32.to_le_bytes()
+            || header[12..16] != (ENTRIES as u32).to_le_bytes()
         {
             return Err(invalid());
         }
+        let mut directory = vec![0; RECORD_SIZE * ENTRIES];
+        file.read_exact(&mut directory)?;
         let mut bank = Self {
-            data,
-            _file: file,
+            file: Mutex::new(file),
+            prefixes: Vec::new(),
             attacks: Default::default(),
             hammer: [Sample::default(); KEYS],
             resonance: Default::default(),
             pedal: Default::default(),
         };
         let mut next = HEADER_SIZE + RECORD_SIZE * ENTRIES;
-        let directory = bank.data.get(HEADER_SIZE..next).ok_or_else(invalid)?;
         for entry in directory.as_chunks::<RECORD_SIZE>().0 {
             let (kind, key, layer) = (entry[0], entry[1], usize::from(entry[2]));
             let offset = usize::try_from(u64::from_le_bytes(entry[4..12].try_into().unwrap()))
@@ -105,7 +108,7 @@ impl Bank {
             next = frames
                 .checked_mul(FRAME_BYTES)
                 .and_then(|size| offset.checked_add(size))
-                .filter(|&end| end <= bank.data.len())
+                .filter(|&end| end as u64 <= length)
                 .ok_or_else(invalid)?;
             let root_index = key
                 .checked_sub(MIN_KEY)
@@ -129,18 +132,36 @@ impl Bank {
                 root: key,
                 frames,
                 offset,
+                prefix: 0,
             };
         }
-        if next != bank.data.len() {
+        if next as u64 != length {
             return Err(invalid());
         }
-        // Fault in the first part of every attack on the loader's thread. Note
-        // tails stay file-backed and the bank is shared across all instances.
-        for attack in bank.attacks.iter().flatten() {
-            let end = attack.offset + attack.frames.min(3840) * FRAME_BYTES;
-            for &byte in bank.data[attack.offset..end].iter().step_by(4096) {
-                std::hint::black_box(byte);
-            }
+        let samples: Vec<_> = bank
+            .attacks
+            .iter_mut()
+            .flatten()
+            .chain(bank.hammer.iter_mut())
+            .chain(
+                bank.resonance
+                    .iter_mut()
+                    .flatten()
+                    .filter(|sample| sample.frames > 0),
+            )
+            .chain(bank.pedal.iter_mut().flatten())
+            .collect();
+        let bytes = |sample: &Sample| sample.frames.min(PREFIX_FRAMES + 1) * FRAME_BYTES;
+        let size = samples.iter().map(|sample| bytes(sample)).sum();
+        bank.prefixes = vec![0; size];
+        let file = bank.file.get_mut().unwrap();
+        let mut position = 0;
+        for sample in samples {
+            sample.prefix = position;
+            let end = position + bytes(sample);
+            file.seek(SeekFrom::Start(sample.offset as u64))?;
+            file.read_exact(&mut bank.prefixes[position..end])?;
+            position = end;
         }
         Ok(bank)
     }
@@ -166,19 +187,29 @@ impl Bank {
         self.pedal[usize::from(down)][usize::from(alternate)]
     }
 
-    #[inline]
-    pub fn interpolate(&self, sample: Sample, phase: f64) -> Option<[f32; 2]> {
-        let frame = phase as usize;
-        if frame >= sample.frames - 1 {
-            return None;
-        }
-        let position = sample.offset + frame * FRAME_BYTES;
-        let pcm = &self.data[position..position + 2 * FRAME_BYTES];
-        let value = |i| {
-            i32::from_le_bytes([0, pcm[i], pcm[i + 1], pcm[i + 2]]) as f32 * (1.0 / 2_147_483_648.0)
-        };
-        let t = (phase - frame as f64) as f32;
-        let (l, r) = (value(0), value(3));
-        Some([l + (value(6) - l) * t, r + (value(9) - r) * t])
+    pub fn read_page(&self, offset: usize, bytes: &mut [u8]) -> io::Result<()> {
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|_| io::Error::other("Piano bank interrupted"))?;
+        file.seek(SeekFrom::Start(offset as u64))?;
+        file.read_exact(bytes)
     }
+
+    #[inline]
+    pub fn prefix(&self, sample: Sample, frame: usize, fraction: f32) -> [f32; 2] {
+        interpolate(&self.prefixes[sample.prefix..], frame, fraction)
+    }
+}
+
+#[inline]
+pub fn interpolate(bytes: &[u8], frame: usize, t: f32) -> [f32; 2] {
+    let position = frame * FRAME_BYTES;
+    let value = |i| {
+        let i = position + i;
+        i32::from_le_bytes([0, bytes[i], bytes[i + 1], bytes[i + 2]]) as f32
+            * (1.0 / 2_147_483_648.0)
+    };
+    let (l, r) = (value(0), value(3));
+    [l + (value(6) - l) * t, r + (value(9) - r) * t]
 }

@@ -322,7 +322,9 @@ impl IAudioProcessorTrait for Processor {
             return kResultFalse;
         };
         let rate = setup.sampleRate as f32;
-        engine.prepare(rate);
+        if engine.prepare(rate).is_err() {
+            return kResultFalse;
+        }
         self.rate.store(rate.to_bits(), Ordering::Relaxed);
         kResultOk
     }
@@ -375,6 +377,7 @@ impl IAudioProcessorTrait for Processor {
             }
             return kResultOk;
         };
+        engine.offline = data.processMode == ProcessModes_::kOffline;
         let mut queues = [Queue::EMPTY; PARAMS.len()];
         let mut active = [0usize; PARAMS.len()];
         let mut count = 0;
