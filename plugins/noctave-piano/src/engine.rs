@@ -41,6 +41,7 @@ impl Tap {
         }
         self.previous = stream
             .sample(slot, self.sample, self.phase, offline)
+            .map(|stereo| stereo.map(|channel| channel * self.sample.calibration))
             .unwrap_or_else(|| self.previous.map(|channel| channel * 0.96));
         self.phase += self.step * f64::from(speed);
         Some(self.previous)
@@ -53,6 +54,8 @@ struct Voice {
     channel: i16,
     id: i32,
     held: bool,
+    restruck: bool,
+    hold_left: u32,
     age: u32,
     velocity: u8,
     gain: f32,
@@ -119,6 +122,7 @@ struct Settings {
     touch: f32,
     width: f32,
     release_ms: f32,
+    sustain_ms: f32,
     hammer: f32,
     resonance: f32,
     pedal_noise: f32,
@@ -137,6 +141,7 @@ impl Settings {
             touch: patch.plain(P::Touch) / 100.0,
             width: patch.plain(P::Width) / 100.0,
             release_ms: patch.plain(P::Release),
+            sustain_ms: patch.plain(P::SustainHold),
             hammer: patch.unit(P::Hammer),
             resonance: patch.unit(P::Resonance),
             pedal_noise: patch.unit(P::PedalNoise),
@@ -225,7 +230,7 @@ impl Piano {
         if !self.patch.apply(id, value) || self.patch == previous {
             return;
         }
-        if id < P::Bend as usize {
+        if id < P::Bend as usize || id == P::SustainHold as usize {
             self.settings = Settings::new(self.patch);
         }
         if id == P::Bend as usize || id == P::BendRange as usize || id == P::Program as usize {
@@ -246,12 +251,10 @@ impl Piano {
         self.target_speed = ((displacement / span) * self.settings.bend_range / 12.0).exp2();
     }
 
-    fn velocity(&self, velocity: f32) -> u8 {
-        let touch = 1.0 - self.settings.touch * 0.83;
+    fn velocity(&self, velocity: f32) -> f32 {
+        let touch = (-self.settings.touch).exp2();
         let soft = 1.0 - self.patch.unit(P::Soft) * 0.22;
-        (velocity.powf(touch) * soft * 127.0)
-            .round()
-            .clamp(1.0, 127.0) as u8
+        (velocity.powf(touch) * soft).clamp(1.0 / 127.0, 1.0)
     }
 
     pub fn note_on(&mut self, key: i16, channel: i16, id: i32, velocity: f32, tuning: f32) {
@@ -266,16 +269,20 @@ impl Piano {
             return;
         }
         let key = key as u8;
-        let velocity = self.velocity(velocity.min(1.0));
+        let touch = self.velocity(velocity.min(1.0));
+        let velocity = (touch * 127.0).round() as u8;
         let tuning = f64::from(tuning.clamp(-100.0, 100.0)) * 0.01;
         let rate = self.rate;
         for voice in self
             .notes
             .iter_mut()
             .flatten()
-            .filter(|voice| voice.key == key && voice.channel == channel && !voice.held)
+            .filter(|voice| voice.key == key && voice.channel == channel)
         {
-            voice.decay = voice.decay.min(release_multiplier(rate, 65.0));
+            voice.held = false;
+            voice.restruck = true;
+            voice.hold_left = 0;
+            voice.decay = voice.decay.min(release_multiplier(rate, 55.0));
         }
         let index = self
             .notes
@@ -295,11 +302,7 @@ impl Piano {
                 *hold += source * replaced.gain * replaced.damper;
             }
         }
-        let instrument_gain = if velocity < 26 {
-            (f32::from(velocity) / 26.0).powf(0.72)
-        } else {
-            1.0
-        };
+        let instrument_gain = 0.024 + 0.976 * touch.powf(1.36);
         let main = Tap::new(self.bank.attack(key, velocity), key, rate, tuning);
         let halo_key = key + 12;
         let halo = (halo_key <= MAX_KEY && self.settings.air > 0.0).then(|| {
@@ -316,12 +319,14 @@ impl Piano {
             channel,
             id,
             held: true,
+            restruck: false,
+            hold_left: 0,
             age: 0,
             velocity,
             gain: instrument_gain,
             damper: 1.0,
             decay: 1.0,
-            fade_ms: self.settings.attack_ms,
+            fade_ms: self.settings.attack_ms.max(0.28 + (1.0 - touch) * 0.46),
             main,
             halo,
         });
@@ -343,6 +348,7 @@ impl Piano {
         };
         let mut voice = self.notes[index].unwrap();
         voice.held = false;
+        voice.hold_left = (self.settings.sustain_ms * self.rate * 0.001).round() as u32;
         self.push_tail(
             self.bank.hammer(voice.key),
             voice.key,
@@ -350,7 +356,7 @@ impl Piano {
             true,
         );
         let pedal = self.patch.unit(P::Pedal);
-        if pedal < 0.5 {
+        if pedal < 0.5 && voice.hold_left == 0 {
             self.damp(&mut voice, pedal);
         }
         self.notes[index] = Some(voice);
@@ -392,7 +398,9 @@ impl Piano {
             self.push_tail(pedal, pedal.root, self.settings.pedal_noise * 0.11, false);
         }
         for index in 0..self.notes.len() {
-            if let Some(mut voice) = self.notes[index].filter(|voice| !voice.held) {
+            if let Some(mut voice) = self.notes[index]
+                .filter(|voice| !voice.held && !voice.restruck && voice.hold_left == 0)
+            {
                 if down && voice.damper > 0.05 {
                     voice.decay = 1.0;
                 } else if !down {
@@ -429,6 +437,8 @@ impl Piano {
         self.wheel += (self.patch.unit(P::Wheel) - self.wheel) * self.smoothing;
         let controls = self.settings;
         let air = controls.air * (0.75 + self.wheel * 0.48);
+        let pedal = self.patch.unit(P::Pedal);
+        let mut expired_holds = 0_u128;
         let mut stereo = self.stolen;
         for sample in &mut self.stolen {
             *sample *= 0.985;
@@ -443,6 +453,12 @@ impl Piano {
                 continue;
             };
             voice.age = voice.age.saturating_add(1);
+            if voice.hold_left > 0 {
+                voice.hold_left -= 1;
+                if voice.hold_left == 0 && pedal < 0.5 {
+                    expired_holds |= 1 << index;
+                }
+            }
             let ms = voice.age as f32 * (1_000.0 / self.rate);
             let fade = (ms / voice.fade_ms.max(0.16)).min(1.0);
             let gain = voice.gain * voice.damper * fade;
@@ -460,6 +476,14 @@ impl Piano {
             voice.damper *= voice.decay;
             if voice.damper < 0.00003 {
                 *slot = None;
+            }
+        }
+        while expired_holds != 0 {
+            let index = expired_holds.trailing_zeros() as usize;
+            expired_holds &= expired_holds - 1;
+            if let Some(mut voice) = self.notes[index] {
+                self.damp(&mut voice, pedal);
+                self.notes[index] = Some(voice);
             }
         }
         for (index, slot) in self.releases.iter_mut().enumerate() {
@@ -583,6 +607,50 @@ mod tests {
         piano.parameter(P::Pedal as usize, 0.0);
         measure_voice(&mut piano, 15_000);
         assert!(piano.notes.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn sustain_hold_delays_damping_and_a_restrike_replaces_the_held_string() {
+        let mut piano = Piano::new(recorded_bank(), 48_000.0);
+        piano.parameter(P::SustainHold as usize, 0.25);
+        piano.parameter(P::Release as usize, 1.0);
+        piano.note_on(48, 0, 1, 0.70, 0.0);
+        measure_voice(&mut piano, 4800);
+        piano.note_off(48, 0, 1);
+        let (sustained, _) = measure_voice(&mut piano, 43_200);
+        let voice = piano.notes.iter().flatten().next().unwrap();
+        assert!(sustained > 0.003 && (voice.hold_left, voice.decay) == (4800, 1.0));
+        measure_voice(&mut piano, 5000);
+        assert!(piano.notes.iter().flatten().next().unwrap().decay < 1.0);
+        piano.note_on(48, 0, 2, 0.85, 0.0);
+        measure_voice(&mut piano, 5600);
+        assert_eq!(
+            piano
+                .notes
+                .iter()
+                .flatten()
+                .map(|v| v.id)
+                .collect::<Vec<_>>(),
+            [2]
+        );
+    }
+
+    #[test]
+    fn increasing_midi_velocity_keeps_the_piano_attack_progressively_louder() {
+        let mut piano = Piano::new(recorded_bank(), 48_000.0);
+        for note in [36, 60, 76] {
+            let mut previous = 0.0;
+            for velocity in [16_u8, 32, 48, 64, 80, 96, 112, 127] {
+                piano.reset();
+                piano.note_on(note, 0, 1, f32::from(velocity) / 127.0, 0.0);
+                let (level, _) = measure_voice(&mut piano, 5760);
+                assert!(
+                    level > previous,
+                    "note {note}, velocity {velocity}, {level} <= {previous}"
+                );
+                previous = level;
+            }
+        }
     }
 
     #[test]

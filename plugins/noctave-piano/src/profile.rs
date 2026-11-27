@@ -8,13 +8,16 @@ pub(crate) const BANK_RESOURCE: &str = "Concert Grand.pcm";
 pub(crate) const SUBCATEGORY: &str = "Instrument|Piano";
 pub(crate) const PROCESSOR_ID: TUID = uid(0xCFB7E924, 0x4E194DBC, 0xAC304C40, 0xAA04765A);
 pub(crate) const CONTROLLER_ID: TUID = uid(0xF1DE5CA8, 0x38EC47CC, 0xADC456C6, 0x8635CC3B);
-pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCTPST02";
+pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCTPST03";
+pub(crate) const STATE_VERSION: u8 = 3;
+pub(crate) const STATE_EXTRAS: &[P] = &[P::SustainHold];
 pub(crate) const TAIL_SECONDS: f32 = 8.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {
     match header {
         b"NCTPST01" => Some(1),
         b"NCTPST02" => Some(2),
+        value if value == STATE_MAGIC => Some(STATE_VERSION),
         _ => None,
     }
 }
@@ -59,16 +62,18 @@ mod editor {
         &[]
     }
 
-    pub(crate) const FIELDS: [Field; 13] = [
+    pub(crate) const FIELDS: [Field; 15] = [
+        field(P::PedalNoise, "Pedal Noise", 394, 10, 112),
+        field(P::BendRange, "Bend Range", 517, 10, 112),
         field(P::Output, "Output", 654, 10, 111),
         field(P::Tone, "Brightness", 271, 169, 112),
         field(P::Touch, "Touch", 394, 169, 112),
         field(P::Width, "Stereo Width", 517, 169, 112),
-        field(P::BendRange, "Bend Range", 640, 169, 112),
+        field(P::SustainHold, "Sustain Hold", 640, 169, 112),
         field(P::Release, "Damper Release", 271, 293, 112),
         field(P::Hammer, "Key Noise", 394, 293, 112),
         field(P::Resonance, "String Resonance", 517, 293, 112),
-        field(P::PedalNoise, "Pedal Noise", 640, 293, 112),
+        field(P::Pedal, "Sustain Pedal", 640, 293, 112),
         field(P::Hall, "Room Mix", 271, 417, 112),
         field(P::Size, "Room Size", 394, 417, 112),
         field(P::Air, "Octave Halo", 517, 417, 112),
@@ -81,7 +86,10 @@ pub(crate) use editor::*;
 
 #[cfg(test)]
 mod tests {
-    use crate::{patch::{EDITABLE_END, P, PARAMS, Patch}, vst::{decode, encode}};
+    use crate::{
+        patch::{EDITABLE_END, P, PARAMS, Patch},
+        vst::{decode, encode},
+    };
 
     #[test]
     fn release_accepts_two_seconds_and_reads_legacy_times() {
@@ -93,7 +101,14 @@ mod tests {
         let mut old = encode(Patch::from_program(0));
         old[..8].copy_from_slice(b"NCTPST01");
         old[8 + id * 4..12 + id * 4].copy_from_slice(&0.5_f32.to_le_bytes());
-        assert!((decode(old).unwrap().plain(P::Release) - 367.5).abs() < 0.001);
+        assert!(
+            (decode(&old[..8 + EDITABLE_END * 4])
+                .unwrap()
+                .plain(P::Release)
+                - 367.5)
+                .abs()
+                < 0.001
+        );
     }
 
     #[test]
@@ -101,13 +116,15 @@ mod tests {
         let mut patch = Patch::from_program(24);
         patch.apply(P::Air as usize, 0.315);
         patch.apply(P::Bend as usize, 1.0);
+        patch.apply(P::SustainHold as usize, 0.44);
         let mut state = encode(patch);
-        let restored = decode(state).unwrap();
+        let restored = decode(&state).unwrap();
         assert_eq!(restored.0[..EDITABLE_END], patch.0[..EDITABLE_END]);
         assert_eq!(restored.plain(P::Program), 24.0);
         assert_eq!(restored.unit(P::Air), 0.315);
         assert_eq!(restored.unit(P::Bend), crate::patch::BEND_CENTER);
+        assert_eq!(restored.unit(P::SustainHold), 0.44);
         state[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(decode(state).is_none());
+        assert!(decode(&state).is_none());
     }
 }

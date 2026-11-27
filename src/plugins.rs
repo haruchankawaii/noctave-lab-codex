@@ -977,6 +977,9 @@ impl PluginInstrument {
                 MidiControl::Modulation(value) => vst3_host::MidiEvent::ControlChange {
                     channel: MidiChannel::Ch1, controller: 1, value,
                 },
+                MidiControl::Sustain(value) => vst3_host::MidiEvent::ControlChange {
+                    channel: MidiChannel::Ch1, controller: 64, value,
+                },
             };
             plugin.send_midi_event_at(event, offset as i32).map_err(|error| error.to_string())?;
         }

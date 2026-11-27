@@ -484,7 +484,7 @@ struct App {
     midi_ports: Vec<midi_io::MidiPort>,
     midi_selected: Option<usize>,
     sustained: HashSet<(Uuid, u8)>,
-    live_midi_controls: HashMap<Uuid, [MidiControl; 2]>,
+    live_midi_controls: HashMap<Uuid, [MidiControl; MidiControl::COUNT]>,
     deferred: HashMap<(Uuid, u8, u8), usize>,
     live_notes: LiveNotes,
     takes: HashMap<Uuid, MidiTake>,
@@ -1752,6 +1752,11 @@ impl App {
     }
     fn reset_live_notes(&mut self) {
         if let Some(engine) = &self.engine {
+            for (&track, controls) in &self.live_midi_controls {
+                if controls[MidiControl::Sustain(0).index()] != MidiControl::Sustain(0) {
+                    engine.controller(track, 64, 0);
+                }
+            }
             engine.panic();
         }
         let beat = self.position();
@@ -1773,6 +1778,11 @@ impl App {
             .collect();
         self.live_notes.held.retain(|(id, _, _), _| *id != track);
         if let Some(engine) = &self.engine {
+            if self.live_midi_controls.get(&track).is_some_and(|controls| {
+                controls[MidiControl::Sustain(0).index()] != MidiControl::Sustain(0)
+            }) {
+                engine.controller(track, 64, 0);
+            }
             for pitch in pitches {
                 engine.note(track, pitch, 0.0, false);
             }
@@ -1792,6 +1802,14 @@ impl App {
         self.sustained.retain(|(id, _)| *id != track);
         self.live_midi_controls.remove(&track);
         self.deferred.retain(|(id, _, _), _| *id != track);
+    }
+    fn instrument_handles_sustain(&self, track: Uuid) -> bool {
+        self.ui.project.find_track(track).is_some_and(|track| {
+            matches!(track.native_instrument, Some(noctave_lab::synth::NativeInstrument::Synth(_)))
+                || track.plugin.as_ref().is_some_and(|plugin| {
+                    matches!(plugin.name.as_str(), "Noctave Piano" | "Noctave Prism" | "Noctave Guitar")
+                })
+        })
     }
     fn note_at(
         &mut self,
@@ -2035,7 +2053,7 @@ impl App {
                         );
                     }
                     MidiMessage::NoteOff { channel, pitch } => {
-                        if self.sustained.contains(&(track, channel)) {
+                        if self.sustained.contains(&(track, channel)) && !self.instrument_handles_sustain(track) {
                             *self.deferred.entry((track, channel, pitch)).or_default() += 1;
                         } else {
                             self.note_at(
@@ -2053,7 +2071,14 @@ impl App {
                         controller: 64,
                         value,
                     } => {
-                        if value >= 64 {
+                        let direct_pedal = self.instrument_handles_sustain(track);
+                        if direct_pedal {
+                            self.capture_midi_control(track, MidiControl::Sustain(value), event.received_at);
+                            if let Some(engine) = &self.engine {
+                                engine.controller(track, 64, value);
+                            }
+                        }
+                        if value >= 64 || direct_pedal && value > 0 {
                             self.sustained.insert((track, channel));
                         } else {
                             self.sustained.remove(&(track, channel));
@@ -2105,6 +2130,12 @@ impl App {
                         self.deferred
                             .retain(|(id, ch, _), _| *id != track || *ch != channel);
                         self.sustained.remove(&(track, channel));
+                        if self.instrument_handles_sustain(track) {
+                            self.capture_midi_control(track, MidiControl::Sustain(0), event.received_at);
+                            if let Some(engine) = &self.engine {
+                                engine.controller(track, 64, 0);
+                            }
+                        }
                         // A shared kit receives one global controller, including
                         // when the destination is an individual MIDI lane. Keep
                         // voices held by sibling lanes or other input sources.
@@ -6932,6 +6963,28 @@ mod tests {
         assert_eq!(restored.find_track(id).unwrap().plugin.as_ref().unwrap().parameters[&9], 0.6);
         assert!(app.ui.undo());
         assert!(app.ui.project.find_track(id).unwrap().plugin.as_ref().unwrap().parameters.is_empty());
+    }
+
+    #[test]
+    fn piano_take_saves_pedal_motion_without_lengthening_the_key_press() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = offline_app(directory.path());
+        let id = app.ui.project.add_track(TrackKind::Midi);
+        let track = app.ui.project.find_track_mut(id).unwrap();
+        track.armed = true;
+        track.plugin = Some(instrument("CFB7E9244E194DBCAC304C40AA04765A", "Noctave Piano"));
+        app.ui.selected_track = Some(id);
+        app.takes.insert(id, take(id, 0.0));
+        let burst = [[0x90, 60, 65], [0xb0, 64, 127], [0x80, 60, 0]];
+        app.route_midi_events(burst.into_iter().map(|data| event(midi_io::decode_message(&data).unwrap())).collect());
+        assert!(app.sustained.contains(&(id, 0)));
+        assert!(app.takes[&id].active.is_empty());
+        assert_eq!(app.takes[&id].notes.len(), 1);
+        app.route_midi_events(vec![event(midi_io::decode_message(&[0xb0, 64, 0]).unwrap())]);
+        app.stop_recording();
+        let clip = &app.ui.project.find_track(id).unwrap().clips[0];
+        assert_eq!(clip.effective_notes().len(), 1);
+        assert_eq!(clip.midi_controls.iter().map(|point| point.control).collect::<Vec<_>>(), [MidiControl::Sustain(127), MidiControl::Sustain(0)]);
     }
 
     #[test]

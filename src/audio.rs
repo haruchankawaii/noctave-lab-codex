@@ -2124,7 +2124,7 @@ struct RenderTrack {
     events: Vec<MidiEvent>,
     controls: Vec<MidiControlPoint>,
     pending_controls: Vec<(usize, MidiControl)>,
-    sequenced_controls: [MidiControl; 2],
+    sequenced_controls: [MidiControl; MidiControl::COUNT],
     chase_controls: bool,
     pending: Vec<(PluginNoteEvent, i32)>,
     audition_releases: std::collections::HashMap<i32, (u8, usize)>,
@@ -2394,6 +2394,7 @@ impl RenderTrack {
                 match neutral {
                     MidiControl::PitchBend(value) => self.pitch_bend(value),
                     MidiControl::Modulation(value) => self.control_change(1, value),
+                    MidiControl::Sustain(value) => self.control_change(64, value),
                 }
             }
         }
@@ -2403,14 +2404,14 @@ impl RenderTrack {
         let first = self.controls.partition_point(|point| point.beat < start);
         if chase || self.chase_controls {
             let mut initial = MidiControl::NEUTRAL;
-            let mut seen = [false; 2];
+            let mut seen = [false; MidiControl::COUNT];
             for point in self.controls[..first].iter().rev() {
                 let index = point.control.index();
                 if !seen[index] {
                     seen[index] = true;
                     initial[index] = point.control;
                 }
-                if seen[0] && seen[1] {
+                if seen.iter().all(|seen| *seen) {
                     break;
                 }
             }
@@ -9009,7 +9010,7 @@ mod tests {
         actual.seek(0.5);
         actual.render(&[], &mut held).unwrap();
         assert_eq!(actual.tracks[0].sequenced_controls, [
-            MidiControl::PitchBend(16383), MidiControl::Modulation(100)
+            MidiControl::PitchBend(16383), MidiControl::Modulation(100), MidiControl::Sustain(0)
         ]);
         assert!(has_native_audio(&held), "seek chases the note and both controllers");
         actual.seek(1.1);

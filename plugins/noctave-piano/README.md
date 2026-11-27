@@ -2,11 +2,11 @@
 
 Noctave Piano is a Windows x64 VST3 with 32 factory presets and stereo recordings of a Yamaha C5 acoustic grand. Concert Grand uses the original stereo samples with minimal ambience. Piano Angel adds a soft octave layer and longer room decay. The intimate, mix and atmosphere presets are voicings of the same instrument.
 
-The bank covers all 88 keys with 30 recorded positions and 16 recorded dynamic layers. Nearby notes are transposed by at most one semitone. The instrument has 88 main voices, string resonance, half-pedal damping and a damper release that accepts up to 2000 ms. Key and pedal noises are optional and default to zero. Modulation (CC1) raises brightness and ambience. Pitch bend starts at ±2 semitones and follows the Bend Range setting.
+The bank covers all 88 keys with 30 recorded positions and 16 recorded dynamic layers. Nearby notes are transposed by at most one semitone. Sample levels are calibrated across velocities to preserve a progressive response when you play harder. Repeated strikes damp the previous voice on that key. The instrument has 88 main voices, string resonance and half-pedal damping. **Sustain Hold** keeps a released note ringing for up to 4000 ms. **Damper Release** then fades the note for up to 2000 ms. **Sustain Pedal** and MIDI CC64 control the damper pedal. Key and pedal noises are optional and default to zero. Modulation (CC1) raises brightness and ambience. Pitch bend starts at ±2 semitones and follows the Bend Range setting.
 
 ## Open in Noctave Lab
 
-Open **Library → Instruments**, drag **Noctave Piano** onto a MIDI track and choose **Open Plug-in Window**. Click a preset in the left panel. Click a numeric field and press Enter to apply its value. Projects preserve presets and manual settings.
+Open **Library → Instruments**, drag **Noctave Piano** onto a MIDI track and choose **Open Plug-in Window**. Click a preset in the left panel to load it. Click its star to save it, then choose **Favorites only** to find it. Click a numeric field and press Enter to apply its value. Projects preserve presets and manual settings.
 
 For another Windows x64 host, copy the entire **Noctave Piano.vst3** folder to a directory the host scans. The **Concert Grand.pcm** resource must stay with the bundle. Instances share preloaded attacks. A background thread streams the rest of each active sample into fixed-size buffers during live playback.
 

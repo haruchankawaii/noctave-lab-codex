@@ -29,6 +29,7 @@ pub struct Sample {
     pub frames: usize,
     pub offset: usize,
     prefix: usize,
+    pub calibration: f32,
 }
 
 pub struct Bank {
@@ -133,6 +134,7 @@ impl Bank {
                 frames,
                 offset,
                 prefix: 0,
+                calibration: 1.0,
             };
         }
         if next as u64 != length {
@@ -162,6 +164,23 @@ impl Bank {
             file.seek(SeekFrom::Start(sample.offset as u64))?;
             file.read_exact(&mut bank.prefixes[position..end])?;
             position = end;
+        }
+        for layers in &mut bank.attacks {
+            let powers = layers.each_ref().map(|sample| {
+                let frames = sample.frames.min(5_760);
+                let data = &bank.prefixes[sample.prefix..sample.prefix + frames * FRAME_BYTES];
+                let sum: f32 = data
+                    .as_chunks::<6>()
+                    .0
+                    .iter()
+                    .map(|frame| decode_pcm(frame, 0).powi(2) + decode_pcm(frame, 3).powi(2))
+                    .sum();
+                (sum / (2 * frames) as f32).sqrt()
+            });
+            let reference = powers[LAYERS - 1].max(0.0001);
+            for (sample, power) in layers.iter_mut().zip(powers) {
+                sample.calibration = (reference / power.max(0.0001)).clamp(0.13, 48.0);
+            }
         }
         Ok(bank)
     }
@@ -205,11 +224,12 @@ impl Bank {
 #[inline]
 pub fn interpolate(bytes: &[u8], frame: usize, t: f32) -> [f32; 2] {
     let position = frame * FRAME_BYTES;
-    let value = |i| {
-        let i = position + i;
-        i32::from_le_bytes([0, bytes[i], bytes[i + 1], bytes[i + 2]]) as f32
-            * (1.0 / 2_147_483_648.0)
-    };
+    let value = |i| decode_pcm(bytes, position + i);
     let (l, r) = (value(0), value(3));
     [l + (value(6) - l) * t, r + (value(9) - r) * t]
+}
+
+#[inline]
+fn decode_pcm(bytes: &[u8], i: usize) -> f32 {
+    i32::from_le_bytes([0, bytes[i], bytes[i + 1], bytes[i + 2]]) as f32 * (1.0 / 2_147_483_648.0)
 }

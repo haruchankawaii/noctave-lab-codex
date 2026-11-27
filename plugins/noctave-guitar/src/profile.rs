@@ -9,6 +9,8 @@ pub(crate) const SUBCATEGORY: &str = "Instrument|Guitar";
 pub(crate) const PROCESSOR_ID: TUID = uid(0x63E45953, 0x926F4334, 0x9D24161A, 0xD07EBBB9);
 pub(crate) const CONTROLLER_ID: TUID = uid(0x823F195B, 0x2C20441F, 0xA3C4B3FA, 0x003C9E63);
 pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCTGST01";
+pub(crate) const STATE_VERSION: u8 = 1;
+pub(crate) const STATE_EXTRAS: &[P] = &[];
 pub(crate) const TAIL_SECONDS: f32 = 8.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {

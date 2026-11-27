@@ -1233,6 +1233,7 @@ impl NativeSynth {
                 match control {
                     MidiControl::PitchBend(value) => self.pitch_bend(value),
                     MidiControl::Modulation(value) => self.control_change(1, value),
+                    MidiControl::Sustain(value) => self.control_change(64, value),
                 }
             }
             for &(event, id) in events {

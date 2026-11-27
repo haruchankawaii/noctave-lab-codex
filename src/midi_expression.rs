@@ -6,22 +6,25 @@ use std::collections::BTreeMap;
 pub enum MidiControl {
     PitchBend(u16),
     Modulation(u8),
+    Sustain(u8),
 }
 
 impl MidiControl {
-    pub const NEUTRAL: [Self; 2] = [Self::PitchBend(8192), Self::Modulation(0)];
+    pub const COUNT: usize = 3;
+    pub const NEUTRAL: [Self; Self::COUNT] = [Self::PitchBend(8192), Self::Modulation(0), Self::Sustain(0)];
 
     pub fn index(self) -> usize {
         match self {
             Self::PitchBend(_) => 0,
             Self::Modulation(_) => 1,
+            Self::Sustain(_) => 2,
         }
     }
 
     pub fn is_valid(self) -> bool {
         match self {
             Self::PitchBend(value) => value <= 16383,
-            Self::Modulation(value) => value <= 127,
+            Self::Modulation(value) | Self::Sustain(value) => value <= 127,
         }
     }
 }
@@ -39,7 +42,7 @@ pub(crate) fn window(
     start: f64,
     end: f64,
 ) -> Vec<MidiControlPoint> {
-    let mut prior = [None::<MidiControlPoint>; 2];
+    let mut prior = [None::<MidiControlPoint>; MidiControl::COUNT];
     let mut inside = Vec::new();
     for &point in points {
         if point.beat < start {
@@ -58,7 +61,7 @@ pub(crate) fn window(
     clipped
 }
 
-/// Pitch and modulation act on the instrument channel. If expressive clips
+/// Controllers act on the instrument channel. If expressive clips
 /// overlap, the last controller event wins until its source clip ends.
 pub(crate) fn schedule<'a>(clips: impl IntoIterator<Item = &'a Clip>) -> Vec<MidiControlPoint> {
     let mut edges = Vec::new();
@@ -81,7 +84,7 @@ pub(crate) fn schedule<'a>(clips: impl IntoIterator<Item = &'a Clip>) -> Vec<Mid
     }
     edges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.is_some().cmp(&b.2.is_some())));
 
-    let mut active: [BTreeMap<usize, (usize, MidiControl)>; 2] = Default::default();
+    let mut active: [BTreeMap<usize, (usize, MidiControl)>; MidiControl::COUNT] = Default::default();
     let mut current = MidiControl::NEUTRAL;
     let mut schedule = Vec::new();
     let mut order = 0;

@@ -69,8 +69,9 @@ parameters! {
     BendRange: "Bend Range", "st", 1.0, 12.0, 11;
     Bend: "Pitch Bend", "%", -100.0, 100.0, 0;
     Wheel: "Mod Wheel", "%", 0.0, 100.0, 0;
-    Pedal: "Sustain", "%", 0.0, 100.0, 0;
+    Pedal: "Sustain Pedal", "%", 0.0, 100.0, 0;
     Soft: "Soft Pedal", "%", 0.0, 100.0, 0;
+    SustainHold: "Sustain Hold", "ms", 0.0, 4_000.0, 0;
 }
 
 pub const BEND_CENTER: f32 = 8192.0 / 16383.0;
@@ -108,7 +109,8 @@ impl Patch {
             let previous = parameter.plain(self.0[id]) as usize;
             if index != previous {
                 let mut next = Self::from_program(index);
-                next.0[EDITABLE_END..].copy_from_slice(&self.0[EDITABLE_END..]);
+                let live = EDITABLE_END..P::SustainHold as usize;
+                next.0[live.clone()].copy_from_slice(&self.0[live]);
                 *self = next;
             }
         } else {

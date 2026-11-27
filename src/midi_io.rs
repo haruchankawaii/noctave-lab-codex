@@ -88,7 +88,13 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
         let mut pedal = [false; 16];
         let mut notes = Vec::new();
         let mut controls = Vec::new();
-        let mut note_channels = 0_u16;
+        let note_channels = events.iter().fold(0_u16, |channels, event| match event.kind {
+            TrackEventKind::Midi { channel, message: FileMessage::NoteOn { vel, .. } } if vel.as_int() > 0 => {
+                channels | (1 << channel.as_int())
+            }
+            _ => channels,
+        });
+        let separate_pedal = note_channels.count_ones() == 1;
         let mut incomplete_count = 0;
         for event in events {
             tick = tick
@@ -118,7 +124,6 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
                     let channel = channel.as_int();
                     match message {
                         FileMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
-                            note_channels |= 1 << channel;
                             active
                                 .entry((channel, key.as_int()))
                                 .or_default()
@@ -151,6 +156,13 @@ pub fn import_file(path: impl AsRef<Path>) -> Result<MidiImport, String> {
                         FileMessage::Controller { controller, value }
                             if controller.as_int() == 64 =>
                         {
+                            if separate_pedal {
+                                controls.push((channel, MidiControlPoint {
+                                    beat: tick as f64 / ticks_per_beat,
+                                    control: MidiControl::Sustain(value.as_int()),
+                                }));
+                                continue;
+                            }
                             let down = value.as_int() >= 64;
                             if pedal[channel as usize] && !down {
                                 for (pitch, start) in sustained.remove(&channel).unwrap_or_default()
@@ -441,6 +453,7 @@ pub fn export_file(project: &Project, path: impl AsRef<Path>) -> Result<(), Stri
             let message = match point.control {
                 MidiControl::PitchBend(value) => FileMessage::PitchBend { bend: midly::PitchBend(u14::new(value)) },
                 MidiControl::Modulation(value) => FileMessage::Controller { controller: u7::new(1), value: u7::new(value) },
+                MidiControl::Sustain(value) => FileMessage::Controller { controller: u7::new(64), value: u7::new(value) },
             };
             events.push((beats_to_ticks(point.beat)?, 1, TrackEventKind::Midi {
                 channel: u4::new(channel),
@@ -1109,11 +1122,13 @@ mod tests {
         let mut project = Project::new();
         let id = project.add_track(TrackKind::Midi);
         let mut clip = crate::model::Clip::midi("Held A", 1.0, 2.0, vec![Note {
-            pitch: 69, velocity: 42.0 / 127.0, start_beat: 0.0, length_beats: 2.0, string_position: None,
+            pitch: 69, velocity: 42.0 / 127.0, start_beat: 0.0, length_beats: 1.0, string_position: None,
         }]);
         clip.midi_controls = vec![
             MidiControlPoint { beat: 0.5, control: MidiControl::PitchBend(14310) },
             MidiControlPoint { beat: 0.75, control: MidiControl::Modulation(98) },
+            MidiControlPoint { beat: 0.875, control: MidiControl::Sustain(127) },
+            MidiControlPoint { beat: 1.75, control: MidiControl::Sustain(0) },
         ];
         project.find_track_mut(id).unwrap().clips.push(clip);
         export_file(&project, &path).unwrap();
@@ -1121,9 +1136,12 @@ mod tests {
         let track = &read.tracks[0];
         assert_eq!(track.notes.len(), 1);
         assert_eq!(track.notes[0].velocity, 42.0 / 127.0);
-        assert_eq!(track.controls[..2], [
+        assert_eq!(track.notes[0].length_beats, 1.0);
+        assert_eq!(track.controls[..4], [
             MidiControlPoint { beat: 1.5, control: MidiControl::PitchBend(14310) },
             MidiControlPoint { beat: 1.75, control: MidiControl::Modulation(98) },
+            MidiControlPoint { beat: 1.875, control: MidiControl::Sustain(127) },
+            MidiControlPoint { beat: 2.75, control: MidiControl::Sustain(0) },
         ]);
     }
 

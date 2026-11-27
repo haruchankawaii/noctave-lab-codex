@@ -16,15 +16,16 @@ use crate::{
     bank::Bank,
     patch::{EDITABLE_END, P, PARAMS, PRESETS, Patch},
     profile::{
-        self, BANK_RESOURCE, CONTROLLER_ID, Engine, PROCESSOR_ID, STATE_MAGIC, SUBCATEGORY,
-        TAIL_SECONDS,
+        self, BANK_RESOURCE, CONTROLLER_ID, Engine, PROCESSOR_ID, STATE_EXTRAS, STATE_MAGIC,
+        STATE_VERSION, SUBCATEGORY, TAIL_SECONDS,
     },
 };
 
 pub(crate) use crate::profile::NAME;
 const VENDOR: &str = "Noctave Lab";
 const LIST_ID: ProgramListID = 1;
-const STATE_SIZE: usize = 8 + 4 * EDITABLE_END;
+const LEGACY_STATE_SIZE: usize = 8 + 4 * EDITABLE_END;
+const STATE_SIZE: usize = LEGACY_STATE_SIZE + 4 * STATE_EXTRAS.len();
 
 fn copy_ascii<const N: usize>(value: &str, field: &mut [c_char; N]) {
     field.fill(0);
@@ -43,16 +44,41 @@ fn copy_text(value: &str, field: &mut String128) {
 pub(crate) fn encode(patch: Patch) -> [u8; STATE_SIZE] {
     let mut bytes = [0; STATE_SIZE];
     bytes[..8].copy_from_slice(STATE_MAGIC);
-    for (destination, value) in bytes[8..].as_chunks_mut::<4>().0.iter_mut().zip(patch.0) {
+    for (destination, value) in bytes[8..LEGACY_STATE_SIZE]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(patch.0)
+    {
         *destination = value.to_le_bytes();
+    }
+    for (chunk, &id) in bytes[LEGACY_STATE_SIZE..]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(STATE_EXTRAS)
+    {
+        *chunk = patch.0[id as usize].to_le_bytes();
     }
     bytes
 }
 
-pub(crate) fn decode(bytes: [u8; STATE_SIZE]) -> Option<Patch> {
-    let version = profile::state_version(&bytes[..8])?;
+fn state_size(version: u8) -> usize {
+    if version == STATE_VERSION {
+        STATE_SIZE
+    } else {
+        LEGACY_STATE_SIZE
+    }
+}
+
+pub(crate) fn decode(bytes: &[u8]) -> Option<Patch> {
+    let version = profile::state_version(bytes.get(..8)?)?;
+    if bytes.len() != state_size(version) {
+        return None;
+    }
     let mut patch = Patch::from_program(0);
-    for (id, chunk) in bytes[8..].as_chunks::<4>().0.iter().enumerate() {
+    let ids = (0..EDITABLE_END).chain(STATE_EXTRAS.iter().map(|id| *id as usize));
+    for (id, chunk) in ids.zip(bytes[8..].as_chunks::<4>().0) {
         let value = f32::from_le_bytes(*chunk);
         if !(0.0..=1.0).contains(&value) {
             return None;
@@ -69,16 +95,23 @@ unsafe fn load_state(stream: *mut IBStream) -> Option<Patch> {
     let stream = ComRef::from_raw(stream)?;
     let mut data = [0u8; STATE_SIZE];
     let mut at = 0;
-    while at < data.len() {
+    let mut size = 8;
+    loop {
         let mut read = 0;
-        let remaining = data.len() - at;
+        let remaining = size - at;
         let result = stream.read(data[at..].as_mut_ptr().cast(), remaining as i32, &mut read);
         if result != kResultOk || read <= 0 || read as usize > remaining {
             return None;
         }
         at += read as usize;
+        if at == 8 {
+            size = state_size(profile::state_version(&data[..8])?);
+        }
+        if at == size {
+            break;
+        }
     }
-    decode(data)
+    decode(&data[..size])
 }
 
 unsafe fn store_state(stream: *mut IBStream, patch: Patch) -> tresult {
@@ -553,7 +586,9 @@ impl IEditControllerTrait for Controller {
         if index as usize == P::Program as usize {
             info.flags |= kIsProgramChange | kIsList;
         }
-        if index as usize >= P::Bend as usize {
+        if index as usize >= P::Bend as usize
+            && !STATE_EXTRAS.iter().any(|param| *param as i32 == index)
+        {
             info.flags = kIsHidden;
         }
         kResultOk
