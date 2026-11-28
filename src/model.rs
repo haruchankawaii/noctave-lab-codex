@@ -2122,6 +2122,20 @@ impl Project {
         Self::load(Self::recovery_path(path))
     }
 
+    /// Returns a valid autosave newer than an existing primary document.
+    /// The caller can offer it without replacing the user's last manual save.
+    pub fn newer_recovery(path: impl AsRef<Path>) -> Option<Self> {
+        let path = path.as_ref();
+        let recovery = Self::recovery_path(path);
+        let saved_at = fs::metadata(path).ok()?.modified().ok()?;
+        let recovered_at = fs::metadata(&recovery).ok()?.modified().ok()?;
+        if recovered_at > saved_at {
+            Self::load(&recovery).ok()
+        } else {
+            None
+        }
+    }
+
     /// Reads the primary file first; if damaged/missing, tries recovery then backup.
     /// The returned path reports exactly which document was loaded.
     pub fn load_with_recovery(path: impl AsRef<Path>) -> Result<(Self, PathBuf), String> {
@@ -3781,6 +3795,31 @@ mod tests {
         assert!(project.validate().is_err());
         fs::write(&path, r#"{"version":999}"#).unwrap();
         assert!(Project::load(&path).unwrap_err().contains("999"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn newer_autosave_is_available_without_overwriting_a_valid_save() {
+        let dir = temp_directory();
+        let path = dir.join("session.noctave.json");
+        let recovery_path = Project::recovery_path(&path);
+        let mut project = Project::new();
+        project.save(&path).unwrap();
+        project.name = "Unsaved edits".into();
+        project.save_recovery(&path).unwrap();
+
+        let now = std::time::SystemTime::now();
+        let set_modified = |file: &Path, timestamp| {
+            fs::OpenOptions::new().write(true).open(file).unwrap()
+                .set_modified(timestamp).unwrap();
+        };
+        set_modified(&path, now - std::time::Duration::from_secs(20));
+        set_modified(&recovery_path, now - std::time::Duration::from_secs(10));
+        assert_eq!(Project::newer_recovery(&path).unwrap().name, "Unsaved edits");
+        assert_eq!(Project::load(&path).unwrap().name, "Untitled session");
+
+        set_modified(&path, now);
+        assert!(Project::newer_recovery(&path).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

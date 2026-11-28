@@ -448,6 +448,12 @@ impl Drop for AnalysisJobs {
         self.cancel();
     }
 }
+enum RecoveryChoice {
+    Recover,
+    OpenSaved,
+    Cancel,
+}
+
 struct App {
     ui: DawUi,
     engine: Option<Engine>,
@@ -1163,7 +1169,27 @@ impl App {
         }
     }
     fn load_project(&mut self, path: &Path) {
-        self.stop_idea_preview(false);
+        self.load_project_with_recovery_choice(path, || {
+            const RECOVER: &str = "Recover Autosave";
+            const OPEN_SAVED: &str = "Open Saved Version";
+            let choice = rfd::MessageDialog::new()
+                .set_title("Newer autosave found")
+                .set_description("Choose the autosave to recover changes made after the last manual save.")
+                .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
+                    RECOVER.into(), OPEN_SAVED.into(), "Cancel".into(),
+                ))
+                .show();
+            match choice {
+                rfd::MessageDialogResult::Yes => RecoveryChoice::Recover,
+                rfd::MessageDialogResult::No => RecoveryChoice::OpenSaved,
+                rfd::MessageDialogResult::Custom(button) if button == RECOVER => RecoveryChoice::Recover,
+                rfd::MessageDialogResult::Custom(button) if button == OPEN_SAVED => RecoveryChoice::OpenSaved,
+                _ => RecoveryChoice::Cancel,
+            }
+        });
+    }
+
+    fn load_project_with_recovery_choice(&mut self, path: &Path, choose: impl FnOnce() -> RecoveryChoice) {
         // Native plugin editors can change the process working directory.
         // Resolve the selected project before loading any instrument/editor.
         let path = if path.is_absolute() {
@@ -1172,7 +1198,21 @@ impl App {
             self.runtime_root.join(path)
         };
         match Project::load_with_recovery(&path) {
-            Ok((mut project, loaded)) => {
+            Ok((mut project, mut loaded)) => {
+                if loaded == path && let Some(recovery) = Project::newer_recovery(&path) {
+                    match choose() {
+                        RecoveryChoice::Recover => {
+                            project = recovery;
+                            loaded = Project::recovery_path(&path);
+                        }
+                        RecoveryChoice::OpenSaved => {}
+                        RecoveryChoice::Cancel => return,
+                    }
+                }
+                if let Some(engine) = &self.engine {
+                    engine.stop();
+                }
+                self.stop_idea_preview(false);
                 self.close_tempo_detector();
                 self.reset_separation();
                 self.reset_transcription();
@@ -1201,6 +1241,8 @@ impl App {
                 self.reset_cache_runtime();
                 self.directory = path.parent().unwrap_or(Path::new(".")).to_path_buf();
                 self.ui.replace_project(project, Some(path.to_owned()));
+                self.ui.dirty = loaded != path;
+                self.last_autosave = Instant::now();
                 self.playback_start = 0.0;
                 self.message = if loaded == path {
                     format!("Opened {}", path.display())
@@ -3250,9 +3292,6 @@ impl App {
                         .add_filter("DAW project / recovery", &["json", "recovery", "bak"])
                         .pick_file()
                 {
-                    if let Some(engine) = &self.engine {
-                        engine.stop();
-                    }
                     self.load_project(&path);
                 }
             }
@@ -7189,6 +7228,38 @@ mod tests {
         app.ui.project_path = Some(invalid.join("blocked.json"));
         assert!(!app.keep_recovery_before_replace());
         assert!(app.message.contains("Recovery write failed"));
+    }
+
+    #[test]
+    fn opening_a_session_offers_the_newer_autosave_without_discarding_the_active_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let saved = directory.path().join("session.json");
+        let mut project = Project::new();
+        project.name = "Last manual save".into();
+        project.save(&saved).unwrap();
+        project.name = "Newer autosave".into();
+        project.save_recovery(&saved).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&saved).unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(30)).unwrap();
+
+        let mut app = offline_app(directory.path());
+        let active_project = app.ui.project.id;
+        app.playback_start = 8.0;
+        app.ui.dirty = true;
+        app.load_project_with_recovery_choice(&saved, || RecoveryChoice::Cancel);
+        assert_eq!(app.ui.project.id, active_project);
+        assert_eq!(app.playback_start, 8.0);
+        assert!(app.ui.dirty);
+
+        app.load_project_with_recovery_choice(&saved, || RecoveryChoice::OpenSaved);
+        assert_eq!(app.ui.project.name, "Last manual save");
+        assert!(!app.ui.dirty);
+
+        app.load_project_with_recovery_choice(&saved, || RecoveryChoice::Recover);
+        assert_eq!(app.ui.project.name, "Newer autosave");
+        assert_eq!(app.ui.project_path.as_deref(), Some(saved.as_path()));
+        assert!(app.ui.dirty);
+        assert_eq!(Project::load(&saved).unwrap().name, "Last manual save");
     }
 
     #[test]
