@@ -73,13 +73,8 @@ fn valid(context: &Context, project: &Project, directory: &Path) -> bool {
         })
 }
 fn scripts(root: &Path) -> Result<PathBuf, String> {
-    [
-        root.join("scripts/transcription"),
-        root.join("../scripts/transcription"),
-    ]
-    .into_iter()
-    .find(|p| p.join("engine.py").is_file() && p.join("setup.ps1").is_file())
-    .ok_or_else(|| "MIDI converter files are missing; restore the complete DAW package".into())
+    noctave_lab::app_paths::script_directory(root, "transcription")
+        .ok_or_else(|| "MIDI converter files are missing; restore the complete DAW package".into())
 }
 fn python(root: &Path) -> PathBuf {
     std::env::var_os("NOCTAVE_TRANSCRIPTION_PYTHON")

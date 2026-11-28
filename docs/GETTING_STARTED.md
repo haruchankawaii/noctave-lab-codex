@@ -1,6 +1,8 @@
 # Noctave Lab
 
-Open **Open Noctave Lab.cmd** from this folder on Windows x64. The application, **Plugins** folder, and scripts should stay together. Keep project folders and their **assets** folders together when moving a session. Use **Save As** to copy a project with its audio assets.
+To install on Windows x64, put the Setup executable and all its `.bin` files in the same folder, then run Setup. Open **Noctave Lab** from the Start menu or its desktop shortcut. The installer uses **Program Files** by default and keeps settings and unsaved sessions in **%LOCALAPPDATA%\Noctave Lab**.
+
+For portable use, open **Open Noctave Lab.cmd** in the extracted folder. Keep the application, **Plugins** folder, and scripts together. Keep each project and its **assets** folder together when moving a session. Use **Save As** to copy a project with its audio assets.
 
 - Select a playback device in **Audio Settings**. Add a MIDI track, then drag an instrument from **Library → Instruments** onto it.
 - Import WAV or MP3 audio into an audio track. Use **File → Export Audio** for a WAV or FLAC mix.

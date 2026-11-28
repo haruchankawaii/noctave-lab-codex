@@ -1,6 +1,8 @@
 param(
     [switch]$UseBuiltPlugins,
     [switch]$Archive,
+    [switch]$Installer,
+    [string]$InnoCompiler = 'ISCC.exe',
     [string]$Destination
 )
 
@@ -20,7 +22,11 @@ try {
             & (Join-Path $PSScriptRoot "build-$instrument.ps1")
         }
     }
-    & (Join-Path $PSScriptRoot 'package-release.ps1') -Destination $Destination -Archive:$Archive -RefreshLocalLauncher
+    $payload = & (Join-Path $PSScriptRoot 'package-release.ps1') -Destination $Destination -Archive:$Archive -RefreshLocalLauncher
+    Write-Output $payload
+    if ($Installer) {
+        & (Join-Path $PSScriptRoot 'build-installer.ps1') -Payload $payload -Compiler $InnoCompiler
+    }
 } finally {
     Pop-Location
 }

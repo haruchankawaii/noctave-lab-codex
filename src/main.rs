@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use eframe::egui;
 use noctave_lab::{
-    accompaniment, analysis,
+    accompaniment, analysis, app_paths,
     audio::{self, AudioBackend, AudioSettings, Engine, EngineEvent},
     auto_mix, bass, cache, export, harmony,
     ideas::{self, IdeaAnalysis, IdeaPreviewMode},
@@ -650,12 +650,16 @@ impl App {
                 adapter.name, adapter.backend, adapter.device_type
             );
         }
-        let runtime_root = std::env::current_dir().unwrap_or_else(|_| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|path| path.parent().map(Path::to_path_buf))
-                .unwrap_or_else(|| PathBuf::from("."))
-        });
+        let application = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf));
+        let launch_root = std::env::current_dir()
+            .ok()
+            .or_else(|| application.clone())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let runtime_root = application.as_deref()
+            .and_then(app_paths::installed_data_dir)
+            .unwrap_or_else(|| launch_root.clone());
         let mut settings: AudioSettings = std::fs::read(runtime_root.join("audio-settings.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -808,7 +812,7 @@ impl App {
             screenshot_frames: 0,
         };
         if let Some(path) = initial {
-            app.load_project(&path);
+            app.load_project(&launch_root.join(path));
         }
         app.refresh_guitar_tones();
         #[cfg(feature = "ui-screenshot")]

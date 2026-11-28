@@ -1,5 +1,6 @@
 pub mod accompaniment;
 pub mod analysis;
+pub mod app_paths;
 pub mod asio_audio;
 pub mod audio;
 pub mod audio_warp;

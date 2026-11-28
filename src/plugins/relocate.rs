@@ -42,10 +42,13 @@ fn cached_catalog(directory: &Path) -> Vec<PluginDescriptor> {
 
 pub(crate) fn relink_for_export(project: &mut Project, directory: &Path, current: &Path) {
     let mut catalog = cached_catalog(current);
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(root) = exe.parent().filter(|root| *root != current)
-    {
-        catalog.extend(cached_catalog(root));
+    if let Ok(exe) = std::env::current_exe() && let Some(root) = exe.parent() {
+        let data = crate::app_paths::installed_data_dir(root);
+        for directory in [data.as_deref(), Some(root)].into_iter().flatten() {
+            if directory != current {
+                catalog.extend(cached_catalog(directory));
+            }
+        }
     }
     if relink_project(project, directory, &catalog).missing > 0 {
         let scanned = super::scan_plugins(&super::default_search_paths());

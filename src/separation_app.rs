@@ -68,13 +68,7 @@ impl SeparationRuntime {
 }
 
 fn script_root(runtime_root: &Path) -> Result<PathBuf, String> {
-    let candidates = [
-        runtime_root.join("scripts/separation"),
-        runtime_root.join("../scripts/separation"),
-    ];
-    candidates
-        .into_iter()
-        .find(|p| p.join("engine.py").is_file() && p.join("setup.ps1").is_file())
+    noctave_lab::app_paths::script_directory(runtime_root, "separation")
         .ok_or_else(|| "Audio separator files are missing; restore the complete DAW package".into())
 }
 fn runtime_python(runtime_root: &Path) -> PathBuf {
