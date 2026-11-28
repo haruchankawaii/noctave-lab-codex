@@ -1,0 +1,126 @@
+param(
+    [string]$Application = 'target/release/noctave-lab.exe',
+    [string]$BundleDirectory = 'dist/Plugins',
+    [string]$Destination,
+    [switch]$Archive,
+    [switch]$RefreshLocalLauncher
+)
+
+$ErrorActionPreference = 'Stop'
+$workspace = Split-Path -Parent $PSScriptRoot
+Push-Location $workspace
+try {
+    $applicationPath = (Resolve-Path -LiteralPath $Application).Path
+    $plugins = (Resolve-Path -LiteralPath $BundleDirectory).Path
+    $version = [regex]::Match((Get-Content -Raw -LiteralPath 'Cargo.toml'), '(?m)^version = "([^"]+)"').Groups[1].Value
+    if (-not $version -or ((& $applicationPath --version | Out-String).Trim() -ne "Noctave Lab $version")) {
+        throw "The executable does not report Noctave Lab $version"
+    }
+    if (-not $Destination) {
+        $Destination = Join-Path 'dist/releases' "Noctave Lab $version - Windows x64"
+        if (Test-Path -LiteralPath $Destination) {
+            $Destination += ' - ' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+        }
+    }
+    $destinationPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+    if ((Test-Path -LiteralPath $destinationPath) -or ($Archive -and (Test-Path -LiteralPath "$destinationPath.zip"))) {
+        throw "Release destination already exists: $destinationPath"
+    }
+    $parent = Split-Path -Parent $destinationPath
+    New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    $staging = Join-Path $parent ('.noctave-release-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $staging | Out-Null
+
+    function Copy-ReleaseFile([string]$Source, [string]$RelativePath) {
+        $targetFile = Join-Path $staging $RelativePath
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $targetFile) | Out-Null
+        Copy-Item -LiteralPath $Source -Destination $targetFile
+    }
+
+    Copy-ReleaseFile $applicationPath 'Noctave Lab.exe'
+    Copy-ReleaseFile 'scripts/launch.cmd' 'Open Noctave Lab.cmd'
+    Copy-ReleaseFile 'docs/GETTING_STARTED.md' 'README.md'
+
+    $bundles = [ordered]@{
+        'Noctave Prism'                = @('prism', $null)
+        'Noctave Piano'                = @('piano', 'Concert Grand.pcm')
+        'Noctave Guitar'               = @('guitar', 'Electric Guitar.pcm')
+        'Noctave Bass'                 = @('bass', 'Electric Bass.pcm')
+        'Noctave Ambient Keys'         = @('ambient-keys', 'Ambient Keys.pcm')
+        'Noctave Strings'              = @('strings', 'Strings.pcm')
+        'Noctave Voices'               = @('voices', 'Voices.pcm')
+        'Noctave Winds'                = @('winds', 'Winds.pcm')
+        'Noctave Cinematic Percussion' = @('percussion', 'CinematicPercussion.pcm')
+    }
+    foreach ($name in $bundles.Keys) {
+        $slug, $bank = $bundles[$name]
+        $source = Join-Path $plugins "$name.vst3/Contents"
+        $target = "Plugins/$name.vst3/Contents"
+        $resource = Join-Path $source 'Resources'
+        $installed = Get-Content -Raw -LiteralPath (Join-Path $resource 'moduleinfo.json') | ConvertFrom-Json
+        $expected = Get-Content -Raw -LiteralPath "plugins/noctave-$slug/moduleinfo.json" | ConvertFrom-Json
+        $actualId = ($installed.Classes | Where-Object Category -eq 'Audio Module Class').CID
+        $expectedId = ($expected.Classes | Where-Object Category -eq 'Audio Module Class').CID
+        if ($expectedId -ne $actualId) { throw "Unexpected VST3 class for $name" }
+        Copy-ReleaseFile (Join-Path $source "x86_64-win/$name.vst3") "$target/x86_64-win/$name.vst3"
+        if ($bank) {
+            Copy-ReleaseFile (Join-Path $resource $bank) "$target/Resources/$bank"
+        }
+        foreach ($file in 'moduleinfo.json','LICENSE','SAMPLE-MAP.json') {
+            $path = Join-Path $resource $file
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                Copy-ReleaseFile $path "$target/Resources/$file"
+            }
+        }
+        Copy-ReleaseFile "plugins/noctave-$slug/README.md" "$target/Resources/README.md"
+        Get-ChildItem -LiteralPath $resource -File -Filter '*.txt' | ForEach-Object {
+            Copy-ReleaseFile $_.FullName "$target/Resources/$($_.Name)"
+        }
+        $dependencyLicenses = Join-Path $resource 'Licenses'
+        if (Test-Path -LiteralPath $dependencyLicenses -PathType Container) {
+            Get-ChildItem -LiteralPath $dependencyLicenses -File -Filter '*.txt' | ForEach-Object {
+                Copy-ReleaseFile $_.FullName "$target/Resources/Licenses/$($_.Name)"
+            }
+        }
+    }
+
+    Copy-ReleaseFile 'vendor/vst3-host/LICENSE' 'licenses/vst3-host.txt'
+    Copy-ReleaseFile 'vendor/cpal/LICENSE' 'licenses/cpal.txt'
+    Copy-ReleaseFile 'vendor/asio-sys/LICENSE' 'licenses/asio-sys.txt'
+    Copy-ReleaseFile 'assets/fonts/Manrope-OFL.txt' 'licenses/Manrope-OFL.txt'
+    Copy-ReleaseFile 'assets/fonts/JetBrainsMono-OFL.txt' 'licenses/JetBrainsMono-OFL.txt'
+    $separator = @('engine.py','spatial.py','setup.py','setup.ps1','requirements.txt','README.md',
+        'models/__init__.py','models/LICENSE','models/bs_roformer/__init__.py',
+        'models/bs_roformer/bs_roformer.py','models/bs_roformer/attend.py')
+    foreach ($file in $separator) { Copy-ReleaseFile "scripts/separation/$file" "scripts/separation/$file" }
+    foreach ($file in 'engine.py','assets.py','piano.py','sustained.py','vocal.py','setup.py','setup.ps1','requirements.txt','README.md') {
+        Copy-ReleaseFile "scripts/transcription/$file" "scripts/transcription/$file"
+    }
+    foreach ($file in 'Noctave_Audio_Separation_Colab.ipynb','README.md') {
+        Copy-ReleaseFile "notebooks/$file" "notebooks/$file"
+    }
+
+    $checksums = Get-ChildItem -LiteralPath $staging -File -Recurse | Sort-Object FullName | ForEach-Object {
+        $relative = $_.FullName.Substring($staging.Length + 1).Replace('\', '/')
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative
+    }
+    Set-Content -LiteralPath (Join-Path $staging 'SHA256SUMS.txt') -Value $checksums -Encoding ascii
+    if ((Split-Path -Parent (Resolve-Path -LiteralPath $staging).Path) -ne $parent) {
+        throw 'The staging folder must be next to the intended release directory'
+    }
+    Move-Item -LiteralPath $staging -Destination $destinationPath
+    if ($Archive) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($destinationPath, "$destinationPath.zip")
+    }
+    if ($RefreshLocalLauncher) {
+        Copy-Item -LiteralPath $applicationPath -Destination 'dist/Noctave Lab.exe' -Force
+        Copy-Item -LiteralPath 'scripts/launch.cmd' -Destination 'dist/Open Noctave Lab.cmd' -Force
+        if (Test-Path -LiteralPath 'dist/Open DAW.cmd' -PathType Leaf) {
+            Copy-Item -LiteralPath 'scripts/launch.cmd' -Destination 'dist/Open DAW.cmd' -Force
+        }
+    }
+    Write-Output $destinationPath
+} finally {
+    Pop-Location
+}

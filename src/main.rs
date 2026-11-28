@@ -5405,6 +5405,10 @@ fn audio_check_report(engine: &Engine) -> serde_json::Value {
 
 fn cli(args: &[String]) -> Result<bool, String> {
     match args.first().map(String::as_str) {
+        Some("--version" | "-V") => {
+            println!("Noctave Lab {}", env!("CARGO_PKG_VERSION"));
+            Ok(true)
+        }
         Some("--export-worker") => {
             noctave_lab::export_worker::worker_entry(Path::new(args.get(1).ok_or("Provide a render worker directory")?))?;
             Ok(true)
