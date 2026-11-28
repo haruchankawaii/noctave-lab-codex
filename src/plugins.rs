@@ -16,7 +16,10 @@ use vst3_host::{
 
 mod control;
 mod effect;
+mod relocate;
 pub use effect::PluginEffect;
+pub(crate) use relocate::relink_for_export;
+pub use relocate::relink_project;
 
 const PROBE_PREFIX: &str = "NOCTAVE_VST3_METADATA=";
 const PROBE_ERROR_PREFIX: &str = "NOCTAVE_VST3_ERROR=";
@@ -133,6 +136,14 @@ pub fn bundled_instruments() -> impl Iterator<Item = PluginDescriptor> {
     BUNDLED_INSTRUMENTS.iter().filter_map(|&(name, bank)| bundled_instrument(name, bank))
 }
 
+pub fn prioritize_bundled_instruments(plugins: &mut Vec<PluginDescriptor>) {
+    plugins.retain(|plugin| !relocate::is_retired(&plugin.class_id));
+    for bundled in bundled_instruments() {
+        plugins.retain(|candidate| !candidate.class_id.eq_ignore_ascii_case(&bundled.class_id));
+        plugins.push(bundled);
+    }
+}
+
 fn bundled_instrument(name: &str, bank: Option<&str>) -> Option<PluginDescriptor> {
     let bundle = bundled_path(name, bank)?;
     // Discover bundled instruments from static metadata without opening their banks.
@@ -198,6 +209,7 @@ pub fn scan_plugins_with_report(paths: &[PathBuf]) -> PluginScanReport {
             Err(message) => report.issues.push(PluginScanIssue { path, message }),
         }
     }
+    report.plugins.retain(|plugin| !relocate::is_retired(&plugin.class_id));
     report.plugins.sort_by(|a, b| {
         a.name
             .to_lowercase()

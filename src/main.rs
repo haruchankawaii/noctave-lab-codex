@@ -712,14 +712,7 @@ impl App {
             .and_then(|b| serde_json::from_slice::<plugins::PluginScanReport>(&b).ok());
         let needs_initial_scan = cached_scan.is_none();
         let mut plugins = cached_scan.map_or_else(Vec::new, |report| report.plugins);
-        for bundled in plugins::bundled_instruments() {
-            if !plugins.iter().any(|plugin| plugin.class_id == bundled.class_id
-                && (plugin.path == bundled.path || plugin.path.exists()))
-            {
-                plugins.retain(|plugin| plugin.class_id != bundled.class_id);
-                plugins.push(bundled);
-            }
-        }
+        plugins::prioritize_bundled_instruments(&mut plugins);
         let audio_error = (engine.is_none() && opening_audio.is_none() && !offline_screenshot)
             .then(|| message.clone());
         let mut app = Self {
@@ -1216,6 +1209,8 @@ impl App {
                 self.close_tempo_detector();
                 self.reset_separation();
                 self.reset_transcription();
+                let directory = path.parent().unwrap_or(Path::new("."));
+                let relink = plugins::relink_project(&mut project, directory, &self.plugins);
                 let input = self.default_audio_input();
                 for track in &mut project.tracks {
                     refresh_noctave_layout(track);
@@ -1239,9 +1234,9 @@ impl App {
                 self.reset_live_notes();
                 self.instrument_outputs.clear();
                 self.reset_cache_runtime();
-                self.directory = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+                self.directory = directory.to_path_buf();
                 self.ui.replace_project(project, Some(path.to_owned()));
-                self.ui.dirty = loaded != path;
+                self.ui.dirty = loaded != path || relink.changed();
                 self.last_autosave = Instant::now();
                 self.playback_start = 0.0;
                 self.message = if loaded == path {
@@ -1249,7 +1244,15 @@ impl App {
                 } else {
                     format!("Recovered project from {}", loaded.display())
                 };
+                if relink.replaced > 0 {
+                    self.message.push_str(" · Retired Guitar/Bass presets were replaced with sampled defaults");
+                }
                 self.sync_needed = true;
+                if relink.missing > 0 {
+                    let message = self.message.clone();
+                    self.perform(UiAction::ScanPlugins);
+                    self.message = format!("{message} · Searching for missing VST3 plug-ins…");
+                }
             }
             Err(e) => self.message = e,
         }
@@ -4744,8 +4747,9 @@ impl App {
         });
         for result in results {
             match result {
-                JobResult::Scan(report) => {
+                JobResult::Scan(mut report) => {
                     self.scan_running = false;
+                    plugins::prioritize_bundled_instruments(&mut report.plugins);
                     self.message = format!(
                         "Found {} VST3 classes; {} skipped. See plugin-scan.json.",
                         report.plugins.len(),
@@ -4760,6 +4764,18 @@ impl App {
                         serde_json::to_vec_pretty(&report).unwrap_or_default(),
                     );
                     self.plugins = report.plugins;
+                    let relink = plugins::relink_project(&mut self.ui.project, &self.directory, &self.plugins);
+                    if relink.changed() {
+                        for track in &mut self.ui.project.tracks {
+                            refresh_noctave_layout(track);
+                        }
+                        self.ui.dirty = true;
+                        self.sync_needed = true;
+                        self.message.push_str(&format!(" Relinked {} VST3 paths.", relink.relinked));
+                        if relink.replaced > 0 {
+                            self.message.push_str(" Retired Guitar/Bass presets were replaced with sampled defaults.");
+                        }
+                    }
                 }
                 JobResult::Export(result) => {
                     self.export_running = false;

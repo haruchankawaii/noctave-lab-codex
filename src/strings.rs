@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 pub const NOCTAVE_BASS_CLASS: &str = "4E6F6374617665426173735630303031";
 pub const NOCTAVE_GUITAR_CLASS: &str = "4E6F6374617665477569746172563031";
+pub const SAMPLED_BASS_CLASS: &str = "EA5D72B3CB694F918A6ECF3BA5D70846";
+pub const SAMPLED_GUITAR_CLASS: &str = "63E45953926F43349D24161AD07EBBB9";
 pub const MAX_STRINGS: usize = 16;
 pub const MAX_FRET: u8 = 48;
 /// The string-roll detail editor presents two octaves, including the open string.

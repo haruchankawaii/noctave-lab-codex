@@ -263,7 +263,11 @@ fn write_json(path: &Path, data: &impl Serialize) -> Result<(), String> {
 
 pub fn worker_entry(stage: &Path) -> Result<(), String> {
     let stage = absolute(stage)?;
-    let request: Request = read_json(&stage.join("request.json"))?;
+    let mut request: Request = read_json(&stage.join("request.json"))?;
+    if request.freeze_cache_budget.is_some() || request.float_mix {
+        let current = std::env::current_dir().map_err(|error| error.to_string())?;
+        crate::plugins::relink_for_export(&mut request.project, &request.directory, &current);
+    }
     let phase_path = stage.join("progress.json");
     let result = if let Some(budget) = request.freeze_cache_budget {
         let output = request.output(&stage);

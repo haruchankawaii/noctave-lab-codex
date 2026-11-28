@@ -312,6 +312,10 @@ pub(crate) fn export_audio_reported(
     let current = std::env::current_dir().map_err(|error| error.to_string())?;
     let directory = absolute(&current, directory);
     let destination = absolute(&current, destination);
+    let mut resolved = project.clone();
+    crate::plugins::relink_for_export(&mut resolved, &directory, &current);
+    check_cancel(cancelled)?;
+    let project = &resolved;
     progress(ExportPhase::Rendering);
     if kind == ExportKind::Mix {
         return match options.format {
