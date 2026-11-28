@@ -5003,7 +5003,14 @@ fn generator_field(ui: &mut egui::Ui, label: &str, width: f32, control: impl FnO
 }
 
 fn generator_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, help: &str) {
-    generator_field(ui, label, 146.0, |ui| {
+    let width = ((ui.max_rect().width() - ui.spacing().item_spacing.x) / 2.0)
+        .clamp(84.0, 146.0);
+    generator_field(ui, label, width, |ui| {
+        if width < 146.0 {
+            ui.add(egui::DragValue::new(value).range(0.0..=1.0).speed(0.01).max_decimals(2))
+                .on_hover_text(help);
+            return;
+        }
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.spacing_mut().slider_width = 88.0;
         ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_STRONG;
@@ -5210,23 +5217,16 @@ fn show_harmony_tab(
                         .response
                         .on_hover_text("Choose which Idea audio and MIDI clips inform the harmony.");
                     });
-                    generator_field(ui, "Audition instrument", 165.0, |ui| {
-                        let selected = ui_state.harmony_audition_track();
-                        let audition = selected
-                            .and_then(|id| pitched_midi_tracks.iter().find(|(tid, _)| *tid == id))
-                            .map_or("Default Synth", |(_, name)| name.as_str());
-                        egui::ComboBox::from_id_salt("harm_audition_cb")
+                    generator_field(ui, "Genre", 158.0, |ui| {
+                        egui::ComboBox::from_id_salt("harm_genre_cb")
                             .width(ui.available_width())
                             .truncate()
-                            .selected_text(audition)
+                            .selected_text(cfg.genre.name())
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut ui_state.harmony_audition, None, "Default Synth");
-                                for (tid, name) in &pitched_midi_tracks {
-                                    ui.selectable_value(&mut ui_state.harmony_audition, Some(*tid), name);
+                                for &genre in HarmonyGenre::ALL {
+                                    ui.selectable_value(&mut cfg.genre, genre, genre.name());
                                 }
-                            })
-                            .response
-                            .on_hover_text(format!("Audition with {audition}"));
+                            });
                     });
                     generator_field(ui, "Key & scale", 350.0, |ui| {
                         ui.horizontal_wrapped(|ui| {
@@ -5285,16 +5285,23 @@ fn show_harmony_tab(
                     generator_field(ui, "Bars per chord", 92.0, |ui| {
                         ui.add(egui::DragValue::new(&mut cfg.bars_per_chord).range(1..=4));
                     });
-                    generator_field(ui, "Genre", 158.0, |ui| {
-                        egui::ComboBox::from_id_salt("harm_genre_cb")
+                    generator_field(ui, "Audition instrument", 165.0, |ui| {
+                        let selected = ui_state.harmony_audition_track();
+                        let audition = selected
+                            .and_then(|id| pitched_midi_tracks.iter().find(|(tid, _)| *tid == id))
+                            .map_or("Default Synth", |(_, name)| name.as_str());
+                        egui::ComboBox::from_id_salt("harm_audition_cb")
                             .width(ui.available_width())
                             .truncate()
-                            .selected_text(cfg.genre.name())
+                            .selected_text(audition)
                             .show_ui(ui, |ui| {
-                                for &g in HarmonyGenre::ALL {
-                                    ui.selectable_value(&mut cfg.genre, g, g.name());
+                                ui.selectable_value(&mut ui_state.harmony_audition, None, "Default Synth");
+                                for (tid, name) in &pitched_midi_tracks {
+                                    ui.selectable_value(&mut ui_state.harmony_audition, Some(*tid), name);
                                 }
-                            });
+                            })
+                            .response
+                            .on_hover_text(format!("Audition with {audition}"));
                     });
                     generator_field(ui, "Mood", 108.0, |ui| {
                         ui.add_enabled_ui(cfg.genre != HarmonyGenre::JapaneseMathRock, |ui| {
@@ -5723,9 +5730,9 @@ fn show_bass_tab(
                 generator_row(ui, |ui| {
                     for (label, value, help) in [
                         ("Note density", &mut cfg.activity, "Controls how often the bass plays."),
+                        ("Syncopation", &mut cfg.syncopation, "Changes how often notes land off the beat."),
                         ("Passing notes", &mut cfg.color, "Adds melodic color between chord tones."),
                         ("Groove", &mut cfg.groove, "Adds variation to note timing and accent."),
-                        ("Syncopation", &mut cfg.syncopation, "Changes how often notes land off the beat."),
                         ("Fills", &mut cfg.fill, "Adds movement near phrase endings."),
                     ] {
                         generator_slider(ui, label, value, help);
@@ -6473,15 +6480,17 @@ fn show_rhythm_tab(
                 if cfg.mode != RhythmMode::Literal {
                     generator_row(ui, |ui| {
                         if cfg.mode != RhythmMode::Quantized {
-                            generator_slider(ui, "Strength", &mut cfg.strength, "Controls how closely hits follow the grid.");
                             generator_slider(ui, "Humanize", &mut cfg.humanize, "Varies hit timing and velocity.");
                         }
-                        generator_slider(ui, "Swing", &mut cfg.swing, "Delays every other grid step.");
                         if cfg.mode == RhythmMode::StyleTransform
                             && cfg.profile == RhythmProfile::Breakcore
                         {
                             generator_slider(ui, "Chaos", &mut cfg.chaos, "Adds more irregular Breakcore hits and timing.");
                         }
+                        if cfg.mode != RhythmMode::Quantized {
+                            generator_slider(ui, "Strength", &mut cfg.strength, "Controls how closely hits follow the grid.");
+                        }
+                        generator_slider(ui, "Swing", &mut cfg.swing, "Delays every other grid step.");
                     });
                 }
 
