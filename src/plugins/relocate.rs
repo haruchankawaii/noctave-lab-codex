@@ -4,7 +4,7 @@ use crate::{
     model::{PluginRef, Project},
     strings::{NOCTAVE_BASS_CLASS, NOCTAVE_GUITAR_CLASS, SAMPLED_BASS_CLASS, SAMPLED_GUITAR_CLASS},
 };
-use std::{cell::OnceCell, path::Path};
+use std::{cell::OnceCell, collections::HashMap, path::Path};
 
 #[derive(Default)]
 pub struct ProjectRelink {
@@ -81,6 +81,57 @@ fn references(project: &mut Project) -> impl Iterator<Item = &mut PluginRef> {
     )
 }
 
+fn update_paths_preserving_caches(project: &mut Project, mut paths: HashMap<usize, String>) {
+    let mut frozen_tracks = Vec::new();
+    let mut frozen_regions = Vec::new();
+    for (index, track) in project.tracks.iter().enumerate() {
+        if track
+            .render_cache
+            .as_ref()
+            .is_some_and(|cache| cache.signature == project.render_signature(track))
+        {
+            frozen_tracks.push(index);
+        }
+        let valid_regions = project.valid_region_caches(track);
+        for (region_index, cache) in track.region_caches.iter().enumerate() {
+            if valid_regions
+                .iter()
+                .any(|&valid| std::ptr::eq(valid, cache))
+            {
+                frozen_regions.push((index, region_index));
+            }
+        }
+    }
+
+    for (index, reference) in references(project).enumerate() {
+        if let Some(path) = paths.remove(&index) {
+            reference.path = path;
+        }
+    }
+    // Cache signatures include plug-in paths and may depend on several tracks,
+    // as with shared drums. Rebase only caches valid before the same-class moves.
+    for index in frozen_tracks {
+        let signature = project.render_signature(&project.tracks[index]);
+        project.tracks[index]
+            .render_cache
+            .as_mut()
+            .unwrap()
+            .signature = signature;
+    }
+    for (index, region_index) in frozen_regions {
+        let track = &project.tracks[index];
+        let cache = &track.region_caches[region_index];
+        let signature = project.region_render_signature(
+            track,
+            cache.kind,
+            cache.region_id,
+            cache.start_beat,
+            cache.end_beat,
+        );
+        project.tracks[index].region_caches[region_index].signature = signature;
+    }
+}
+
 /// Keep presets and parameter edits when a processor class has only moved.
 /// The two retired instruments use a distinct format and start on a sampled preset.
 pub fn relink_project(
@@ -90,7 +141,9 @@ pub fn relink_project(
 ) -> ProjectRelink {
     let bundled = OnceCell::new();
     let mut report = ProjectRelink::default();
-    for reference in references(project) {
+    let mut paths = HashMap::new();
+    let mut replacements = HashMap::new();
+    for (index, reference) in references(project).enumerate() {
         let old = Path::new(&reference.path);
         let resolved = if old.is_absolute() {
             old.to_owned()
@@ -100,8 +153,7 @@ pub fn relink_project(
         let replacement = replacement(&reference.class_id);
         if replacement.is_none() && resolved.exists() {
             if old != resolved {
-                reference.path = resolved.to_string_lossy().into_owned();
-                report.relinked += 1;
+                paths.insert(index, resolved.to_string_lossy().into_owned());
             }
             continue;
         }
@@ -114,18 +166,29 @@ pub fn relink_project(
                 candidate.class_id.eq_ignore_ascii_case(class) && candidate.path.exists()
             });
         if let Some(current) = current {
-            reference.path = current.path.to_string_lossy().into_owned();
             if replacement.is_some() {
-                reference.class_id = current.class_id.clone();
-                reference.name = current.name.clone();
-                reference.state.clear();
-                reference.parameters.clear();
-                report.replaced += 1;
+                replacements.insert(index, current.clone());
             } else {
-                report.relinked += 1;
+                paths.insert(index, current.path.to_string_lossy().into_owned());
             }
         } else {
             report.missing += 1;
+        }
+    }
+    report.relinked = paths.len();
+    report.replaced = replacements.len();
+    if !paths.is_empty() {
+        update_paths_preserving_caches(project, paths);
+    }
+    if !replacements.is_empty() {
+        for (index, reference) in references(project).enumerate() {
+            if let Some(current) = replacements.remove(&index) {
+                reference.path = current.path.to_string_lossy().into_owned();
+                reference.class_id = current.class_id;
+                reference.name = current.name;
+                reference.state.clear();
+                reference.parameters.clear();
+            }
         }
     }
     report
@@ -134,7 +197,7 @@ pub fn relink_project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::TrackKind;
+    use crate::model::{TrackKind, TrackRenderCache};
 
     #[test]
     fn relinks_instrument_and_effect_by_class_and_replaces_only_retired_state() {
@@ -177,6 +240,15 @@ mod tests {
         let retiring = project.find_track_mut(legacy).unwrap();
         retiring.plugin = Some(saved("Noctave Bass", NOCTAVE_BASS_CLASS));
         retiring.plugin.as_mut().unwrap().path = wrong_class.path.to_string_lossy().into_owned();
+        for id in [midi, legacy] {
+            let signature = project.render_signature(project.find_track(id).unwrap());
+            project.find_track_mut(id).unwrap().render_cache = Some(TrackRenderCache {
+                path: "assets/audio/frozen.wav".into(),
+                signature,
+                length_beats: 4.0,
+                storage: Default::default(),
+            });
+        }
 
         let report = relink_project(
             &mut project,
@@ -199,5 +271,15 @@ mod tests {
         let plugin = project.find_track(legacy).unwrap().plugin.as_ref().unwrap();
         assert_eq!(plugin.class_id, SAMPLED_BASS_CLASS);
         assert!(plugin.state.is_empty() && plugin.parameters.is_empty());
+        let current = project.find_track(midi).unwrap();
+        assert_eq!(
+            current.render_cache.as_ref().unwrap().signature,
+            project.render_signature(current)
+        );
+        let replaced = project.find_track(legacy).unwrap();
+        assert_ne!(
+            replaced.render_cache.as_ref().unwrap().signature,
+            project.render_signature(replaced)
+        );
     }
 }
