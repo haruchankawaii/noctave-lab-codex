@@ -383,7 +383,19 @@ impl Window {
         fill(dc, rect(0, 0, WIDTH, HEIGHT), CANVAS);
         fill(dc, rect(0, 0, WIDTH, 65), WHITE);
         fill(dc, rect(0, 64, WIDTH, 1), BORDER);
-        draw_text(dc, self.fonts.title, NAME, rect(20, 7, 300, 32), PRIMARY);
+        let header_controls = FIELDS
+            .iter()
+            .filter(|field| field.y < 65)
+            .map(|field| field.x)
+            .min();
+        let title_width = header_controls.map_or(300, |x| (x - 32).max(300));
+        draw_text(
+            dc,
+            self.fonts.title,
+            NAME,
+            rect(20, 7, title_width, 32),
+            PRIMARY,
+        );
         draw_text(
             dc,
             self.fonts.label,

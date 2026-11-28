@@ -1,0 +1,60 @@
+Noctave Cinematic Percussion recording and dependency credits
+
+VERSILIAN STUDIOS — CC0 1.0 Universal
+
+VS Chamber Orchestra 2 Community Edition by Versilian Studios and contributors.
+Selected material includes concert bass drum, snare, pitched timpani rolls,
+muted piatti, tambourine, and bell tree.
+https://versilian-studios.com/vsco-community/
+https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e
+
+Versilian Community Sample Library by Versilian Studios and contributors.
+Selected material includes Timpani 2, tenor toms, rope snare, bass drum,
+suspended cymbals, piatti, gong, hand percussion, and metal textures.
+https://versilian-studios.com/vcsl/
+https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e
+
+The Timpani 2 starting pitch map is based on Timpani by the FreePats project
+and Roberto (ze), published as CC0. Noctave Lab measured and tuned each take.
+https://freepats.zenvoid.org/Percussion/orchestral-percussion.html
+https://github.com/freepats/timpani/tree/21e505407fc6c43bdaa801ce57ff6a3a16dbe8b0
+
+TAIKO — CC BY-SA 4.0 International
+
+Taiko Drums from SCC Taiko Drums v1.0. Original samples by Isaac Cotec
+(Subaqueous), programming by S. Christian Collins, and conversion by Floe Ports.
+This plug-in selects the two main drums, the two high drums, and the sticks.
+Noctave Lab trimmed, leveled, and remapped the selected recordings. The
+adapted Taiko sample material is provided under CC BY-SA 4.0.
+https://subaqueousmusic.com/free-taiko-drum-rack/
+https://www.schristiancollins.com/percussion
+https://github.com/floe-audio/Taiko-Drums/tree/98b4bd1e35cebf0da9ed777aad3c1055e0024ff7
+https://creativecommons.org/licenses/by-sa/4.0/
+See CC-BY-SA-4.0.txt in the bundle.
+
+Suggested credit for projects using the Taiko samples:
+Taiko from “SCC Taiko Drums v1.0” by Isaac Cotec (Subaqueous) and
+S. Christian Collins, ported by Floe Ports and adapted by Noctave Lab,
+licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+Source: https://github.com/floe-audio/Taiko-Drums
+
+UNIVERSITY OF IOWA ELECTRONIC MUSIC STUDIOS — Musical Instrument Samples
+
+The wind gong and 22-, 28- and 40-inch tam-tams were performed by Andrew
+Thierauf and recorded by Daniel Frantz and Will Huff. Selected recordings
+are stereo strikes and bows. Noctave Lab trimmed, leveled, and mapped these
+recordings. The University's published terms allow download and use for any
+project without restrictions.
+https://theremin.music.uiowa.edu/mis.html
+https://theremin.music.uiowa.edu/MIS-Pitches-2012/MISGongsTamTams2012.html
+
+DEPENDENCIES
+
+The recording manifest identifies the exact files used. The sample bank
+contains the adapted recordings under the respective terms above.
+The Noctave Cinematic Percussion engine is MIT licensed.
+Manrope is SIL Open Font License 1.1. See Manrope-OFL.txt.
+VST3 Rust bindings and com-scrape-types are MIT or Apache-2.0.
+https://github.com/coupler-rs/vst3-rs
+windows-sys and windows-link are MIT or Apache-2.0.
+https://github.com/microsoft/windows-rs

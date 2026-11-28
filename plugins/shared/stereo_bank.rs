@@ -10,6 +10,7 @@ pub const RATE: f64 = 44_100.0;
 pub const CROSSFADE: usize = 2048;
 const RECORD: usize = 24;
 const MAX_BYTES: u64 = 320 * 1024 * 1024;
+const MAX_FRAMES: usize = RATE as usize * 16;
 const FIXED: u8 = 2;
 const NATURAL_SCALE: u8 = 4;
 
@@ -119,7 +120,7 @@ impl Bank {
                 || flags & !7 != 0
                 || sound == 0
                 || !(1..=127).contains(&velocity)
-                || !(4..=264_600).contains(&frames)
+                || !(4..=MAX_FRAMES).contains(&frames)
                 || !(0.90..=1.11).contains(&tune)
                 || ((loop_start, loop_end) != (0, 0)
                     && (loop_start <= CROSSFADE

@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Cinematic Percussion",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "BDCB8398105847A2A0118BF7C256B959",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Cinematic Percussion",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Sampler"]
+    },
+    {
+      "CID": "A929A4E2956941F6AE05B15A0513C98E",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Cinematic Percussion",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}
