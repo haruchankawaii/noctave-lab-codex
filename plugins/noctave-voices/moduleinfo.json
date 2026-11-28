@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Voices",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "949430DF8420460391204F661BD1025C",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Voices",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Sampler"]
+    },
+    {
+      "CID": "D8EC5A305FE1422792C0F0D9CF676AA2",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Voices",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}

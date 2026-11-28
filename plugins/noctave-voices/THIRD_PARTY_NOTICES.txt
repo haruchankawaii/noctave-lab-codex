@@ -1,0 +1,36 @@
+Noctave Voices recording and dependency credits
+
+VocalSet: A Singing Voice Dataset (2018)
+Julia Wilkins, Prem Seetharaman, Alison Wahl, and Bryan Pardo.
+Noctave used the VocalSet11.zip archive published with the VocalSet 1.2 record.
+https://zenodo.org/records/1442513
+https://doi.org/10.5281/zenodo.1203819
+Audio is licensed under Creative Commons Attribution 4.0 International
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Noctave Lab selected and segmented sung vowels and inhales, retuned and
+leveled the takes, created sustain loops, and mixed singers into stereo
+ensemble samples for the Low, High, Mixed, and Breath choir banks.
+
+Choral Singing Dataset, version 3 (2018)
+Helena Cuesta, Emilia Gómez, Agustín Martorell, and Felipe Loáiciga.
+The Anton Bruckner Choir (Barcelona), performing Locus Iste by Anton Bruckner.
+https://zenodo.org/records/1286570
+Audio is licensed under Creative Commons Attribution 4.0 International
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Noctave Lab isolated stable sung notes from the individual Locus Iste stems,
+mixed the four singers in each unison, and leveled, tuned, and looped the
+resulting clips for the Chapel Choir bank.
+
+Karoryfer Samples — Hadzi-Fia material in the SFZ legato vocal tutorial
+https://github.com/sfzinstruments/legato_vocal_tutorial/tree/fac6461ee4c7f498b23246eced644616fa58d2ec
+https://github.com/sfzinstruments/legato_vocal_tutorial/blob/fac6461ee4c7f498b23246eced644616fa58d2ec/LICENSE
+Audio from the public tutorial is dedicated under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+Noctave Lab selected, trimmed, retuned, resampled, and mapped sustained
+and short ah takes and recorded intervals from the tutorial.
+
+Manrope is licensed under the SIL Open Font License 1.1. See Manrope-OFL.txt.
+VST3 Rust bindings and com-scrape-types are MIT or Apache-2.0.
+https://github.com/coupler-rs/vst3-rs
+windows-sys and windows-link are MIT or Apache-2.0.
+https://github.com/microsoft/windows-rs
