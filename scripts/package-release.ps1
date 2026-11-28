@@ -8,6 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $workspace = Split-Path -Parent $PSScriptRoot
+$staging = $null
 Push-Location $workspace
 try {
     $applicationPath = (Resolve-Path -LiteralPath $Application).Path
@@ -34,7 +35,23 @@ try {
     function Copy-ReleaseFile([string]$Source, [string]$RelativePath) {
         $targetFile = Join-Path $staging $RelativePath
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $targetFile) | Out-Null
-        Copy-Item -LiteralPath $Source -Destination $targetFile
+        if ([IO.Path]::GetExtension($Source) -ne '.pcm') {
+            Copy-Item -LiteralPath $Source -Destination $targetFile
+            return
+        }
+
+        # Copy banks in chunks so compressed destinations can grow on disk as data is written.
+        $sourceStream = [IO.File]::OpenRead((Resolve-Path -LiteralPath $Source).Path)
+        try {
+            $targetStream = [IO.File]::Open($targetFile, 'CreateNew', 'Write')
+            try {
+                $sourceStream.CopyTo($targetStream, 1MB)
+            } finally {
+                $targetStream.Dispose()
+            }
+        } finally {
+            $sourceStream.Dispose()
+        }
     }
 
     Copy-ReleaseFile $applicationPath 'Noctave Lab.exe'
@@ -108,10 +125,18 @@ try {
     if ((Split-Path -Parent (Resolve-Path -LiteralPath $staging).Path) -ne $parent) {
         throw 'The staging folder must be next to the intended release directory'
     }
-    Move-Item -LiteralPath $staging -Destination $destinationPath
+    [IO.Directory]::Move($staging, $destinationPath)
     if ($Archive) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [System.IO.Compression.ZipFile]::CreateFromDirectory($destinationPath, "$destinationPath.zip")
+        $stagedArchive = "$staging.zip"
+        try {
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($destinationPath, $stagedArchive)
+            [IO.File]::Move($stagedArchive, "$destinationPath.zip")
+        } finally {
+            if (Test-Path -LiteralPath $stagedArchive -PathType Leaf) {
+                Remove-Item -LiteralPath $stagedArchive -ErrorAction Continue
+            }
+        }
     }
     if ($RefreshLocalLauncher) {
         Copy-Item -LiteralPath $applicationPath -Destination 'dist/Noctave Lab.exe' -Force
@@ -122,5 +147,14 @@ try {
     }
     Write-Output $destinationPath
 } finally {
+    if ($staging -and (Test-Path -LiteralPath $staging -PathType Container)) {
+        $stageItem = Get-Item -LiteralPath $staging -Force
+        if ($stageItem.FullName -eq $staging -and
+            (Split-Path -Parent $stageItem.FullName) -eq $parent -and
+            $stageItem.Name -match '^\.noctave-release-[a-f0-9]{32}$' -and
+            -not ($stageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $stageItem.FullName -Recurse -Force -ErrorAction Continue
+        }
+    }
     Pop-Location
 }
