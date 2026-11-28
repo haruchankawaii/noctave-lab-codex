@@ -1,0 +1,36 @@
+Noctave Winds recording and dependency credits
+
+VS Chamber Orchestra 2 Community Edition — Versilian Studios
+Project by Sam Gossner and Simon Dalzell, with recordings and editing by the
+contributors listed upstream. Noctave Winds uses its orchestral woodwind and
+brass recordings.
+https://versilian-studios.com/vsco-community/
+https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e
+https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/LICENSE
+
+Versilian Community Sample Library — Versilian Studios and contributors
+Noctave Winds uses its recorder, ocarina, tenor sax, saxello, and harmonica
+recordings. Instrument-level credits are available in the upstream library.
+https://versilian-studios.com/vcsl/
+https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/Aerophones
+https://github.com/sgossner/VCSL/blob/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e/LICENSE
+
+Weresax and War Tuba — Karoryfer Lecolds
+Noctave Winds uses the Weresax alto sax piano and forte condenser takes and
+the War Tuba condenser sustains, staccato, and staccatissimo.
+https://shop.karoryfer.com/pages/free-weresax
+https://github.com/sfzinstruments/karoryfer.weresax/tree/a4d756b21d2a573aca0d840cce7e71ba5effd4c6
+https://shop.karoryfer.com/pages/free-war-tuba
+https://github.com/sfzinstruments/karoryfer.war-tuba/releases/tag/v1.002
+https://shop.karoryfer.com/pages/free-samples
+
+All of the selected recordings are dedicated under CC0 1.0 Universal.
+Noctave Lab selected, trimmed, leveled, retuned, looped, and remapped the
+recordings. The CC0 terms are included in CC0-1.0.txt.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Manrope is licensed under the SIL Open Font License 1.1. See Manrope-OFL.txt.
+VST3 Rust bindings and com-scrape-types are available under MIT or Apache-2.0.
+https://github.com/coupler-rs/vst3-rs
+windows-sys and windows-link are available under MIT or Apache-2.0.
+https://github.com/microsoft/windows-rs

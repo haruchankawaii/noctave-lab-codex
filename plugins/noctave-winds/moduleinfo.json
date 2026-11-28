@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Winds",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "AEFBA40F8AF945B18F3FC8179677EFC8",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Winds",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Sampler"]
+    },
+    {
+      "CID": "06EE222C63FB4223A3C3C5930741B9CE",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Winds",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}
