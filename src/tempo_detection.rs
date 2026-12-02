@@ -381,23 +381,48 @@ fn onset_envelope(wave: &WaveData, cancelled: &AtomicBool) -> Result<(Vec<f64>, 
 }
 
 fn find_onsets(novelty: &[f64], hop_seconds: f64) -> Vec<Onset> {
-    let peak = novelty.iter().copied().fold(0.0, f64::max);
-    let threshold = (peak * 0.085).max(0.015);
     let radius = (0.032 / hop_seconds).round() as usize;
-    novelty
+    let mut onsets: Vec<_> = novelty
         .iter()
         .enumerate()
         .filter_map(|(i, &strength)| {
+            if strength < 0.015 {
+                return None;
+            }
             let start = i.saturating_sub(radius);
             let end = (i + radius + 1).min(novelty.len());
             let strongest_here =
                 (start..end).all(|j| novelty[j] < strength || (novelty[j] == strength && j >= i));
-            (strength >= threshold && strongest_here).then_some(Onset {
-                seconds: i as f64 * hop_seconds,
+            let offset = if i > 0 && i + 1 < novelty.len() {
+                peak_offset(novelty[i - 1], strength, novelty[i + 1])
+            } else {
+                0.0
+            };
+            strongest_here.then_some(Onset {
+                seconds: (i as f64 + offset) * hop_seconds,
                 strength,
             })
         })
-        .collect()
+        .collect();
+    if !onsets.is_empty() {
+        let mut strengths: Vec<_> = onsets.iter().map(|onset| onset.strength).collect();
+        let peak = strengths.iter().copied().fold(0.0, f64::max);
+        let p90 = strengths.len() * 9 / 10;
+        let (_, typical_peak, _) = strengths.select_nth_unstable_by(p90, f64::total_cmp);
+        // A single loud attack must not suppress the rest of a quiet rhythmic part.
+        let threshold = (*typical_peak * 0.085).max(peak * 0.025).max(0.015);
+        onsets.retain(|onset| onset.strength >= threshold);
+    }
+    onsets
+}
+
+fn peak_offset(left: f64, center: f64, right: f64) -> f64 {
+    let curvature = left - 2.0 * center + right;
+    if curvature < -f64::EPSILON {
+        (0.5 * (left - right) / curvature).clamp(-0.5, 0.5)
+    } else {
+        0.0
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -427,20 +452,35 @@ fn estimate_periods(
         .collect();
     let mean = smooth.iter().sum::<f64>() / smooth.len() as f64;
     let signal: Vec<_> = smooth.iter().map(|value| value - mean).collect();
-    let energy: f64 = signal.iter().map(|value| value * value).sum();
+    let energy_prefix: Vec<_> = std::iter::once(0.0)
+        .chain(signal.iter().scan(0.0, |sum, sample| {
+            *sum += sample * sample;
+            Some(*sum)
+        }))
+        .collect();
+    let energy = energy_prefix[signal.len()];
     if energy < 1e-9 {
         return Ok(Vec::new());
     }
-    let min_lag = (beat_seconds(265.0, meter) / hop).ceil() as usize;
-    let max_lag =
-        ((beat_seconds(43.0, meter) / hop).floor() as usize).min((seconds / hop / 1.8) as usize);
-    let mut correlations = vec![0.0; 3 * max_lag + 1];
+    let min_period = beat_seconds(265.0, meter);
+    let max_period = beat_seconds(43.0, meter).min(seconds / 1.8);
+    if max_period < min_period {
+        return Ok(Vec::new());
+    }
+    let min_lag = (min_period / hop).floor().max(1.0) as usize;
+    let max_lag = (max_period / hop).ceil() as usize;
+    let mut correlations = vec![0.0; 3 * (max_lag + 1) + 1];
     for (lag, correlation) in correlations.iter_mut().enumerate().skip(1) {
         if lag % 32 == 0 {
             check_cancel(cancelled)?;
         }
-        if let Some(delayed) = signal.get(lag..) {
-            *correlation = signal.iter().zip(delayed).map(|(a, b)| a * b).sum::<f64>() / energy;
+        if lag < signal.len() {
+            let overlap = signal.len() - lag;
+            let overlap_energy = (energy_prefix[overlap] * (energy - energy_prefix[lag])).sqrt();
+            if overlap_energy > 1e-9 {
+                let dot = signal[..overlap].iter().zip(&signal[lag..]).map(|(a, b)| a * b).sum::<f64>();
+                *correlation = dot / overlap_energy * (overlap as f64 / signal.len() as f64).sqrt();
+            }
         }
     }
     let score = |lag: usize| {
@@ -448,17 +488,22 @@ fn estimate_periods(
     };
     let mut peaks = Vec::new();
     let onset_strength = onsets.iter().map(|onset| onset.strength).sum::<f64>();
-    for lag in min_lag.max(1)..max_lag {
+    for lag in min_lag..=max_lag {
         let value = score(lag);
         let left = score(lag - 1);
         let right = score(lag + 1);
         if value >= 0.085 && value >= left && value > right {
-            let delta = (0.5 * (left - right) / (left - 2.0 * value + right)).clamp(-0.5, 0.5);
-            let period = (lag as f64 + delta) * hop;
+            let period = (lag as f64 + peak_offset(left, value, right)) * hop;
+            if period < min_period - hop * 0.5 || period > max_period + hop * 0.5 {
+                continue;
+            }
+            let period = period.clamp(min_period, max_period);
+            let (phase, _) = pulse_phase(onsets, period, hop);
+            let period = fit_pulse_period(onsets, period, phase, hop).clamp(min_period, max_period);
             let bpm = beat_seconds(60.0, meter) * 60.0 / period;
             // A gentle musical-tempo prior breaks ties without hiding secondary metrical levels.
             let preference = 0.88 + 0.12 * (-0.5 * ((bpm / 120.0).log2() / 0.8).powi(2)).exp();
-            let (phase, support) = pulse_phase(onsets, period, hop);
+            let (phase, support, occupancy) = pulse_support(onsets, period, hop);
             // Half-time can correlate even more strongly on accented riffs.
             // Reward a pulse that also accounts for attacks between those accents.
             let coverage = (support / onset_strength).clamp(0.0, 1.0);
@@ -466,7 +511,7 @@ fn estimate_periods(
                 period,
                 phase,
                 periodicity: value,
-                rank: value * preference * (0.55 + 0.45 * coverage),
+                rank: value * preference * (0.55 + 0.45 * coverage) * (0.75 + 0.25 * occupancy),
             });
         }
     }
@@ -485,6 +530,54 @@ fn estimate_periods(
         }
     }
     Ok(candidates)
+}
+
+fn fit_pulse_period(onsets: &[Onset], period: f64, phase: f64, hop: f64) -> f64 {
+    let tolerance = (period * 0.11).clamp(0.018, 0.045);
+    let mut weights = 0.0;
+    let (mut beats, mut beats_squared, mut errors, mut beat_errors) = (0.0, 0.0, 0.0, 0.0);
+    let mut extent: Option<(f64, f64)> = None;
+    for onset in onsets {
+        let beat = ((onset.seconds - phase) / period).round();
+        let error = onset.seconds - (phase + beat * period);
+        if error.abs() <= tolerance {
+            let weight = onset.strength.sqrt() * (-0.5 * (error / tolerance).powi(2)).exp();
+            weights += weight;
+            beats += weight * beat;
+            beats_squared += weight * beat * beat;
+            errors += weight * error;
+            beat_errors += weight * beat * error;
+            extent = Some((extent.map_or(beat, |(first, _)| first), beat));
+        }
+    }
+    let variance = weights * beats_squared - beats * beats;
+    if extent.is_some_and(|(first, last)| last - first >= 3.0) && variance > f64::EPSILON {
+        let adjustment = (weights * beat_errors - beats * errors) / variance;
+        period + adjustment.clamp(-hop, hop)
+    } else {
+        period
+    }
+}
+
+fn pulse_support(onsets: &[Onset], period: f64, hop: f64) -> (f64, f64, f64) {
+    let (phase, support) = pulse_phase(onsets, period, hop);
+    let tolerance = (period * 0.12).clamp(0.018, 0.048);
+    let mut occupied = 0;
+    let (mut first, mut previous) = (0.0, f64::NEG_INFINITY);
+    for onset in onsets {
+        let beat = ((onset.seconds - phase) / period).round();
+        if beat > previous && (onset.seconds - phase - beat * period).abs() <= tolerance {
+            if occupied == 0 {
+                first = beat;
+            }
+            previous = beat;
+            occupied += 1;
+        }
+    }
+    // A plausible pulse should recur throughout the active span, including when
+    // the envelope also correlates at subdivisions.
+    let occupancy = f64::from(occupied) / (previous - first + 1.0).max(1.0);
+    (phase, support, occupancy)
 }
 
 fn pulse_phase(onsets: &[Onset], period: f64, hop: f64) -> (f64, f64) {
@@ -566,6 +659,36 @@ mod tests {
     use crate::model::{Clip, TrackKind};
     use crate::tempo::{TempoCurve, TempoPoint};
     use std::f64::consts::TAU;
+
+    #[test]
+    fn finds_the_fundamental_pulse_at_both_tempo_limits() {
+        let rate = 16_000;
+        let meter = [4, 4];
+        let start = 0.193;
+        for (bpm, seconds) in [(43.0, 16), (265.0, 9)] {
+            let mut wave = WaveData {
+                samples: vec![[0.0; 2]; rate as usize * seconds],
+                sample_rate: rate,
+            };
+            let period = beat_seconds(bpm, meter);
+            let beats = ((seconds as f64 - start - 0.19) / period) as usize;
+            for beat in 0..beats {
+                let start_frame = ((start + beat as f64 * period) * f64::from(rate)).round() as usize;
+                let gain = if beat % 4 == 0 { 0.38 } else { 0.25 };
+                for (i, frame) in wave.samples[start_frame..].iter_mut().take(1300).enumerate() {
+                    let t = i as f64 / f64::from(rate);
+                    let phase = TAU * 720.0 * t;
+                    let hit = gain * (-65.0 * t).exp()
+                        * (phase.sin() + 0.55 * (3.6 * phase).sin() + 0.3 * (7.4 * phase).sin());
+                    *frame = [hit as f32, (hit * 0.78) as f32];
+                }
+            }
+            let analysis = analyze_wave(&wave, meter, &AtomicBool::new(false)).unwrap();
+            let best = analysis.candidates.first().expect("repeating pulse");
+            assert!((best.bpm - bpm).abs() <= 0.1, "{bpm}: {:?}", analysis.candidates);
+            assert!((best.downbeat_seconds - start).abs() < 0.02, "{best:?}");
+        }
+    }
 
     #[test]
     fn identifies_pulse_under_pickups_and_opposite_polarity_guitar() {
