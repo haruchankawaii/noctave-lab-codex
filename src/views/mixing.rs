@@ -1,3 +1,4 @@
+use crate::automation::MAX_VOLUME;
 use crate::model::{AudioInputSource, Track, TrackKind};
 use crate::synth::NativeInstrument;
 use crate::phosphor::regular as icons;
@@ -12,6 +13,14 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 use uuid::Uuid;
+
+fn fader_position(gain: f32) -> f32 {
+    (gain / MAX_VOLUME).clamp(0.0, 1.0).cbrt()
+}
+
+fn fader_gain(position: f32) -> f32 {
+    MAX_VOLUME * position.clamp(0.0, 1.0).powi(3)
+}
 
 pub fn show(
     ui_state: &mut DawUi,
@@ -338,7 +347,7 @@ fn draw_track_strip(
     }
     if res.values_changed {
         if let Some(t) = ui_state.project.find_track_mut(track_id) {
-            t.gain = gain.clamp(0.0, 2.0);
+            t.gain = gain;
             t.pan = pan.clamp(-1.0, 1.0);
             t.muted = muted;
             t.solo = solo;
@@ -405,7 +414,7 @@ fn draw_bus_strip(
     }
     if res.values_changed {
         if let Some(b) = ui_state.project.routing.find_bus_mut(bus_id) {
-            b.gain = gain.clamp(0.0, 2.0);
+            b.gain = gain;
             b.pan = pan.clamp(-1.0, 1.0);
             b.muted = muted;
             b.solo = solo;
@@ -448,7 +457,7 @@ fn draw_master_strip(
         ui_state.selected_mixer_node = Some(node);
     }
     if res.values_changed {
-        ui_state.project.master_gain = gain.clamp(0.0, 2.0);
+        ui_state.project.master_gain = gain;
         ui_state.project_changed();
         actions.push(UiAction::ProjectChanged);
     }
@@ -882,20 +891,20 @@ fn draw_strip_shell(
             let top_y = fader_area.top() + 8.0;
             let bot_y = fader_area.bottom() - 8.0;
             let span_y = (bot_y - top_y).max(1.0);
-            for (frac, lbl) in [
-                (0.0_f32, "6"),
-                (0.24, "0"),
-                (0.45, "-12"),
-                (0.62, "-24"),
-                (0.77, "-36"),
-                (0.90, "-48"),
-                (1.00, "-∞"),
+            let y_for_gain = |gain| bot_y - fader_position(gain) * span_y;
+            for (gain_at_tick, label) in [
+                (MAX_VOLUME, "+6"),
+                (1.0, "0"),
+                (10.0_f32.powf(-12.0 / 20.0), "-12"),
+                (10.0_f32.powf(-24.0 / 20.0), "-24"),
+                (10.0_f32.powf(-36.0 / 20.0), "-36"),
+                (10.0_f32.powf(-48.0 / 20.0), "-48"),
+                (0.0, "−∞"),
             ] {
-                let yy = top_y + span_y * frac;
                 ui.painter().text(
-                    Pos2::new(scale_x, yy),
+                    Pos2::new(scale_x, y_for_gain(gain_at_tick)),
                     Align2::RIGHT_CENTER,
-                    lbl,
+                    label,
                     theme::font_mono(8.0),
                     TEXT_FAINT,
                 );
@@ -911,7 +920,29 @@ fn draw_strip_shell(
                     ui.id().with(("mix_fader", node)),
                     Sense::click_and_drag(),
                 )
-                .on_hover_text("Drag vertically for gain · Double-click for 0.0 dB");
+                .on_hover_text(if auto_vol.is_some() {
+                    "Volume automation is active (orange marker). Bypass Volume in AUTO for manual control."
+                } else {
+                    "Drag vertically for gain · Double-click for 0.0 dB"
+                });
+
+            if fader_resp.drag_started() {
+                ui_state.checkpoint();
+            }
+            let new_gain = if fader_resp.double_clicked() {
+                Some(1.0)
+            } else if fader_resp.dragged() || fader_resp.clicked() {
+                fader_resp.interact_pointer_pos().map(|pos| fader_gain((bot_y - pos.y) / span_y))
+            } else {
+                None
+            };
+            if let Some(new_gain) = new_gain && new_gain != *gain {
+                if fader_resp.clicked() {
+                    ui_state.checkpoint();
+                }
+                *gain = new_gain;
+                values_changed = true;
+            }
 
             let rail = Rect::from_min_max(
                 Pos2::new(fader_slot_rect.center().x - 2.0, top_y),
@@ -920,8 +951,7 @@ fn draw_strip_shell(
             ui.painter()
                 .rect_filled(rail, CornerRadius::same(2), BORDER_SUBTLE);
 
-            let norm_gain = (*gain / 2.0).clamp(0.0, 1.0);
-            let knob_y = bot_y - norm_gain * span_y;
+            let knob_y = y_for_gain(*gain);
             let filled_rail = Rect::from_min_max(
                 Pos2::new(rail.left(), knob_y),
                 Pos2::new(rail.right(), rail.bottom()),
@@ -930,7 +960,7 @@ fn draw_strip_shell(
                 .rect_filled(filled_rail, CornerRadius::same(2), ACCENT_BLUE);
 
             if let Some(av) = auto_vol {
-                let ay = bot_y - (av / 2.0).clamp(0.0, 1.0) * span_y;
+                let ay = y_for_gain(av);
                 ui.painter().line_segment(
                     [
                         Pos2::new(fader_slot_rect.center().x - 11.0, ay),
@@ -967,20 +997,6 @@ fn draw_strip_shell(
                 Stroke::new(1.5_f32, ACCENT_BLUE),
             );
 
-            if fader_resp.drag_started() {
-                ui_state.checkpoint();
-            }
-            if fader_resp.double_clicked() {
-                ui_state.checkpoint();
-                *gain = 1.0;
-                values_changed = true;
-            } else if (fader_resp.dragged() || fader_resp.clicked())
-                && let Some(pt) = fader_resp.interact_pointer_pos() {
-                    let frac = ((bot_y - pt.y) / span_y).clamp(0.0, 1.0);
-                    *gain = (frac * 2.0).clamp(0.0, 2.0);
-                    values_changed = true;
-                }
-
             // Stereo Meter Bars on Right of Fader
             let (peak_l, peak_r, has_telemetry) =
                 mixer_channel_meter(node, &ui_state.project, audio);
@@ -998,7 +1014,7 @@ fn draw_strip_shell(
                 ui.painter()
                     .rect_filled(bar_r, CornerRadius::same(2), SURFACE_SUBTLE);
                 if has_telemetry {
-                    let h = pk.clamp(0.0, 1.0) * span_y;
+                    let h = fader_position(pk) * span_y;
                     if h > 1.0 {
                         let fill = Rect::from_min_max(
                             Pos2::new(bar_x, bot_y - h),
@@ -1034,7 +1050,7 @@ fn draw_strip_shell(
             }
 
             // 7. GAIN + Numeric dB Readout Pill (Image 2 style)
-            let db_str = if *gain <= 0.0001 {
+            let db_str = if *gain <= 0.0 {
                 "-∞ dB".to_string()
             } else {
                 let db = 20.0 * gain.log10();

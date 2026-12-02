@@ -4153,10 +4153,17 @@ impl Renderer {
             && lane.target == crate::automation::AutomationTarget::Volume)
     }
 
-    fn apply_master_gain(lanes: &[crate::automation::AutomationLane], base: f32, beats: &[f64], frames: &mut [[f32; 2]]) {
+    fn apply_master_gain(
+        lanes: &[crate::automation::AutomationLane],
+        base: f32,
+        beats: &[f64],
+        frames: &mut [[f32; 2]],
+        silent: &mut [bool],
+    ) {
         let volume = Self::volume_lane(lanes);
-        for (frame, &beat) in frames.iter_mut().zip(beats) {
+        for ((frame, silent), &beat) in frames.iter_mut().zip(silent).zip(beats) {
             let gain = volume.map_or(base, |lane| lane.value_at(beat, base));
+            *silent = gain == 0.0;
             frame[0] *= gain;
             frame[1] *= gain;
         }
@@ -4493,14 +4500,20 @@ impl Renderer {
             }
             track.meter_peak = smooth_meter_peak(track.meter_peak, block_peak, frames, self.rate);
         }
+        let mut master_silent = [false; BLOCK];
         if let Some(routing) = &mut self.routing {
             for ordinal in 0..routing.plan.order.len() {
                 let index = routing.plan.order[ordinal];
                 let node = routing.plan.nodes[index];
                 let mut block = routing.input(index, frames);
                 if node == MixerNode::Master {
-                    Self::apply_master_gain(&self.effective_project.master_automation, self.project.master_gain,
-                        &beats[..frames], &mut block[..frames]);
+                    Self::apply_master_gain(
+                        &self.effective_project.master_automation,
+                        self.project.master_gain,
+                        &beats[..frames],
+                        &mut block[..frames],
+                        &mut master_silent[..frames],
+                    );
                 }
                 let node_auto: &[crate::automation::AutomationLane] = match node {
                     MixerNode::Track(_) => &self.effective_project.tracks[index].automation,
@@ -4655,8 +4668,13 @@ impl Renderer {
             }
         }
         if self.routing.is_none() {
-            Self::apply_master_gain(&self.effective_project.master_automation, self.project.master_gain,
-                &beats[..frames], &mut output[..frames]);
+            Self::apply_master_gain(
+                &self.effective_project.master_automation,
+                self.project.master_gain,
+                &beats[..frames],
+                &mut output[..frames],
+                &mut master_silent[..frames],
+            );
             self.master_effects.process_with_automation(
                 &mut output[..frames],
                 |_, _| false,
@@ -4690,6 +4708,11 @@ impl Renderer {
                 .any(|value| !value.is_finite());
         }
         for (i, f) in output[..frames].iter_mut().enumerate() {
+            // A zero Master fader also silences tails already inside its inserts.
+            if master_silent[i] {
+                *f = [0.0; 2];
+                continue;
+            }
             for v in f {
                 *v += cue[i] * self.project.master_gain;
                 *v = if v.is_finite() {
@@ -10079,6 +10102,75 @@ mod tests {
         renderer.seek(0.0);
         renderer.render(&[], &mut tail).unwrap();
         assert!(tail.iter().flatten().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
+    fn channel_fader_endpoints_are_silence_and_twice_unity() {
+        use crate::routing::RoutingDestination;
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = effect_wave_fixture(dir.path(), 48_000, &[[0.12; 2]; 512]);
+        let bus = crate::routing::add_bus(&mut project, "Drum bus").unwrap();
+        let track = project.tracks[0].id;
+        crate::routing::set_track_output(&mut project, track, RoutingDestination::Bus(bus)).unwrap();
+        let render_peak = |session| {
+            let mut renderer = Renderer::new(session, dir.path(), 48_000).unwrap();
+            renderer.play();
+            let mut frames = [[0.0; 2]; BLOCK];
+            renderer.render(&[], &mut frames).unwrap();
+            frames.iter().flatten().copied().fold(0.0, f32::max)
+        };
+        let unity = render_peak(project.clone());
+        assert!(unity > 0.05);
+        for node in [MixerNode::Track(track), MixerNode::Bus(bus), MixerNode::Master] {
+            for gain in [0.0, crate::automation::MAX_VOLUME] {
+                let mut changed = project.clone();
+                match node {
+                    MixerNode::Track(_) => changed.tracks[0].gain = gain,
+                    MixerNode::Bus(id) => changed.routing.find_bus_mut(id).unwrap().gain = gain,
+                    MixerNode::Master => changed.master_gain = gain,
+                }
+                assert!((render_peak(changed) - unity * gain).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn zero_master_fader_silences_existing_insert_tail() {
+        use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+        use crate::routing::RoutingDestination;
+        let dir = tempfile::tempdir().unwrap();
+        for routed in [false, true] {
+            let mut project = effect_wave_fixture(dir.path(), 1_000, &[[0.5; 2]; 64]);
+            if routed {
+                let bus = crate::routing::add_bus(&mut project, "Bus").unwrap();
+                let track = project.tracks[0].id;
+                crate::routing::set_track_output(&mut project, track, RoutingDestination::Bus(bus)).unwrap();
+            }
+            project.master_effects.push(effect(EffectSettings::Delay {
+                time_ms: 300.0,
+                feedback: 0.0,
+                mix: 1.0,
+                repeats_low_pass_hz: None,
+            }));
+            let render = |session| {
+                let mut renderer = Renderer::new(session, dir.path(), 1_000).unwrap();
+                renderer.play();
+                let mut frames = [[0.0; 2]; 384];
+                renderer.render(&[], &mut frames).unwrap();
+                frames
+            };
+            assert!(render(project.clone())[300][0] > 0.05);
+            let mut volume = AutomationLane::new(AutomationTarget::Volume);
+            volume.insert_or_update_point(0.0, 1.0, AutomationCurve::Step, None);
+            volume.insert_or_update_point(
+                project.beat_at_seconds(0.2),
+                0.0,
+                AutomationCurve::Step,
+                None,
+            );
+            project.master_automation.push(volume);
+            assert!(render(project).iter().all(|&frame| frame == [0.0; 2]));
+        }
     }
 
     #[test]
