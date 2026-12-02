@@ -186,8 +186,8 @@ fn show_channel_tab(
         };
 
         // Track quick state bar (M / S / R / I + Freeze)
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
             if state_pill(ui, "M", track.muted, Color32::from_rgb(245, 158, 11)).clicked() {
                 ui_state.checkpoint();
                 if let Some(t) = ui_state.project.find_track_mut(track_id) {
@@ -221,24 +221,35 @@ fn show_channel_tab(
                 actions.push(UiAction::ProjectChanged);
             }
 
-            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                let frozen_regions = ui_state.project.valid_region_caches(&track).len();
-                if track.render_cache.is_some() || frozen_regions > 0 {
-                    let label = if track.render_cache.is_some() {
-                        "Frozen".to_owned()
-                    } else {
-                        format!("Frozen ({frozen_regions})")
-                    };
-                    if theme::active_pill_button(ui, &label, true, 22.0).clicked() {
-                        actions.push(UiAction::UnfreezeTrack { track: track_id });
-                    }
-                } else if track.has_instrument()
-                    && theme::outline_button(ui, &format!("{} Freeze", icons::SNOWFLAKE), 22.0)
-                        .clicked()
-                {
-                    actions.push(UiAction::FreezeTrack { track: track_id });
+            let frozen_regions = ui_state.project.valid_region_caches(&track).len();
+            let frozen = track.render_cache.is_some() || frozen_regions > 0;
+            if frozen || track.has_instrument() {
+                let (label, font, padding) = if track.render_cache.is_some() {
+                    ("Frozen".to_owned(), theme::font_semibold(11.5), 20.0)
+                } else if frozen {
+                    (format!("Frozen ({frozen_regions})"), theme::font_semibold(11.5), 20.0)
+                } else {
+                    (format!("{} Freeze", icons::SNOWFLAKE), theme::font_semibold(12.0), 22.0)
+                };
+                let button_width = ui.painter().layout_no_wrap(label.clone(), font, TEXT_PRIMARY)
+                    .size().x + padding;
+                let remaining = ui.available_size_before_wrap().x;
+                if remaining > button_width {
+                    ui.add_space((remaining - button_width - ui.spacing().item_spacing.x).max(0.0));
                 }
-            });
+                let response = if frozen {
+                    theme::active_pill_button(ui, &label, true, 22.0)
+                } else {
+                    theme::outline_button(ui, &label, 22.0)
+                };
+                if response.clicked() {
+                    actions.push(if frozen {
+                        UiAction::UnfreezeTrack { track: track_id }
+                    } else {
+                        UiAction::FreezeTrack { track: track_id }
+                    });
+                }
+            }
         });
 
         ui.add_space(10.0);
