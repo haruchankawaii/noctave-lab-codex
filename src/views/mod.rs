@@ -2613,6 +2613,33 @@ mod tests {
     }
 
     #[test]
+    fn mixer_faders_align_for_tracks_with_inserts_and_master() {
+        use crate::effects::{AudioEffect, EffectKind};
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.workspace = WorkspaceTab::Mixing;
+        ui.show_bottom_dock = false;
+        let track = ui.project.add_track(TrackKind::Audio);
+        ui.project.add_track(TrackKind::Midi);
+        ui.project.find_track_mut(track).unwrap().effects = vec![
+            AudioEffect::new(EffectKind::Gain),
+            AudioEffect::new(EffectKind::Delay),
+        ];
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &AudioView::default(), vec![]);
+        let tick_y: Vec<_> = frame.shapes.iter().filter_map(|s| {
+            if let egui::Shape::Text(label) = &s.shape && label.galley.text() == "-24" {
+                Some(label.pos.y)
+            } else {
+                None
+            }
+        }).collect();
+        assert_eq!(tick_y.len(), 3, "audio, MIDI, and Master");
+        assert!(tick_y.iter().all(|&y| (y - tick_y[0]).abs() < 0.5));
+        assert!(find_rendered_text(&frame, "+ Insert").0.is_none());
+        assert_eq!(ui.project.find_track(track).unwrap().effects.len(), 2);
+    }
+
+    #[test]
     fn arrange_right_click_targets_track_controls_overlapping_clips_and_lane_bar() {
         let ctx = egui::Context::default();
         let audio = AudioView::default();

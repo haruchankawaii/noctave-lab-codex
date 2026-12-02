@@ -1,4 +1,3 @@
-use crate::effects::{AudioEffect, EffectKind};
 use crate::model::{AudioInputSource, Track, TrackKind};
 use crate::synth::NativeInstrument;
 use crate::phosphor::regular as icons;
@@ -8,7 +7,7 @@ use crate::theme::{
     NAVY_DARK, SURFACE_MUTED, SURFACE_SUBTLE, SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY,
     TEXT_SECONDARY,
 };
-use crate::ui::{AssistantModal, AudioView, BottomTab, DawUi, MixFilter, UiAction};
+use crate::ui::{AssistantModal, AudioView, DawUi, MixFilter, UiAction};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
@@ -277,23 +276,6 @@ pub(crate) fn mixer_channel_meter(
     }
 }
 
-struct StripEffectView {
-    id: Uuid,
-    label: String,
-    enabled: bool,
-}
-
-fn summarize_effects(effects: &[AudioEffect]) -> Vec<StripEffectView> {
-    effects
-        .iter()
-        .map(|fx| StripEffectView {
-            id: fx.id,
-            label: super::effect_short_name(fx),
-            enabled: fx.enabled,
-        })
-        .collect()
-}
-
 fn draw_track_strip(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
@@ -317,7 +299,6 @@ fn draw_track_strip(
         TrackKind::Audio => ACCENT_CYAN,
         TrackKind::Idea => theme::ACCENT_AMBER,
     };
-    let fx_views = summarize_effects(&t.effects);
     let mut gain = t.gain;
     let mut pan = t.pan;
     let mut muted = t.muted;
@@ -345,7 +326,6 @@ fn draw_track_strip(
         &subtitle,
         accent,
         selected,
-        &fx_views,
         &mut gain,
         &mut pan,
         Some((&mut muted, &mut solo)),
@@ -391,7 +371,6 @@ fn draw_bus_strip(
         return;
     };
     let name = bus.name.clone();
-    let fx_views = summarize_effects(&bus.effects);
     let out_dest = bus.output;
     let mut gain = bus.gain;
     let mut pan = bus.pan;
@@ -415,7 +394,6 @@ fn draw_bus_strip(
         "Auxiliary bus",
         theme::ACCENT_AMBER,
         selected,
-        &fx_views,
         &mut gain,
         &mut pan,
         Some((&mut muted, &mut solo)),
@@ -445,7 +423,6 @@ fn draw_master_strip(
 ) {
     let node = MixerNode::Master;
     let selected = super::active_mixer_node(ui_state) == node;
-    let fx_views = summarize_effects(&ui_state.project.master_effects);
     let mut gain = ui_state.project.master_gain;
     let mut pan = 0.0_f32;
 
@@ -461,7 +438,6 @@ fn draw_master_strip(
         "Stereo output",
         NAVY_DARK,
         selected,
-        &fx_views,
         &mut gain,
         &mut pan,
         None,
@@ -598,7 +574,6 @@ fn draw_strip_shell(
     subtitle: &str,
     accent: Color32,
     selected: bool,
-    effects: &[StripEffectView],
     gain: &mut f32,
     pan: &mut f32,
     mute_solo: Option<(&mut bool, &mut bool)>,
@@ -608,7 +583,7 @@ fn draw_strip_shell(
     let mut values_changed = false;
 
     let strip_w = 144.0_f32;
-    let strip_h = 414.0_f32;
+    let strip_h = 338.0_f32;
 
     let (card_rect, card_resp) =
         ui.allocate_exact_size(Vec2::new(strip_w, strip_h), Sense::click());
@@ -747,138 +722,7 @@ fn draw_strip_shell(
                 TEXT_MUTED,
             );
 
-            // 3. Insert Slots Container (fixed 70px block so PAN/M/S/Fader align horizontally)
-            let (ins_block, _) =
-                ui.allocate_exact_size(Vec2::new(inner.width(), 72.0), Sense::hover());
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(ins_block)
-                    .layout(egui::Layout::top_down(Align::Min)),
-                |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    for fx in effects.iter().take(2) {
-                        let (slot_rect, slot_resp) = ui.allocate_exact_size(
-                            Vec2::new(inner.width(), 21.0),
-                            Sense::click(),
-                        );
-                        let bg = if slot_resp.hovered() {
-                            theme::ACCENT_BLUE_SOFT
-                        } else if fx.enabled {
-                            SURFACE_SUBTLE
-                        } else {
-                            SURFACE_MUTED
-                        };
-                        ui.painter().rect_filled(slot_rect, CornerRadius::same(6), bg);
-                        ui.painter().rect_stroke(
-                            slot_rect,
-                            CornerRadius::same(6),
-                            Stroke::new(
-                                1.0_f32,
-                                if slot_resp.hovered() {
-                                    ACCENT_BLUE
-                                } else {
-                                    BORDER_SUBTLE
-                                },
-                            ),
-                            StrokeKind::Inside,
-                        );
-                        ui.painter().with_clip_rect(slot_rect.shrink(4.0)).text(
-                            Pos2::new(slot_rect.left() + 8.0, slot_rect.center().y),
-                            Align2::LEFT_CENTER,
-                            &fx.label,
-                            theme::font_semibold(10.5),
-                            if fx.enabled { TEXT_PRIMARY } else { TEXT_MUTED },
-                        );
-                        if slot_resp.clicked() {
-                            clicked_strip = true;
-                            ui_state.select_effect(node, fx.id);
-                            ui_state.bottom_tab = BottomTab::Efek;
-                            ui_state.show_bottom_dock = true;
-                        }
-                        slot_resp.context_menu(|ui| {
-                            if ui.button("Open in Effects Tab").clicked() {
-                                ui_state.select_effect(node, fx.id);
-                                ui_state.bottom_tab = BottomTab::Efek;
-                                ui_state.show_bottom_dock = true;
-                                ui.close();
-                            }
-                            if ui.button("Remove Effect").clicked() {
-                                super::remove_effect(ui_state, node, fx.id, actions);
-                                ui.close();
-                            }
-                        });
-                    }
-
-                    let add_lbl = if effects.len() > 2 {
-                        format!("+ Insert ({})", effects.len())
-                    } else {
-                        "+ Insert".to_string()
-                    };
-                    let (add_rect, add_resp) =
-                        ui.allocate_exact_size(Vec2::new(inner.width(), 21.0), Sense::click());
-                    ui.painter().rect_filled(
-                        add_rect,
-                        CornerRadius::same(6),
-                        if add_resp.hovered() {
-                            SURFACE_MUTED
-                        } else {
-                            SURFACE_SUBTLE
-                        },
-                    );
-                    ui.painter().rect_stroke(
-                        add_rect,
-                        CornerRadius::same(6),
-                        Stroke::new(1.0_f32, BORDER_SUBTLE),
-                        StrokeKind::Inside,
-                    );
-                    ui.painter().text(
-                        add_rect.center(),
-                        Align2::CENTER_CENTER,
-                        add_lbl,
-                        theme::font_regular(10.5),
-                        TEXT_MUTED,
-                    );
-                    let pop_id = ui.make_persistent_id(("mix_add_fx", node));
-                    if add_resp.clicked() {
-                        clicked_strip = true;
-                    }
-                    egui::Popup::menu(&add_resp)
-                        .id(pop_id)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show(|ui| {
-                        ui.set_min_width(200.0);
-                        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                            ui.label(theme::text_semibold("Audio FX", 10.5, TEXT_MUTED));
-                            for kind in EffectKind::ALL {
-                                if ui
-                                    .button(format!("{}  {}", super::effect_icon(kind), kind.name()))
-                                    .clicked()
-                                {
-                                    super::add_native_effect(ui_state, node, kind, actions);
-                                    ui.close();
-                                }
-                            }
-                            let vst_fx: Vec<_> =
-                                audio.plugins.iter().filter(|p| p.is_effect).collect();
-                            if !vst_fx.is_empty() {
-                                ui.separator();
-                                ui.label(theme::text_semibold("VST3 FX", 10.5, TEXT_MUTED));
-                                for plug in vst_fx {
-                                    if ui
-                                        .button(format!("{}  {}", icons::PLUG, plug.name))
-                                        .clicked()
-                                    {
-                                        super::add_vst_effect(ui_state, node, plug, actions);
-                                        ui.close();
-                                    }
-                                }
-                            }
-                        });
-                    });
-                },
-            );
-
-            // 4. Inline Single-Row PAN Control (Image 2 style: PAN ---o--- C)
+            // 3. Pan, mute, and solo
             if let Some((muted, solo)) = mute_solo {
                 let pan_lbl = if pan.abs() < 0.02 {
                     "C".to_string()
@@ -949,7 +793,7 @@ fn draw_strip_shell(
                         values_changed = true;
                     }
 
-                // 5. Side-by-side M / S Buttons
+                // Side-by-side mute and solo
                 let (ms_row, _) =
                     ui.allocate_exact_size(Vec2::new(inner.width(), 24.0), Sense::hover());
                 let bw = (inner.width() - 6.0) * 0.5;
@@ -981,7 +825,7 @@ fn draw_strip_shell(
                     },
                 );
             } else {
-                // Master strip PAN + M/S visual placeholder matching Image 2 spacing cleanly
+                // Master uses the same row heights as tracks and buses.
                 let (pan_row, _) =
                     ui.allocate_exact_size(Vec2::new(inner.width(), 18.0), Sense::hover());
                 ui.painter().text(
@@ -1029,7 +873,7 @@ fn draw_strip_shell(
                 );
             }
 
-            // 6. Vertical Fader + dB Scale + Stereo Meter
+            // 4. Gain fader and stereo meter
             let fader_h = 154.0_f32;
             let (fader_area, _) =
                 ui.allocate_exact_size(Vec2::new(inner.width(), fader_h), Sense::hover());
