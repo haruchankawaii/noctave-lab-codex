@@ -411,11 +411,15 @@ fn show_midi_clip_editor(
 
     ui.add_space(6.0);
 
-    if has_string_layout && ui_state.string_roll_mode {
-        draw_string_roll_canvas(ui_state, ui, actions, track_id, ti, ci);
-    } else {
-        draw_piano_roll_canvas(ui_state, ui, audio, actions, track_id, ti, ci);
-    }
+    ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        ui.visuals_mut().clip_rect_margin = 0.0;
+        if has_string_layout && ui_state.string_roll_mode {
+            draw_string_roll_canvas(ui_state, ui, actions, track_id, ti, ci);
+        } else {
+            draw_piano_roll_canvas(ui_state, ui, audio, actions, track_id, ti, ci);
+        }
+    });
 }
 
 fn show_note_velocity(
@@ -571,11 +575,12 @@ fn draw_piano_roll_canvas(
     let total_h = num_rows as f32 * row_h;
     let mut notes_modified = false;
     let focus_range = ui_state.active_string_midi_range().filter(|(t, ..)| *t == track_id);
-    let max_roll_h = ui.available_height().max(80.0);
+    let max_roll_h = roll_viewport.intersect(ui.clip_rect()).height().max(0.0);
 
     egui::ScrollArea::both()
         .id_salt(("piano_roll_scroll", ui_state.selected_clip))
         .max_height(max_roll_h)
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show_viewport(ui, |ui, viewport| {
             let (content_rect, _) = ui.allocate_exact_size(
@@ -1279,10 +1284,11 @@ fn draw_string_roll_canvas(
     };
     let mut modified = false;
 
-    let max_str_h = ui.available_height().max(80.0);
+    let max_str_h = roll_viewport.intersect(ui.clip_rect()).height().max(0.0);
     egui::ScrollArea::both()
         .id_salt(("string_roll_scroll", ui_state.selected_clip))
         .max_height(max_str_h)
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let (canvas_rect, resp) = ui.allocate_exact_size(

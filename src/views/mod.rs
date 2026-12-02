@@ -112,8 +112,16 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
             let dock_id = egui::Id::new("workspace_bottom_dock_h");
 
             if ui_state.show_bottom_dock {
-                let avail_h = full_rect.height().max(260.0);
-                let minimum_workspace = if ui_state.workspace == WorkspaceTab::Mixing {
+                let editing_midi = ui_state.bottom_tab == BottomTab::Clip
+                    && ui_state
+                        .selected_clip
+                        .and_then(|id| ui_state.project.find_clip(id))
+                        .is_some_and(|clip| matches!(clip.content, crate::model::ClipContent::Midi { .. }));
+                let avail_h = full_rect.height().max(if editing_midi { 0.0 } else { 260.0 });
+                let splitter_h = splitter_h.min(avail_h);
+                let minimum_workspace = if editing_midi {
+                    0.0
+                } else if ui_state.workspace == WorkspaceTab::Mixing {
                     190.0_f32
                 } else {
                     let tempo = if ui_state.show_tempo_lane { 34.0 } else { 0.0 };
@@ -121,65 +129,75 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
                     176.0 + tempo + toolbar_row
                 };
                 let min_top_h = minimum_workspace.min((avail_h - splitter_h - 140.0).max(110.0));
-                let max_dock_h = (avail_h - splitter_h - min_top_h).max(120.0);
+                let max_dock_h = avail_h - splitter_h - min_top_h;
                 let min_dock_h = 140.0_f32.min(max_dock_h);
                 let mut dock_h = ui
                     .ctx()
                     .data(|d| d.get_temp::<f32>(dock_id))
                     .unwrap_or(285.0)
                     .clamp(min_dock_h, max_dock_h);
-                let top_h = (avail_h - splitter_h - dock_h).max(80.0);
+                let splitter_rect = |height| {
+                    egui::Rect::from_min_size(
+                        egui::pos2(full_rect.left(), full_rect.top() + (avail_h - splitter_h - height)),
+                        egui::vec2(full_rect.width(), splitter_h),
+                    )
+                };
+                let split_resp = ui
+                    .interact(
+                        splitter_rect(dock_h),
+                        egui::Id::new("workspace_dock_splitter"),
+                        egui::Sense::click_and_drag(),
+                    )
+                    .on_hover_text(if editing_midi {
+                        "Drag up to expand the MIDI editor · Double-click to reset"
+                    } else {
+                        "Drag to resize the bottom dock · Double-click to reset"
+                    });
+                if split_resp.hovered() || split_resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+                if split_resp.dragged_by(egui::PointerButton::Primary) {
+                    dock_h = (dock_h - split_resp.drag_delta().y).clamp(min_dock_h, max_dock_h);
+                    ui.ctx().data_mut(|d| d.insert_temp(dock_id, dock_h));
+                }
+                if split_resp.double_clicked() {
+                    dock_h = 285.0_f32.clamp(min_dock_h, max_dock_h);
+                    ui.ctx().data_mut(|d| d.insert_temp(dock_id, dock_h));
+                }
 
-                let top_rect = egui::Rect::from_min_size(
+                let split_rect = splitter_rect(dock_h);
+                let top_rect = egui::Rect::from_min_max(
                     full_rect.min,
-                    egui::vec2(full_rect.width(), top_h),
-                );
-                let split_rect = egui::Rect::from_min_size(
-                    egui::pos2(full_rect.left(), top_rect.bottom()),
-                    egui::vec2(full_rect.width(), splitter_h),
+                    split_rect.right_top(),
                 );
                 let dock_rect = egui::Rect::from_min_size(
                     egui::pos2(full_rect.left(), split_rect.bottom()),
                     egui::vec2(full_rect.width(), dock_h),
                 );
 
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(top_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                    |ui| {
-                        ui.set_clip_rect(top_rect);
-                        match ui_state.workspace {
-                            WorkspaceTab::Arrange | WorkspaceTab::Ideas => {
-                                arrange::show(ui_state, ui, audio, &mut actions);
+                if top_rect.height() > 0.0 {
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(top_rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                        |ui| {
+                            ui.set_clip_rect(top_rect);
+                            match ui_state.workspace {
+                                WorkspaceTab::Arrange | WorkspaceTab::Ideas => {
+                                    arrange::show(ui_state, ui, audio, &mut actions);
+                                }
+                                WorkspaceTab::Mixing => {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("mixing_panel_vscroll")
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            mixing::show(ui_state, ui, audio, &mut actions);
+                                        });
+                                }
                             }
-                            WorkspaceTab::Mixing => {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("mixing_panel_vscroll")
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        mixing::show(ui_state, ui, audio, &mut actions);
-                                    });
-                            }
-                        }
-                    },
-                );
-
-                let split_resp = ui.interact(
-                    split_rect,
-                    egui::Id::new("workspace_dock_splitter"),
-                    egui::Sense::click_and_drag(),
-                );
-                if split_resp.hovered() || split_resp.dragged() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        },
+                    );
                 }
-                if split_resp.dragged() {
-                    dock_h = (dock_h - split_resp.drag_delta().y).clamp(min_dock_h, max_dock_h);
-                }
-                if split_resp.double_clicked() {
-                    dock_h = 285.0_f32.clamp(min_dock_h, max_dock_h);
-                }
-                ui.ctx().data_mut(|d| d.insert_temp(dock_id, dock_h));
 
                 let active_split = split_resp.hovered() || split_resp.dragged();
                 let grip_rect = egui::Rect::from_center_size(
@@ -2527,7 +2545,12 @@ mod tests {
             ..AudioView::default()
         };
         let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
-        let grid_origin = frame.shapes.iter().find_map(|shape| {
+        let grid_origin = piano_roll_grid_origin(&frame);
+        (ctx, ui, audio, clip_id, grid_origin)
+    }
+
+    fn piano_roll_grid_origin(frame: &egui::FullOutput) -> egui::Pos2 {
+        frame.shapes.iter().find_map(|shape| {
             if let egui::Shape::LineSegment { points, stroke } = &shape.shape
                 && stroke.color == theme::PLAYHEAD_RED
                 && (stroke.width - 1.5).abs() < 0.01
@@ -2537,8 +2560,7 @@ mod tests {
             } else {
                 None
             }
-        }).expect("the piano roll playhead at the left edge of the note grid");
-        (ctx, ui, audio, clip_id, grid_origin)
+        }).expect("the piano roll playhead at the left edge of the note grid")
     }
 
     fn piano_roll_pointer(
@@ -2638,6 +2660,82 @@ mod tests {
         let notes = ui.project.find_clip(clip_id).unwrap().effective_notes();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].pitch, 82);
+    }
+
+    #[test]
+    fn piano_roll_bottom_key_stays_clickable_with_horizontal_scrolling() {
+        for dock_height in [285.0_f32, 175.0] {
+            let (ctx, mut ui, audio, clip_id, _) = piano_roll_fixture(vec![], 0.0);
+            ui.project.find_clip_mut(clip_id).unwrap().length_beats = 64.0;
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("workspace_bottom_dock_h"), dock_height));
+            let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+            let scroll_point = piano_roll_grid_origin(&frame) + egui::vec2(80.0, 12.0);
+            let (_, mut last) = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(scroll_point)]);
+            for _ in 0..8 {
+                (_, last) = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -1200.0),
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            let low_key = crate::ui::note_name(ui.piano_low_note);
+            let row_h = ui.piano_row_height;
+            let last_key_pos = last.shapes.iter().find_map(|shape| {
+                if let egui::Shape::Text(key_label) = &shape.shape
+                    && key_label.galley.text() == low_key
+                {
+                    let center = key_label.pos + key_label.galley.size() * 0.5;
+                    let point = center + egui::vec2(12.0, row_h * 0.5 - 2.0);
+                    shape.clip_rect.contains(point).then_some(point)
+                } else {
+                    None
+                }
+            }).expect("the bottom edge of the lowest key is visible");
+            for _ in 0..8 {
+                run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(last_key_pos)]);
+            }
+            let actions = click_at(&ctx, &mut ui, &audio, last_key_pos);
+            assert!(actions.contains(&UiAction::AuditionNote {
+                track: ui.selected_track.unwrap(),
+                note: ui.piano_low_note,
+                velocity: ui.default_note_velocity,
+            }), "dock height {dock_height}");
+        }
+    }
+
+    #[test]
+    fn midi_clip_editor_splitter_reaches_the_top_of_the_workspace() {
+        let (ctx, mut ui, audio, _, _) = piano_roll_fixture(vec![], 0.0);
+        let grip_center = |frame: &egui::FullOutput| {
+            frame.shapes.iter().find_map(|shape| {
+                if let egui::Shape::Rect(rect) = &shape.shape
+                    && (rect.rect.width() == 44.0 || rect.rect.width() == 64.0)
+                    && rect.rect.height() == 3.0
+                    && rect.corner_radius == egui::CornerRadius::same(2)
+                    && [theme::BORDER_STRONG, theme::TEXT_MUTED, theme::ACCENT_BLUE].contains(&rect.fill)
+                {
+                    Some(rect.rect.center())
+                } else {
+                    None
+                }
+            }).expect("the workspace divider grip")
+        };
+        let (_, start_frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let grip = grip_center(&start_frame);
+        piano_roll_pointer(&ctx, &mut ui, &audio, grip, true);
+        let near_top = egui::pos2(grip.x, 18.0);
+        let (_, expanded_frame) = run_frame_events(
+            &ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(near_top)],
+        );
+        let expanded_grip = grip_center(&expanded_frame);
+        assert!(expanded_grip.y < 110.0, "{expanded_grip:?}");
+        assert!(grip.y - expanded_grip.y > 350.0);
+        piano_roll_pointer(&ctx, &mut ui, &audio, near_top, false);
+
+        click_at(&ctx, &mut ui, &audio, expanded_grip);
+        click_at(&ctx, &mut ui, &audio, expanded_grip);
+        let (_, restored_frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        assert!((grip_center(&restored_frame).y - grip.y).abs() < 1.0);
     }
 
     fn click_button_at(

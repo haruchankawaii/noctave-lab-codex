@@ -1967,7 +1967,7 @@ dependencies = [
 
 [[package]]
 name = "noctave-lab"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "cpal",
  "crossbeam-channel",
