@@ -1,6 +1,7 @@
 use crate::effects::{EqBand, EqFilter};
 use crate::model::{ClipContent, Note};
 use crate::phosphor as egui_phosphor;
+use crate::tempo::TempoTimeline;
 use eframe::egui::{
     Align2, Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
     StrokeKind, Ui, Vec2,
@@ -735,7 +736,7 @@ pub fn draw_clip_card(
     rect: Rect,
     clip: &crate::model::Clip,
     bpm: f64,
-    duration: f64,
+    timeline: &TempoTimeline,
     active: bool,
     is_idea: bool,
 ) {
@@ -769,26 +770,29 @@ pub fn draw_clip_card(
         StrokeKind::Inside,
     );
 
+    let visible = rect.intersect(painter.clip_rect());
     let title_clip = Rect::from_min_max(
-        Pos2::new(rect.left() + 5.0, rect.top() + 1.0),
-        Pos2::new(rect.right() - 5.0, (rect.top() + 15.0).min(rect.bottom())),
+        Pos2::new(visible.left() + 5.0, rect.top() + 1.0),
+        Pos2::new(visible.right() - 5.0, (rect.top() + 15.0).min(rect.bottom())),
     );
     let title_label = if locked {
         format!("🔒 {title}")
     } else {
         title.to_string()
     };
-    painter.with_clip_rect(title_clip).text(
-        Pos2::new(rect.left() + 7.0, rect.top() + 8.0),
-        Align2::LEFT_CENTER,
-        title_label,
-        theme::font_semibold(9.5),
-        TEXT_PRIMARY,
-    );
+    if title_clip.is_positive() {
+        painter.with_clip_rect(title_clip).text(
+            Pos2::new(visible.left() + 7.0, rect.top() + 8.0),
+            Align2::LEFT_CENTER,
+            title_label,
+            theme::font_semibold(9.5),
+            TEXT_PRIMARY,
+        );
+    }
 
     let body = Rect::from_min_max(
-        Pos2::new(rect.left() + 5.0, rect.top() + 15.0),
-        Pos2::new(rect.right() - 5.0, rect.bottom() - 4.0),
+        Pos2::new(rect.left(), rect.top() + 15.0),
+        Pos2::new(rect.right(), rect.bottom() - 4.0),
     );
     if body.width() <= 6.0 || body.height() <= 4.0 {
         return;
@@ -798,8 +802,20 @@ pub fn draw_clip_card(
         ClipContent::Midi { .. } => {
             draw_midi_notes_preview(painter, body, &clip.effective_notes(), clip.length_beats, accent);
         }
-        ClipContent::Audio { .. } => {
-            draw_waveform_peaks_preview(painter, body, clip_waveform_peaks(clip, bpm, duration), accent);
+        ClipContent::Audio { peaks, source_duration_seconds, .. } => {
+            if *source_duration_seconds <= 0.0 {
+                draw_waveform_peaks_preview(painter, body, peaks, accent);
+            } else {
+                let source_start = clip.source_offset_beats * 60.0 / bpm;
+                let timeline_start = timeline.seconds_at_beat(clip.start_beat);
+                let peak_count_per_second = peaks.len() as f64 / source_duration_seconds;
+                let peak_index_at = |fraction: f64| {
+                    let beat = clip.start_beat + fraction * clip.length_beats;
+                    let seconds = source_start + timeline.seconds_at_beat(beat) - timeline_start;
+                    (seconds * peak_count_per_second).max(0.0)
+                };
+                draw_waveform_columns(painter, body, peaks, accent, peak_index_at);
+            }
         }
     }
 }
@@ -843,21 +859,39 @@ pub fn draw_waveform_peaks_preview(
     peaks: &[f32],
     color: Color32,
 ) {
-    let p_clip = painter.with_clip_rect(body);
+    draw_waveform_columns(painter, body, peaks, color, |fraction| fraction * peaks.len() as f64);
+}
+
+fn draw_waveform_columns(
+    painter: &Painter,
+    body: Rect,
+    peaks: &[f32],
+    color: Color32,
+    peak_index_at: impl Fn(f64) -> f64,
+) {
+    let visible = body.intersect(painter.clip_rect());
+    if !visible.is_positive() {
+        return;
+    }
+    let p_clip = painter.with_clip_rect(visible);
     let cy = body.center().y;
     let step = 3.2_f32;
-    let count = (body.width() / step).floor().max(1.0) as usize;
     if peaks.is_empty() {
         p_clip.line_segment(
-            [Pos2::new(body.left(), cy), Pos2::new(body.right(), cy)],
+            [Pos2::new(visible.left(), cy), Pos2::new(visible.right(), cy)],
             Stroke::new(1.0_f32, color.gamma_multiply(0.5)),
         );
         return;
     }
-    for i in 0..count {
-        let x = body.left() + i as f32 * step + 1.5;
-        let idx = (i * peaks.len()) / count.max(1);
-        let amp = peaks.get(idx).copied().unwrap_or(0.1).clamp(0.05, 1.0);
+    let first_visible = ((visible.left() - body.left()) / step).floor() as usize;
+    let end_visible = ((visible.right() - body.left()) / step).ceil() as usize;
+    for i in first_visible..end_visible {
+        let left = i as f32 * step;
+        let right = (left + step).min(body.width());
+        let x = body.left() + (left + right) * 0.5;
+        let first = (peak_index_at(f64::from(left / body.width())).floor() as usize).min(peaks.len());
+        let end = (peak_index_at(f64::from(right / body.width())).ceil() as usize).clamp(first, peaks.len());
+        let amp = peaks[first..end].iter().copied().fold(0.0, f32::max).clamp(0.05, 1.0);
         let h = (body.height() * 0.46 * amp).max(1.5);
         p_clip.line_segment(
             [Pos2::new(x, cy - h), Pos2::new(x, cy + h)],

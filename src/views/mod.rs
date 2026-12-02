@@ -2579,6 +2579,40 @@ mod tests {
     }
 
     #[test]
+    fn arrangement_scroll_shows_the_waveform_for_the_visible_beats() {
+        use crate::model::{Clip, ClipContent};
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.show_bottom_dock = false;
+        ui.project.bpm = 120.0;
+        let track = ui.project.add_track(TrackKind::Audio);
+        let mut clip = Clip::midi("Quiet first half", 0.0, 160.0, vec![]);
+        clip.content = ClipContent::Audio {
+            path: "fixture.wav".into(),
+            peaks: [vec![0.0; 80], vec![0.95; 80]].concat(),
+            source_duration_seconds: 80.0,
+        };
+        ui.project.find_track_mut(track).unwrap().clips.push(clip);
+        let audio = AudioView::default();
+        let peak_height = |ui: &mut DawUi, scroll| {
+            ui.timeline_scroll_beats = scroll;
+            let (_, frame) = run_frame_events(&ctx, ui, &audio, vec![]);
+            frame.shapes.iter().filter_map(|shape| {
+                if let egui::Shape::LineSegment { points, stroke } = &shape.shape
+                    && stroke.color == crate::theme::ACCENT_CYAN
+                    && stroke.width == 1.4
+                {
+                    Some((points[1].y - points[0].y).abs())
+                } else {
+                    None
+                }
+            }).reduce(f32::max).expect("visible waveform columns")
+        };
+        assert!(peak_height(&mut ui, 0.0) < 4.0);
+        assert!(peak_height(&mut ui, 100.0) > 15.0);
+    }
+
+    #[test]
     fn arrange_right_click_targets_track_controls_overlapping_clips_and_lane_bar() {
         let ctx = egui::Context::default();
         let audio = AudioView::default();

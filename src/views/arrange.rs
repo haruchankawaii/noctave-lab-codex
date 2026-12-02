@@ -1689,11 +1689,10 @@ pub fn show(
                             if cx1 < timeline_left || cx0 > timeline_right {
                                 continue;
                             }
-                            let vx0 = cx0.max(timeline_left);
-                            let vx1 = cx1.min(timeline_right).max(vx0 + 6.0);
+                            // Clip the drawing to the viewport after mapping its full beat range.
                             let full_crect = Rect::from_min_max(
-                                Pos2::new(vx0, y0 + 3.0),
-                                Pos2::new(vx1, clip_y1 - 4.0),
+                                Pos2::new(cx0, y0 + 3.0),
+                                Pos2::new(cx1.max(cx0 + 6.0), clip_y1 - 4.0),
                             );
                             let vis_crect = full_crect.intersect(tracks_tl_rect);
                             if vis_crect.height() < 4.0 || vis_crect.width() < 4.0 {
@@ -1708,7 +1707,7 @@ pub fn show(
                                 full_crect,
                                 clip,
                                 ui_state.project.bpm,
-                                clip_timeline.seconds_between(clip.start_beat, clip.end_beat()),
+                                &clip_timeline,
                                 selected,
                                 track.kind == TrackKind::Idea,
                             );
