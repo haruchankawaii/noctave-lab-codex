@@ -272,6 +272,7 @@ fn show_midi_clip_editor(
             ui_state.piano_tool == PianoTool::Pointer,
             26.0,
         )
+        .on_hover_text("Select or move notes · Double-click an empty grid cell to add a note")
         .clicked()
         {
             ui_state.piano_tool = PianoTool::Pointer;
@@ -544,6 +545,7 @@ fn draw_piano_roll_canvas(
     ci: usize,
 ) {
     let key_col_w = 48.0;
+    let ruler_h = 22.0;
     let clip_id = ui_state.project.tracks[ti].clips[ci].id;
     let clip_len = ui_state.project.tracks[ti].clips[ci].length_beats;
     let clip_start = ui_state.project.tracks[ti].clips[ci].start_beat;
@@ -575,12 +577,56 @@ fn draw_piano_roll_canvas(
         .id_salt(("piano_roll_scroll", ui_state.selected_clip))
         .max_height(max_roll_h)
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let (canvas_rect, resp) = ui.allocate_exact_size(
-                Vec2::new(total_w, total_h),
+        .show_viewport(ui, |ui, viewport| {
+            let (content_rect, _) = ui.allocate_exact_size(
+                Vec2::new(total_w, total_h + ruler_h),
+                Sense::hover(),
+            );
+            let canvas_rect = Rect::from_min_max(
+                Pos2::new(content_rect.left(), content_rect.top() + ruler_h),
+                content_rect.max,
+            );
+            let grid_left = canvas_rect.left() + key_col_w;
+            let ruler_top = content_rect.top() + viewport.top();
+            let ruler_rect = Rect::from_min_size(
+                Pos2::new(content_rect.left(), ruler_top),
+                Vec2::new(total_w, ruler_h),
+            );
+            let ruler_timeline = Rect::from_min_max(
+                Pos2::new(grid_left, ruler_rect.top()),
+                ruler_rect.max,
+            );
+            let mut visible_notes = canvas_rect.intersect(ui.clip_rect());
+            visible_notes.min.y = visible_notes.top().max(ruler_rect.bottom());
+            let resp = ui.interact(
+                visible_notes,
+                ui.id().with("piano_roll_notes"),
                 Sense::click_and_drag(),
             );
-            let p = ui.painter_at(canvas_rect);
+            let ruler_sense = if audio.recording { Sense::hover() } else { Sense::click_and_drag() };
+            let ruler = ui
+                .interact(ruler_timeline, ui.id().with("piano_roll_ruler"), ruler_sense)
+                .on_hover_text("Click or drag to set the playback and paste position · Alt ignores snap");
+            if !audio.recording && (ruler.hovered() || ruler.dragged()) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            let clicked_ruler = ruler.clicked_by(egui::PointerButton::Primary);
+            let dragging_ruler = ruler.dragged_by(egui::PointerButton::Primary);
+            let mut playhead_beat = audio.position_beats;
+            if (clicked_ruler || dragging_ruler)
+                && let Some(pos) = ruler.interact_pointer_pos()
+            {
+                let relative_beat = f64::from((pos.x - grid_left) / ppb);
+                let step = ui_state.quantize_grid.max(0.0625);
+                let snap = ui_state.snap_enabled && !ui.input(|i| i.modifiers.alt);
+                let beat = if snap { (relative_beat / step).round() * step } else { relative_beat };
+                playhead_beat = clip_start + beat.clamp(0.0, clip_len);
+                if clicked_ruler || (playhead_beat - audio.playback_start).abs() > 1e-6 {
+                    actions.push(UiAction::SetPlaybackStart(playhead_beat));
+                }
+            }
+
+            let p = ui.painter_at(visible_notes);
             p.rect_filled(canvas_rect, 6.0, theme::SURFACE_WHITE);
 
             // Pitch rows + keyboard column
@@ -705,14 +751,51 @@ fn draw_piano_roll_canvas(
                 hit_note_rects.push((idx, rect));
             }
 
-            // Local playhead inside clip
-            let rel_play = audio.position_beats - clip_start;
-            if rel_play >= 0.0 && rel_play <= span_beats {
-                let px = canvas_rect.left() + key_col_w + rel_play as f32 * ppb;
+            let ruler_painter = ui.painter_at(ruler_rect);
+            ruler_painter.rect_filled(ruler_rect, 0.0, theme::SURFACE_MUTED);
+            ruler_painter.line_segment(
+                [ruler_rect.left_bottom(), ruler_rect.right_bottom()],
+                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+            );
+            let first_bar = ((f64::from((ui.clip_rect().left() - grid_left) / ppb).max(0.0)) / bpb)
+                .floor() as usize;
+            let last_bar = (f64::from((ui.clip_rect().right() - grid_left) / ppb).min(clip_len) / bpb)
+                .floor().max(0.0) as usize;
+            for bar in first_bar..=last_bar {
+                let x = grid_left + (bar as f64 * bpb) as f32 * ppb;
+                ruler_painter.line_segment(
+                    [Pos2::new(x, ruler_rect.top() + 13.0), Pos2::new(x, ruler_rect.bottom())],
+                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
+                );
+                ruler_painter.text(
+                    Pos2::new(x + 4.0, ruler_rect.top() + 3.0),
+                    Align2::LEFT_TOP,
+                    (bar + 1).to_string(),
+                    theme::font_mono(9.5),
+                    theme::TEXT_SECONDARY,
+                );
+            }
+
+            let rel_play = playhead_beat - clip_start;
+            if (0.0..=clip_len).contains(&rel_play) {
+                let px = grid_left + rel_play as f32 * ppb;
                 p.line_segment(
                     [Pos2::new(px, canvas_rect.top()), Pos2::new(px, canvas_rect.bottom())],
                     Stroke::new(1.5_f32, theme::PLAYHEAD_RED),
                 );
+                ruler_painter.line_segment(
+                    [Pos2::new(px, ruler_rect.top() + 11.0), Pos2::new(px, ruler_rect.bottom())],
+                    Stroke::new(1.5_f32, theme::PLAYHEAD_RED),
+                );
+                ruler_painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        Pos2::new(px - 5.0, ruler_rect.top() + 4.0),
+                        Pos2::new(px + 5.0, ruler_rect.top() + 4.0),
+                        Pos2::new(px, ruler_rect.top() + 12.0),
+                    ],
+                    theme::PLAYHEAD_RED,
+                    Stroke::NONE,
+                ));
             }
 
             // Note move, edge resize, and marquee selection state
@@ -938,13 +1021,26 @@ fn draw_piano_roll_canvas(
                                         .unwrap_or(i32::from(*anchor_pitch));
                                     let delta_pitch = raw_dp.clamp(-min_peer_p, 127 - max_peer_p);
 
+                                    let previous_pitch = notes[d.note_idx].pitch;
                                     for &(peer_idx, orig_pitch, orig_start) in peers {
                                         if let Some(note) = notes.get_mut(peer_idx) {
-                                            note.pitch = (i32::from(orig_pitch) + delta_pitch) as u8;
-                                            note.start_beat = (orig_start + delta_beats).max(-source_offset);
+                                            let pitch = (i32::from(orig_pitch) + delta_pitch) as u8;
+                                            let start_beat = (orig_start + delta_beats).max(-source_offset);
+                                            if note.pitch != pitch || note.start_beat != start_beat {
+                                                note.pitch = pitch;
+                                                note.start_beat = start_beat;
+                                                notes_modified = true;
+                                            }
                                         }
                                     }
-                                    notes_modified = true;
+                                    let anchor = &notes[d.note_idx];
+                                    if anchor.pitch != previous_pitch {
+                                        actions.push(UiAction::AuditionNote {
+                                            track: track_id,
+                                            note: anchor.pitch,
+                                            velocity: anchor.velocity,
+                                        });
+                                    }
                                 }
                                 PianoNoteDragMode::ResizeRight { anchor_start } => {
                                     let min_len = if snap_on { step.min(0.25) } else { 0.0625 };
@@ -1053,7 +1149,7 @@ fn draw_piano_roll_canvas(
                                         note: p_note,
                                         velocity: notes[idx].velocity,
                                     });
-                                } else {
+                                } else if ui_state.piano_tool == PianoTool::Pencil || resp.double_clicked() {
                                     let r = ((pos.y - canvas_rect.top()) / row_h).floor() as i32;
                                     if r >= 0 && (r as usize) < num_rows {
                                         let pitch = high - r as u8;
@@ -1064,8 +1160,8 @@ fn draw_piano_roll_canvas(
                                         } else {
                                             raw_beat
                                         };
-                                        ui_state.checkpoint();
                                         if start_beat >= clip_len { return; }
+                                        ui_state.checkpoint();
                                         let new_idx = notes.len();
                                         notes.push(Note {
                                             pitch,
@@ -1087,6 +1183,8 @@ fn draw_piano_roll_canvas(
                                             velocity: ui_state.default_note_velocity,
                                         });
                                     }
+                                } else if !ui.input(|i| i.modifiers.shift) {
+                                    ui_state.selected_note_indices.clear();
                                 }
                             }
                             PianoTool::Eraser => {

@@ -5127,7 +5127,7 @@ impl eframe::App for App {
                 || self.audio_recording_batch.is_some(),
             count_in_beats_remaining: status.count_in_beats_remaining,
             metronome: self.metronome,
-            position_beats: status.position_beats,
+            position_beats: if self.engine.is_some() { status.position_beats } else { self.playback_start },
             peak_left: status.output_peak_left,
             peak_right: status.output_peak_right,
             channel_peaks: status.channel_peaks,

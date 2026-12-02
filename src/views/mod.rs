@@ -2507,6 +2507,139 @@ mod tests {
         click_button_at(ctx, ui, audio, pos, egui::PointerButton::Primary)
     }
 
+    fn piano_roll_fixture(
+        notes: Vec<Note>,
+        source_offset: f64,
+    ) -> (egui::Context, DawUi, AudioView, Uuid, egui::Pos2) {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.show_library = false;
+        ui.show_inspector = false;
+        let track = ui.project.add_track(TrackKind::Midi);
+        let mut clip = Clip::midi("Piano part", 8.0, 8.0, notes);
+        clip.source_offset_beats = source_offset;
+        let clip_id = clip.id;
+        ui.project.find_track_mut(track).unwrap().clips.push(clip);
+        ui.select_clip(clip_id);
+        let audio = AudioView {
+            position_beats: 8.0,
+            playback_start: 8.0,
+            ..AudioView::default()
+        };
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let grid_origin = frame.shapes.iter().find_map(|shape| {
+            if let egui::Shape::LineSegment { points, stroke } = &shape.shape
+                && stroke.color == theme::PLAYHEAD_RED
+                && (stroke.width - 1.5).abs() < 0.01
+                && points[1].y - points[0].y > 100.0
+            {
+                Some(points[0])
+            } else {
+                None
+            }
+        }).expect("the piano roll playhead at the left edge of the note grid");
+        (ctx, ui, audio, clip_id, grid_origin)
+    }
+
+    fn piano_roll_pointer(
+        ctx: &egui::Context,
+        ui: &mut DawUi,
+        audio: &AudioView,
+        pos: egui::Pos2,
+        pressed: bool,
+    ) -> Vec<UiAction> {
+        if pressed {
+            run_frame_events(ctx, ui, audio, vec![egui::Event::PointerMoved(pos)]);
+        }
+        run_frame_events(ctx, ui, audio, vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]).0
+    }
+
+    #[test]
+    fn piano_roll_pointer_needs_double_click_and_pencil_needs_one_click() {
+        let (ctx, mut ui, audio, clip_id, grid) = piano_roll_fixture(vec![], 0.0);
+        let cell = grid + egui::vec2(ui.piano_pixels_per_beat * 0.62, ui.piano_row_height * 1.5);
+        let actions = click_at(&ctx, &mut ui, &audio, cell);
+        assert!(!actions.contains(&UiAction::ProjectChanged));
+        assert!(ui.project.find_clip(clip_id).unwrap().effective_notes().is_empty());
+        let actions = click_at(&ctx, &mut ui, &audio, cell);
+        assert!(actions.contains(&UiAction::ProjectChanged));
+        let drawn = ui.project.find_clip(clip_id).unwrap().effective_notes();
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].start_beat, 0.5);
+        assert_eq!(drawn[0].pitch, ui.piano_high_note - 1);
+
+        ui.piano_tool = crate::ui::PianoTool::Pencil;
+        let pencil_cell = cell + egui::vec2(ui.piano_pixels_per_beat, 0.0);
+        assert!(click_at(&ctx, &mut ui, &audio, pencil_cell).contains(&UiAction::ProjectChanged));
+        assert_eq!(ui.project.find_clip(clip_id).unwrap().effective_notes().len(), 2);
+    }
+
+    #[test]
+    fn piano_roll_ruler_drag_sets_transport_and_pastes_at_the_new_position() {
+        let (ctx, mut ui, mut audio, clip_id, grid) = piano_roll_fixture(vec![], 2.0);
+        let ruler = grid - egui::vec2(0.0, 10.0);
+        let first = ruler + egui::vec2(ui.piano_pixels_per_beat * 1.25, 0.0);
+        let last = ruler + egui::vec2(ui.piano_pixels_per_beat * 3.02, 0.0);
+        let click = click_at(&ctx, &mut ui, &audio, first);
+        assert!(click.contains(&UiAction::SetPlaybackStart(9.25)));
+        audio.position_beats = 9.25;
+        audio.playback_start = 9.25;
+        piano_roll_pointer(&ctx, &mut ui, &audio, first, true);
+        let (actions, _) = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(last)]);
+        assert!(actions.contains(&UiAction::SetPlaybackStart(11.0)));
+        assert!(!actions.contains(&UiAction::ProjectChanged));
+        audio.position_beats = 11.0;
+        audio.playback_start = 11.0;
+        piano_roll_pointer(&ctx, &mut ui, &audio, last, false);
+
+        ui.note_clipboard = vec![
+            Note { pitch: 60, start_beat: 1.75, length_beats: 0.5, velocity: 0.8, string_position: None },
+            Note { pitch: 64, start_beat: 2.5, length_beats: 0.5, velocity: 0.5, string_position: None },
+        ];
+        run_frame(&ctx, &mut ui, &audio, Some((egui::Modifiers::CTRL, egui::Key::V)));
+        let notes = ui.project.find_clip(clip_id).unwrap().effective_notes();
+        assert_eq!(notes.len(), 2);
+        assert_eq!((notes[0].start_beat, notes[1].start_beat), (3.0, 3.75));
+    }
+
+    #[test]
+    fn dragging_a_piano_roll_note_auditions_each_new_pitch_once() {
+        let note = Note {
+            pitch: 80,
+            start_beat: 0.5,
+            length_beats: 1.0,
+            velocity: 0.72,
+            string_position: None,
+        };
+        let (ctx, mut ui, audio, clip_id, grid) = piano_roll_fixture(vec![note], 0.0);
+        let row_h = ui.piano_row_height;
+        let start = grid + egui::vec2(ui.piano_pixels_per_beat, row_h * 4.5);
+        let end = start - egui::vec2(0.0, row_h * 2.0);
+        piano_roll_pointer(&ctx, &mut ui, &audio, start, true);
+        let mut auditions = Vec::new();
+        for pos in [start - egui::vec2(0.0, row_h), end, end + egui::vec2(4.0, 0.0)] {
+            let (actions, _) = run_frame_events(&ctx, &mut ui, &audio, vec![egui::Event::PointerMoved(pos)]);
+            auditions.extend(actions.into_iter().filter_map(|action| {
+                if let UiAction::AuditionNote { track, note, velocity } = action {
+                    Some((track, note, velocity))
+                } else {
+                    None
+                }
+            }));
+        }
+        piano_roll_pointer(&ctx, &mut ui, &audio, end, false);
+        let track = ui.selected_track.unwrap();
+        assert_eq!(auditions, [(track, 81, 0.72), (track, 82, 0.72)]);
+        let notes = ui.project.find_clip(clip_id).unwrap().effective_notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].pitch, 82);
+    }
+
     fn click_button_at(
         ctx: &egui::Context,
         ui: &mut DawUi,
