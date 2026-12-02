@@ -2613,6 +2613,32 @@ mod tests {
     }
 
     #[test]
+    fn double_click_in_empty_ideas_creates_one_idea_track_in_place() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.workspace = WorkspaceTab::Ideas;
+        ui.show_bottom_dock = false;
+        ui.project.add_track(TrackKind::Midi);
+        let audio = AudioView::default();
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let hint = find_rendered_text(&frame, "Double-click to add an Idea track").0.unwrap();
+        let empty = hint + egui::vec2(0.0, 95.0);
+        assert!(!click_at(&ctx, &mut ui, &audio, empty).contains(&UiAction::ProjectChanged));
+        assert!(click_at(&ctx, &mut ui, &audio, empty).contains(&UiAction::ProjectChanged));
+        assert_eq!(ui.workspace, WorkspaceTab::Ideas);
+        assert_eq!(ui.project.tracks.len(), 2);
+        let idea = ui.project.tracks.last().unwrap();
+        assert_eq!(idea.kind, TrackKind::Idea);
+        assert!(idea.clips.is_empty());
+        assert_eq!(ui.selected_track, Some(idea.id));
+
+        click_at(&ctx, &mut ui, &audio, hint);
+        click_at(&ctx, &mut ui, &audio, hint);
+        assert_eq!(ui.project.tracks.len(), 2);
+        assert_eq!(ui.workspace, WorkspaceTab::Ideas);
+    }
+
+    #[test]
     fn mixer_faders_align_for_tracks_with_inserts_and_master() {
         use crate::effects::{AudioEffect, EffectKind};
         let ctx = egui::Context::default();

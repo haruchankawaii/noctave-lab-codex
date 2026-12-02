@@ -1320,7 +1320,7 @@ impl DawUi {
                 self.selected_note_indices.clear();
                 if track.kind == TrackKind::Idea {
                     self.workspace = WorkspaceTab::Ideas;
-                } else if self.workspace == WorkspaceTab::Ideas {
+                } else if self.workspace == WorkspaceTab::Ideas && track.idea_preview_owner.is_none() {
                     self.workspace = WorkspaceTab::Arrange;
                 }
                 self.show_bottom_dock = true;
@@ -1343,7 +1343,7 @@ impl DawUi {
         };
         if track.kind == TrackKind::Idea {
             self.workspace = WorkspaceTab::Ideas;
-        } else if self.workspace == WorkspaceTab::Ideas {
+        } else if self.workspace == WorkspaceTab::Ideas && track.idea_preview_owner.is_none() {
             self.workspace = WorkspaceTab::Arrange;
         }
     }

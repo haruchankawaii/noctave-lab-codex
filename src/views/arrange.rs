@@ -118,14 +118,14 @@ pub fn show(
                                 if tool_segment(
                                     ui,
                                     icons::CURSOR,
-                                    ui_state.timeline_tool == TimelineTool::Pointer,
-                                    "Pointer tool (Select / Move / Double-click to create MIDI clip)",
+                                    is_ideas || ui_state.timeline_tool == TimelineTool::Pointer,
+                                    if is_ideas { "Select or move ideas" } else { "Select / Move / Double-click to create MIDI clip" },
                                 )
                                 .clicked()
                                 {
                                     ui_state.timeline_tool = TimelineTool::Pointer;
                                 }
-                                if tool_segment(
+                                if !is_ideas && tool_segment(
                                     ui,
                                     icons::PENCIL_SIMPLE,
                                     ui_state.timeline_tool == TimelineTool::Pencil,
@@ -170,7 +170,7 @@ pub fn show(
                         }
                     });
 
-                    if toolbar_pill(ui, "+ MIDI", false)
+                    if !is_ideas && toolbar_pill(ui, "+ MIDI", false)
                         .on_hover_text("Add new MIDI track")
                         .clicked()
                     {
@@ -180,7 +180,7 @@ pub fn show(
                         ui_state.project_changed();
                         actions.push(UiAction::ProjectChanged);
                     }
-                    if toolbar_pill(ui, "+ Audio", false)
+                    if !is_ideas && toolbar_pill(ui, "+ Audio", false)
                         .on_hover_text("Add new Audio track")
                         .clicked()
                     {
@@ -194,11 +194,7 @@ pub fn show(
                         .on_hover_text("Add new Idea scratchpad track")
                         .clicked()
                     {
-                        ui_state.checkpoint();
-                        let id = ui_state.project.add_track(TrackKind::Idea);
-                        ui_state.select_track(id);
-                        ui_state.project_changed();
-                        actions.push(UiAction::ProjectChanged);
+                        add_idea_track(ui_state, actions);
                     }
                     let has_ideas = ui_state
                         .project
@@ -625,7 +621,7 @@ pub fn show(
                     actions.push(UiAction::Seek(target_beat));
                 }
 
-            let pointer_tool = ui_state.timeline_tool == TimelineTool::Pointer;
+            let pointer_tool = is_ideas || ui_state.timeline_tool == TimelineTool::Pointer;
             let snap_on = ui_state.snap_enabled && !ui.input(|i| i.modifiers.alt);
 
             // ── Song Sections Lane (Pinned) ──
@@ -1299,6 +1295,11 @@ pub fn show(
                             Pos2::new(grid_rect.left(), tracks_top),
                             Pos2::new(timeline_right, (tracks_top + default_track_h).min(tracks_bot)),
                         );
+                        let hint = if is_ideas {
+                            "Double-click to add an Idea track"
+                        } else {
+                            "Double-click to add a MIDI clip"
+                        };
                         if !is_ideas {
                             let header = Rect::from_min_max(
                                 empty_rect.min,
@@ -1324,14 +1325,22 @@ pub fn show(
                         pt_vp.text(
                             empty_rect.center(),
                             Align2::CENTER_CENTER,
-                            "Double-click to add a MIDI clip",
+                            hint,
                             theme::font_regular(12.0),
                             TEXT_MUTED,
                         );
-                        let empty_resp =
-                            ui.interact(empty_rect, ui.id().with("arr_empty_lane"), Sense::click());
+                        let empty_hitbox = if is_ideas { tracks_viewport_rect } else { empty_rect };
+                        let empty_resp = ui.interact(
+                            empty_hitbox,
+                            ui.id().with("arr_empty_lane"),
+                            Sense::click(),
+                        );
                         if empty_resp.double_clicked() {
-                            create_empty_midi_clip_at(ui_state, None, 0.0, bpb, actions);
+                            if is_ideas {
+                                add_idea_track(ui_state, actions);
+                            } else {
+                                create_empty_midi_clip_at(ui_state, None, 0.0, bpb, actions);
+                            }
                         }
                     }
 
@@ -1820,7 +1829,9 @@ pub fn show(
                             }
                         }
 
-                        if lane_resp.double_clicked() && !any_clip_hovered {
+                        if is_ideas && !any_clip_hovered && lane_resp.clicked() {
+                            ui_state.select_track(track.id);
+                        } else if !is_ideas && lane_resp.double_clicked() && !any_clip_hovered {
                             let click_beat = lane_resp
                                 .interact_pointer_pos()
                                 .map(|pt| x_to_beat(pt.x))
@@ -2475,7 +2486,7 @@ fn show_track_context_menu(
                 add_track_menu_items(ui_state, ui, actions);
                 if let Some(bar_start) = bar_start {
                     ui.separator();
-                    if ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
+                    if !ui_state.is_ideas_workspace() && ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
                         create_empty_midi_clip_at(ui_state, None, bar_start, bpb, actions);
                         ui.close();
                     }
@@ -2508,6 +2519,9 @@ fn add_track_menu_items(ui_state: &mut DawUi, ui: &mut egui::Ui, actions: &mut V
         ("Add New Audio Track", TrackKind::Audio),
         ("Add New Idea Track", TrackKind::Idea),
     ] {
+        if ui_state.is_ideas_workspace() && kind != TrackKind::Idea {
+            continue;
+        }
         if ui.button(label).clicked() {
             ui_state.checkpoint();
             let id = ui_state.project.add_track(kind);
@@ -2534,7 +2548,7 @@ pub(super) fn track_header_context_menu(
         ui.set_min_width(195.0);
         ui.label(theme::text_semibold(&track.name, 11.5, TEXT_PRIMARY));
         ui.separator();
-        if ui.button("Add Empty MIDI Clip at Playhead").clicked() {
+        if !ui_state.is_ideas_workspace() && ui.button("Add Empty MIDI Clip at Playhead").clicked() {
             create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
             ui.close();
         }
@@ -2645,13 +2659,15 @@ fn lane_context_menu(
             super::paste_clip(ui_state, bar_start, actions);
             ui.close();
         }
-        if ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
-            create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
-            ui.close();
-        }
-        if ui.button("Create Empty MIDI Clip (2 Bars)").clicked() {
-            create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb * 2.0, actions);
-            ui.close();
+        if !ui_state.is_ideas_workspace() {
+            if ui.button("Create Empty MIDI Clip (1 Bar)").clicked() {
+                create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
+                ui.close();
+            }
+            if ui.button("Create Empty MIDI Clip (2 Bars)").clicked() {
+                create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb * 2.0, actions);
+                ui.close();
+            }
         }
         ui.separator();
         if ui.button("Import Audio (WAV / MP3) Here...").clicked() {
@@ -2828,6 +2844,14 @@ fn clip_context_menu(
             }
         }
     });
+}
+
+fn add_idea_track(ui_state: &mut DawUi, actions: &mut Vec<UiAction>) {
+    ui_state.checkpoint();
+    let id = ui_state.project.add_track(TrackKind::Idea);
+    ui_state.select_track(id);
+    ui_state.project_changed();
+    actions.push(UiAction::ProjectChanged);
 }
 
 fn create_empty_midi_clip_at(
