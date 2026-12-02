@@ -90,7 +90,7 @@ pub fn show(
     let mut ppb = ui_state.pixels_per_beat.clamp(12.0, 160.0);
     let project_end = ui_state.project.duration_beats().max(bpb * 8.0);
     let total_bars = ((project_end / bpb).ceil() as usize + 4).max(12);
-    let total_beats = total_bars as f64 * bpb;
+    let playhead_beat = audio.position_beats.max(0.0);
     let is_ideas = ui_state.workspace == WorkspaceTab::Ideas;
 
     theme::main_card_frame()
@@ -328,16 +328,21 @@ pub fn show(
             let timeline_right = (grid_rect.right() - vscroll_w).max(timeline_left + 120.0);
             let timeline_w = (timeline_right - timeline_left).max(120.0);
 
-            if let Some((ptr, factor)) = super::consume_ctrl_wheel(ui, full_grid_rect) {
+            let zoomed = if let Some((ptr, factor)) = super::consume_ctrl_wheel(ui, full_grid_rect) {
                 let rel_x = (ptr.x - timeline_left).max(0.0);
                 let anchor_beat = ui_state.timeline_scroll_beats + rel_x / ppb;
                 ppb = (ppb * factor).clamp(12.0, 160.0);
                 ui_state.pixels_per_beat = ppb;
-                let max_after = ((total_beats as f32) - timeline_w / ppb).max(0.0);
-                ui_state.timeline_scroll_beats = (anchor_beat - rel_x / ppb).clamp(0.0, max_after);
-            }
+                ui_state.timeline_scroll_beats = anchor_beat - rel_x / ppb;
+                true
+            } else {
+                false
+            };
 
-            let max_scroll = ((total_beats as f32) - timeline_w / ppb).max(0.0);
+            let view_beats = f64::from(timeline_w / ppb);
+            let total_beats = (total_bars as f64 * bpb)
+                .max(((playhead_beat + view_beats * 0.5) / bpb).ceil() * bpb);
+            let max_scroll = (total_beats - view_beats).max(0.0) as f32;
             ui_state.timeline_scroll_beats = ui_state.timeline_scroll_beats.clamp(0.0, max_scroll);
 
             let ruler_top = grid_rect.top();
@@ -367,13 +372,19 @@ pub fn show(
             // Handle horizontal scroll (Shift+wheel or horizontal trackpad) & track-only vertical scroll
             let wheel_delta = ui.input(|i| i.smooth_scroll_delta);
             let shift_held = ui.input(|i| i.modifiers.shift);
+            let mut scrolled = zoomed;
             if ui.rect_contains_pointer(timeline_rect) {
-                if wheel_delta.x.abs() > 0.1 {
-                    ui_state.timeline_scroll_beats =
-                        (ui_state.timeline_scroll_beats - wheel_delta.x / ppb).clamp(0.0, max_scroll);
+                let horizontal_delta = if wheel_delta.x.abs() > 0.1 {
+                    wheel_delta.x
                 } else if shift_held && wheel_delta.y.abs() > 0.1 {
+                    wheel_delta.y
+                } else {
+                    0.0
+                };
+                if horizontal_delta != 0.0 {
                     ui_state.timeline_scroll_beats =
-                        (ui_state.timeline_scroll_beats - wheel_delta.y / ppb).clamp(0.0, max_scroll);
+                        (ui_state.timeline_scroll_beats - horizontal_delta / ppb).clamp(0.0, max_scroll);
+                    scrolled = true;
                 }
             }
             if ui.rect_contains_pointer(tracks_viewport_rect)
@@ -382,6 +393,56 @@ pub fn show(
                 && max_vscroll > 0.0
             {
                 vscroll_y = (vscroll_y - wheel_delta.y).clamp(0.0, max_vscroll);
+            }
+
+            let scrollbar = Rect::from_min_max(
+                Pos2::new(timeline_left, tracks_bot),
+                Pos2::new(timeline_right, full_grid_rect.bottom()),
+            );
+            let sb_resp = ui.interact(scrollbar, ui.id().with("arr_hscroll"), Sense::click_and_drag());
+            let thumb_w = (scrollbar.width() * (view_beats / total_beats).clamp(0.08, 1.0) as f32)
+                .clamp(36.0, scrollbar.width());
+            let thumb_travel = scrollbar.width() - thumb_w;
+            let thumb_left = |offset: f32| {
+                scrollbar.left() + thumb_travel * (offset / max_scroll.max(f32::EPSILON))
+            };
+            let grab_id = sb_resp.id.with("grab_offset");
+            if max_scroll > 0.0
+                && thumb_travel > 0.0
+                && (sb_resp.dragged() || sb_resp.clicked())
+                && let Some(pos) = sb_resp.interact_pointer_pos()
+            {
+                let initial_thumb_left = thumb_left(ui_state.timeline_scroll_beats);
+                let press_x = ui.input(|i| i.pointer.press_origin().unwrap_or(pos).x);
+                let grab = if sb_resp.drag_started() {
+                    let offset = press_x - initial_thumb_left;
+                    let grab = if (0.0..=thumb_w).contains(&offset) { offset } else { thumb_w * 0.5 };
+                    ui.data_mut(|d| d.insert_temp(grab_id, grab));
+                    grab
+                } else if sb_resp.dragged() {
+                    ui.data(|d| d.get_temp(grab_id)).unwrap_or(thumb_w * 0.5)
+                } else {
+                    thumb_w * 0.5
+                };
+                if sb_resp.dragged() || !(initial_thumb_left..=initial_thumb_left + thumb_w).contains(&pos.x) {
+                    let fraction = ((pos.x - scrollbar.left() - grab) / thumb_travel).clamp(0.0, 1.0);
+                    ui_state.timeline_scroll_beats = fraction * max_scroll;
+                }
+                scrolled = true;
+            }
+
+            let drag_state_id = ui.make_persistent_id("arrange_playhead_dragging");
+            let primary_down = ui.input(|i| i.pointer.primary_down());
+            let timeline_gesture = primary_down
+                && (ui.rect_contains_pointer(timeline_rect)
+                    || ui.data(|d| d.get_temp::<bool>(drag_state_id).unwrap_or(false))
+                    || sb_resp.is_pointer_button_down_on());
+            if audio.playing && !scrolled && !timeline_gesture {
+                let offset = f64::from(ui_state.timeline_scroll_beats);
+                if playhead_beat < offset || playhead_beat > offset + view_beats * 0.5 {
+                    ui_state.timeline_scroll_beats =
+                        ((playhead_beat - view_beats * 0.5) as f32).clamp(0.0, max_scroll);
+                }
             }
 
             let scroll_b = ui_state.timeline_scroll_beats as f64;
@@ -404,7 +465,6 @@ pub fn show(
             // Alternating bar shading + vertical bar/beat grid lines (Time signature aware)
             let first_bar = (scroll_b / bpb).floor().max(0.0) as usize;
             let last_bar = ((scroll_b + (timeline_w / ppb) as f64) / bpb).ceil() as usize + 1;
-            let playhead_beat = audio.position_beats.max(0.0);
             let active_bar_idx = (playhead_beat / bpb).floor().max(0.0) as usize;
             let num_beats_in_bar = usize::from(ui_state.project.time_signature[0].max(1));
             let beat_unit = 4.0 / f64::from(ui_state.project.time_signature[1].max(1));
@@ -521,11 +581,9 @@ pub fn show(
                 .interact(ruler_tl_rect, ui.id().with("arrange_ruler"), Sense::click_and_drag())
                 .on_hover_text("Click or drag to move playhead");
 
-            let drag_state_id = ui.make_persistent_id("arrange_playhead_dragging");
             let playhead_x = beat_to_x(playhead_beat);
             let pointer_pos = ui.input(|i| i.pointer.latest_pos());
             let press_pos = ui.input(|i| i.pointer.press_origin()).or(pointer_pos);
-            let primary_down = ui.input(|i| i.pointer.primary_down());
             let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
             let mut is_scrubbing = ui.data(|d| d.get_temp::<bool>(drag_state_id).unwrap_or(false));
 
@@ -2287,14 +2345,15 @@ pub fn show(
             let ph_x = beat_to_x(playhead_beat);
             if ph_x >= timeline_left - 2.0 && ph_x <= timeline_right + 2.0 {
                 let clamped_ph_x = ph_x.clamp(timeline_left, timeline_right);
-                p.line_segment(
+                let p_timeline = p.with_clip_rect(timeline_rect);
+                p_timeline.line_segment(
                     [
                         Pos2::new(clamped_ph_x, grid_rect.top()),
                         Pos2::new(clamped_ph_x, tracks_bot),
                     ],
                     Stroke::new(if is_scrubbing { 2.2_f32 } else { 1.6_f32 }, PLAYHEAD_RED),
                 );
-                p.circle_filled(
+                p_timeline.circle_filled(
                     Pos2::new(clamped_ph_x, grid_rect.top() + 5.0),
                     5.0,
                     PLAYHEAD_RED,
@@ -2302,24 +2361,10 @@ pub fn show(
             }
 
             // ── Bottom Slim Horizontal Timeline Scrollbar ──
-            let sb_rect = Rect::from_min_max(
-                Pos2::new(timeline_left, tracks_bot),
-                Pos2::new(timeline_right, full_grid_rect.bottom()),
-            );
-            p.rect_filled(sb_rect, 0.0, SURFACE_SUBTLE);
-            let sb_resp = ui.interact(sb_rect, ui.id().with("arr_hscroll"), Sense::click_and_drag());
-            let view_beats = (timeline_w / ppb) as f64;
-            let thumb_frac = (view_beats / total_beats.max(1.0)).clamp(0.08, 1.0) as f32;
-            let thumb_w = (sb_rect.width() * thumb_frac).max(36.0);
-            let scroll_frac = if max_scroll > 0.0 {
-                (ui_state.timeline_scroll_beats / max_scroll).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let thumb_x = sb_rect.left() + (sb_rect.width() - thumb_w) * scroll_frac;
+            p.rect_filled(scrollbar, 0.0, SURFACE_SUBTLE);
             let thumb_rect = Rect::from_min_size(
-                Pos2::new(thumb_x, sb_rect.top() + 2.0),
-                Vec2::new(thumb_w, sb_rect.height() - 4.0),
+                Pos2::new(thumb_left(ui_state.timeline_scroll_beats), scrollbar.top() + 2.0),
+                Vec2::new(thumb_w, scrollbar.height() - 4.0),
             );
             p.rect_filled(
                 thumb_rect,
@@ -2330,13 +2375,6 @@ pub fn show(
                     BORDER_STRONG
                 },
             );
-            if (sb_resp.clicked() || sb_resp.dragged()) && max_scroll > 0.0
-                && let Some(pt) = sb_resp.interact_pointer_pos() {
-                    let frac = ((pt.x - sb_rect.left() - thumb_w * 0.5)
-                        / (sb_rect.width() - thumb_w).max(1.0))
-                        .clamp(0.0, 1.0);
-                    ui_state.timeline_scroll_beats = frac * max_scroll;
-                }
         });
 }
 

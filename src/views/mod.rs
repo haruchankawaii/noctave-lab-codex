@@ -2550,6 +2550,35 @@ mod tests {
     }
 
     #[test]
+    fn playback_follows_at_the_middle_of_the_timeline() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.show_bottom_dock = false;
+        let mut audio = AudioView { playing: true, ..AudioView::default() };
+        let mut playhead = |beat| {
+            audio.position_beats = beat;
+            let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+            frame.shapes.iter().find_map(|shape| {
+                if let egui::Shape::LineSegment { points, stroke } = &shape.shape
+                    && stroke.color == crate::theme::PLAYHEAD_RED
+                    && (points[1].y - points[0].y) > 200.0
+                {
+                    Some((points[0].x, shape.clip_rect.center().x))
+                } else {
+                    None
+                }
+            }).expect("playhead runs through the ruler and track viewport")
+        };
+        let (first, _) = playhead(1.0);
+        let (second, center) = playhead(3.0);
+        assert!(first < second && second < center);
+        for beat in [60.0, 98.0] {
+            let (line, center) = playhead(beat);
+            assert!((line - center).abs() < 0.1);
+        }
+    }
+
+    #[test]
     fn arrange_right_click_targets_track_controls_overlapping_clips_and_lane_bar() {
         let ctx = egui::Context::default();
         let audio = AudioView::default();
