@@ -2613,6 +2613,38 @@ mod tests {
     }
 
     #[test]
+    fn opening_an_audio_clip_editor_preserves_long_clip_timing() {
+        use crate::model::{Clip, ClipContent};
+
+        let ctx = egui::Context::default();
+        let audio = AudioView::default();
+        let mut ui = DawUi::new();
+        ui.project.set_bpm(193.0).unwrap();
+        let track = ui.project.add_track(TrackKind::Audio);
+
+        let start = 640.0;
+        let offset = 600.0;
+        let duration = 228.995;
+        let length = ui.project.advance_beats(start, duration) - start;
+        let mut clip = Clip::midi("Long audio", start, length, vec![]);
+        clip.source_offset_beats = offset;
+        clip.content = ClipContent::Audio {
+            path: "long.wav".into(),
+            peaks: vec![0.6; 512],
+            source_duration_seconds: 500.0,
+        };
+        let clip_id = clip.id;
+        ui.project.find_track_mut(track).unwrap().clips.push(clip);
+        ui.select_clip(clip_id);
+
+        let (actions, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        assert!(find_rendered_text(&frame, "Duration 229.00s").0.is_some());
+        assert!(!actions.contains(&UiAction::ProjectChanged));
+        let clip = ui.project.find_clip(clip_id).unwrap();
+        assert_eq!((clip.start_beat, clip.length_beats, clip.source_offset_beats), (start, length, offset));
+    }
+
+    #[test]
     fn double_click_in_empty_ideas_creates_one_idea_track_in_place() {
         let ctx = egui::Context::default();
         let mut ui = DawUi::new();

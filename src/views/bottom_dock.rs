@@ -1338,6 +1338,13 @@ fn apply_audio_clip_fields(clip: &mut crate::model::Clip, start: f64, length: f6
     clip.locked = locked;
 }
 
+fn audio_clip_beat_field(value: &mut f64, minimum: f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .speed(0.25)
+        .range(minimum..=f64::from(u32::MAX))
+        .clamp_existing_to_range(false)
+}
+
 #[cfg(test)]
 #[test]
 fn unlocking_audio_does_not_apply_edits_from_a_locked_frame() {
@@ -1404,21 +1411,21 @@ fn show_audio_clip_editor(
     ui.horizontal(|ui| {
         ui.label(theme::text_regular("Start (beats):", 11.5, theme::TEXT_SECONDARY));
         if ui
-            .add_enabled(!clip.locked, egui::DragValue::new(&mut start_beat).speed(0.25).range(0.0..=512.0))
+            .add_enabled(!clip.locked, audio_clip_beat_field(&mut start_beat, 0.0))
             .changed()
         {
             changed = true;
         }
         ui.label(theme::text_regular("Length:", 11.5, theme::TEXT_SECONDARY));
         if ui
-            .add_enabled(!clip.locked, egui::DragValue::new(&mut length_beats).speed(0.25).range(0.25..=512.0))
+            .add_enabled(!clip.locked, audio_clip_beat_field(&mut length_beats, 0.25))
             .changed()
         {
             changed = true;
         }
         ui.label(theme::text_regular("Offset:", 11.5, theme::TEXT_SECONDARY));
         if ui
-            .add_enabled(!clip.locked, egui::DragValue::new(&mut offset_beats).speed(0.25).range(0.0..=512.0))
+            .add_enabled(!clip.locked, audio_clip_beat_field(&mut offset_beats, 0.0))
             .changed()
         {
             changed = true;
