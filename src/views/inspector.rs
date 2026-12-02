@@ -411,7 +411,7 @@ fn show_channel_tab(
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.set_width(w - 20.0);
+            ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                 path_badge(
@@ -425,12 +425,11 @@ fn show_channel_tab(
                         MixerNode::Bus(_) => "Bus Mix",
                         MixerNode::Master => "Master",
                     },
+                    false,
                 );
-                ui.label(theme::text_regular("->", 10.5, TEXT_FAINT));
-                path_badge(ui, &format!("{fx_count} FX"));
+                path_badge(ui, &format!("{fx_count} FX"), true);
                 if send_count > 0 {
-                    ui.label(theme::text_regular("->", 10.5, TEXT_FAINT));
-                    path_badge(ui, &format!("{send_count} Sends"));
+                    path_badge(ui, &format!("{send_count} Sends"), true);
                 }
                 if node != MixerNode::Master {
                     let out_lbl = ui_state
@@ -439,8 +438,7 @@ fn show_channel_tab(
                         .output(node)
                         .map(|d| destination_label(&ui_state.project.routing.buses, d))
                         .unwrap_or_else(|| "Master".into());
-                    ui.label(theme::text_regular("->", 10.5, TEXT_FAINT));
-                    path_badge(ui, &out_lbl);
+                    path_badge(ui, &out_lbl, true);
                 }
             });
         });
@@ -1062,15 +1060,36 @@ fn state_pill(ui: &mut egui::Ui, label: &str, active: bool, active_bg: Color32) 
     resp
 }
 
-fn path_badge(ui: &mut egui::Ui, text: &str) {
-    egui::Frame::NONE
-        .fill(SURFACE_WHITE)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(6, 2))
-        .show(ui, |ui| {
-            ui.label(theme::text_semibold(text, 10.5, TEXT_PRIMARY));
-        });
+fn path_badge(ui: &mut egui::Ui, text: &str, linked: bool) {
+    let label = ui.painter().layout_no_wrap(text.to_owned(), theme::font_semibold(10.5), TEXT_PRIMARY);
+    let arrow = linked.then(|| {
+        ui.painter().layout_no_wrap("->".to_owned(), theme::font_regular(10.5), TEXT_FAINT)
+    });
+    let arrow_width = arrow.as_ref().map_or(0.0, |g| g.size().x + ui.spacing().item_spacing.x);
+    let width = (arrow_width + label.size().x + 14.0).min(ui.max_rect().width());
+    let (group, resp) = ui.allocate_exact_size(Vec2::new(width, label.size().y + 6.0), Sense::hover());
+    let painter = ui.painter();
+    if let Some(arrow) = arrow {
+        painter.galley(
+            Pos2::new(group.left(), group.center().y - arrow.size().y * 0.5),
+            arrow,
+            TEXT_FAINT,
+        );
+    }
+    let badge = Rect::from_min_max(Pos2::new(group.left() + arrow_width, group.top()), group.max);
+    painter.rect_filled(badge, CornerRadius::same(6), SURFACE_WHITE);
+    painter.rect_stroke(badge, CornerRadius::same(6), Stroke::new(1.0_f32, BORDER_SUBTLE), StrokeKind::Inside);
+    let mut job = label.job.as_ref().clone();
+    job.wrap = egui::text::TextWrapping::truncate_at_width((badge.width() - 14.0).max(0.0));
+    let caption = painter.layout_job(job);
+    if caption.elided {
+        resp.on_hover_text(text);
+    }
+    painter.galley(
+        Pos2::new(badge.left() + 7.0, badge.center().y - caption.size().y * 0.5),
+        caption,
+        TEXT_PRIMARY,
+    );
 }
 
 fn input_label(src: AudioInputSource) -> &'static str {

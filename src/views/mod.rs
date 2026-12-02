@@ -2666,6 +2666,46 @@ mod tests {
     }
 
     #[test]
+    fn inspector_wraps_freeze_and_signal_path_as_whole_controls() {
+        let mut ui = DawUi::new();
+        let track = ui.project.add_track(TrackKind::Midi);
+        ui.project.find_track_mut(track).unwrap().plugin = Some(crate::model::PluginRef {
+            path: "fixture.vst3".into(),
+            class_id: "test".into(),
+            name: "SSDSampler5".into(),
+            state: Vec::new(),
+            parameters: Default::default(),
+        });
+        ui.select_track(track);
+        ui.show_bottom_dock = false;
+        for width in [340.0_f32, 182.0] {
+            let ctx = egui::Context::default();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("inspector_panel_width"), width));
+            let (_, frame) = run_frame_events(&ctx, &mut ui, &AudioView::default(), vec![]);
+            let labels: Vec<_> = frame.shapes.iter().filter_map(|s| {
+                if let egui::Shape::Text(label) = &s.shape
+                    && label.pos.x >= 1440.0 - width
+                {
+                    Some((label.galley.text(), label.pos + label.galley.size() * 0.5, label.galley.rows.len()))
+                } else {
+                    None
+                }
+            }).collect();
+            let (_, monitor, _) = labels.iter().find(|label| label.0 == "I").unwrap();
+            let (_, freeze, _) = labels.iter().find(|label| label.0.contains("Freeze")).unwrap();
+            let (_, path, _) = labels.iter().find(|label| label.0 == "SIGNAL PATH").unwrap();
+            let (_, master, rows) = labels.iter().find(|label| label.0 == "Master" && label.1.y > path.y).unwrap();
+            assert_eq!(*rows, 1);
+            assert!(master.x < 1440.0);
+            if width > 200.0 {
+                assert!((freeze.y - monitor.y).abs() < 2.0 && freeze.x > monitor.x);
+            } else {
+                assert!(freeze.y - monitor.y > 18.0);
+            }
+        }
+    }
+
+    #[test]
     fn arrange_right_click_targets_track_controls_overlapping_clips_and_lane_bar() {
         let ctx = egui::Context::default();
         let audio = AudioView::default();
