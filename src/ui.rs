@@ -903,7 +903,7 @@ pub struct DawUi {
     pub mix_pending_flag: bool,
     pub mix_report_state: Option<MixReport>,
     pub mix_message_text: String,
-    pub mix_selected_indices: BTreeSet<usize>,
+    pub mix_selected_ids: BTreeSet<usize>,
     pub mix_previewing: bool,
     pub mix_preview_processed: bool,
     pub mix_applied_flag: bool,
@@ -1047,7 +1047,7 @@ impl DawUi {
             mix_pending_flag: false,
             mix_report_state: None,
             mix_message_text: String::new(),
-            mix_selected_indices: BTreeSet::new(),
+            mix_selected_ids: BTreeSet::new(),
             mix_previewing: false,
             mix_preview_processed: true,
             mix_applied_flag: false,
@@ -1112,11 +1112,7 @@ impl DawUi {
         self.bass_preview_state = None;
         self.rhythm_preview_state = None;
         self.accompaniment_preview_state = None;
-        self.mix_report_state = None;
-        self.mix_selected_indices.clear();
-        self.auto_mix_preview_state = None;
-        self.master_preview_state = None;
-        self.master_selected_changes.clear();
+        self.clear_assistant_reports();
         self.idea_preview_tracks.clear();
         self.idea_audition = None;
         self.reference_pending_flag = false;
@@ -1651,6 +1647,17 @@ impl DawUi {
     }
 
     // --- Mix Assistant ---
+    pub fn clear_assistant_reports(&mut self) {
+        self.mix_report_state = None;
+        self.mix_selected_ids.clear();
+        self.auto_mix_preview_state = None;
+        self.master_preview_state = None;
+        self.master_selected_changes.clear();
+        self.mix_message_text.clear();
+        self.auto_mix_message_text.clear();
+        self.master_message_text.clear();
+    }
+
     pub fn mix_applied(&self) -> bool {
         self.mix_applied_flag
     }
@@ -1664,7 +1671,14 @@ impl DawUi {
     }
 
     pub fn mix_selected(&self) -> Vec<usize> {
-        self.mix_selected_indices.iter().copied().collect()
+        self.mix_report_state
+            .iter()
+            .flat_map(|report| &report.suggestions)
+            .filter(|suggestion| {
+                self.mix_selected_ids.contains(&suggestion.id) && !suggestion.protected(&self.project)
+            })
+            .map(|suggestion| suggestion.id)
+            .collect()
     }
 
     pub fn set_mix_pending(&mut self, pending: bool) {
@@ -1675,7 +1689,7 @@ impl DawUi {
         self.mix_pending_flag = false;
         match result {
             Ok(report) => {
-                self.mix_selected_indices = (0..report.suggestions.len()).collect();
+                self.mix_selected_ids = report.suggestions.iter().map(|suggestion| suggestion.id).collect();
                 self.mix_report_state = Some(report);
                 self.mix_message_text = "Mix analysis ready".into();
             }

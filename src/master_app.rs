@@ -31,14 +31,7 @@ impl App {
             );
             return true;
         }
-        if self.engine.is_none()
-            || !self
-                .ui
-                .project
-                .tracks
-                .iter()
-                .any(|track| track.plugin.is_some())
-        {
+        if self.engine.is_none() || !mix_app::has_mix_plugins(&self.ui.project) {
             return false;
         }
         self.stop_idea_preview(true);
@@ -54,7 +47,7 @@ impl App {
             self.snapshot = Some(action);
             self.ui.set_master_pending(true);
             self.ui.set_master_message(
-                "Checking the current instrument state before mastering…".into(),
+                "Reading the current plug-in settings…".into(),
             );
             engine.request_states();
         }

@@ -1,4 +1,5 @@
 pub mod arrange;
+mod assistant;
 pub mod bottom_dock;
 pub mod inspector;
 pub mod library;
@@ -2276,7 +2277,7 @@ mod tests {
             ],
             notes: vec!["48 kHz integrated BS.1770-5 measurement".into()],
         });
-        ui.mix_selected_indices.insert(1);
+        ui.mix_selected_ids.insert(1);
         let _ = run_frame(&ctx, &mut ui, &audio, None);
 
         ui.assistant_modal = crate::ui::AssistantModal::AutoMix;
@@ -3216,6 +3217,7 @@ mod tests {
     #[test]
     fn assistant_reference_track_panel_renders_metrics_bands_and_actions() {
         let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.animation_time = 0.0);
         let mut ui = DawUi::new();
         let audio = AudioView::default();
         let ref_profile = crate::mix_assistant::ReferenceProfile {
@@ -3241,38 +3243,46 @@ mod tests {
         ui.project.auto_mix_settings.match_strength = 0.75;
         ui.assistant_modal = crate::ui::AssistantModal::AutoMix;
         let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let (_, collapsed) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let reference_panel = find_rendered_text(&collapsed, "Reference track")
+            .0
+            .expect("Auto Mix reference controls should be expandable");
+        let _ = click_at(&ctx, &mut ui, &audio, reference_panel);
         let (_, auto_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
         for expected in [
-            "Reference Track",
-            "Match Strength:",
+            "Match strength",
             "Studio Reference",
-            "LUFS: -11.4",
-            "Width: 36%",
-            "8-Band Spectrum:",
-            "<80",
-            "12k+",
+            "-11.4 LUFS",
+            "-0.9 dBTP",
+            "Reference spectrum",
         ] {
             assert!(
                 find_rendered_text(&auto_out, expected).0.is_some(),
                 "expected '{expected}' in Auto-Mix reference panel"
             );
         }
-        let load_pos = find_rendered_text(&auto_out, "Load Reference...")
+        let spectrum = find_rendered_text(&auto_out, "Reference spectrum").0.unwrap();
+        let bars = auto_out.shapes.iter().filter(|clipped| {
+            let egui::Shape::Rect(shape) = &clipped.shape else { return false };
+            shape.fill == theme::ACCENT_BLUE
+                && shape.corner_radius == egui::CornerRadius::same(2)
+                && shape.rect.top() > spectrum.y
+                && (shape.rect.bottom() - spectrum.y) < 75.0
+        }).count();
+        assert_eq!(bars, 8, "The reference spectrum shows all eight frequency bands");
+
+        let load_pos = find_rendered_text(&auto_out, "Load audio file")
             .0
-            .expect("Load Reference button should render");
+            .expect("Reference file picker should render");
         let load_actions = click_at(&ctx, &mut ui, &audio, load_pos);
         assert!(
             load_actions
                 .iter()
                 .any(|a| matches!(a, UiAction::LoadReferenceTrack { for_master: false })),
-            "clicking Load Reference... in Auto-Mix should emit LoadReferenceTrack {{ for_master: false }}"
+            "The Auto Mix file picker should request a reference"
         );
 
-        let ref_y = find_rendered_text(&auto_out, "Reference Track")
-            .0
-            .expect("Reference Track header should render")
-            .y;
-        let clear_pos = find_exact_text_near_y(&auto_out, "Clear", ref_y)
+        let clear_pos = find_exact_text_near_y(&auto_out, "Clear", load_pos.y)
             .expect("Clear button should render when reference is loaded");
         let clear_actions = click_at(&ctx, &mut ui, &audio, clear_pos);
         assert!(
@@ -3285,11 +3295,18 @@ mod tests {
         ui.project.master_settings.reference = Some(ref_profile);
         ui.project.master_settings.match_strength = 0.80;
         ui.assistant_modal = crate::ui::AssistantModal::Master;
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.animation_time = 0.0);
         let _ = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
-        let (_, master_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
-        let master_ref_y = find_rendered_text(&master_out, "Reference Track")
+        let (_, collapsed) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let reference_panel = find_rendered_text(&collapsed, "Reference track")
             .0
-            .expect("Master Reference Track header should render")
+            .expect("Master reference controls should be expandable");
+        let _ = click_at(&ctx, &mut ui, &audio, reference_panel);
+        let (_, master_out) = run_frame_events(&ctx, &mut ui, &audio, Vec::new());
+        let master_ref_y = find_rendered_text(&master_out, "Load audio file")
+            .0
+            .expect("Master reference file picker should render")
             .y;
         let master_clear = find_exact_text_near_y(&master_out, "Clear", master_ref_y)
             .expect("Clear button should render in Master modal");

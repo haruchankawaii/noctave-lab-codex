@@ -42,6 +42,7 @@ impl App {
         let directory = self.directory.clone();
         let (request, cancelled) = self.auto_mix_jobs.start();
         self.ui.set_auto_mix_pending(true);
+        self.ui.set_auto_mix_message("Rendering Natural, Punchy and Wide mixes…".into());
         let (tx, rx) = mpsc::channel();
         self.jobs.push(rx);
         std::thread::spawn(move || {
@@ -230,17 +231,7 @@ impl App {
             return;
         }
         let label = candidate.style.label();
-        self.stop_idea_preview(true);
-        self.ui.checkpoint();
-        self.applied_mix = Some(mix_app::AppliedMix::new(
-            self.ui.project.clone(),
-            project.clone(),
-        ));
-        self.ui.project = project;
-        self.ui.project_changed();
-        self.ui.set_mix_applied(true);
-        self.sync_needed = true;
-        self.ui.set_auto_mix_message(format!("{label} applied as one Undo. Generate again to measure the resulting mix; Reset applied in Mix Assistant restores these mixer changes."));
+        self.commit_assisted_mix(project, &format!("{label} Auto Mix applied to the mixer."));
     }
 }
 
@@ -462,7 +453,15 @@ mod tests {
         let mut app = fixture(directory.path());
         let bytes = std::fs::read(directory.path().join("auto-mix-source.wav")).unwrap();
         let before = serde_json::to_value(&app.ui.project).unwrap();
-        app.request_auto_mix();
+        let ctx = egui::Context::default();
+        app.ui.workspace = noctave_lab::ui::WorkspaceTab::Mixing;
+        app.ui.show_library = false;
+        app.ui.show_inspector = false;
+        app.ui.show_bottom_dock = false;
+        let (original_pan, original_fader) = first_mixer_thumbs(&mut app, &ctx);
+        app.ui.assistant_modal = noctave_lab::ui::AssistantModal::AutoMix;
+        crate::tests::click_assistant_for_test(&mut app, &ctx, "Generate Auto Mix");
+        assert!(app.auto_mix_jobs.pending());
         await_auto_mix(&mut app);
         let preview = app.ui.auto_mix_preview().unwrap();
         assert_eq!(preview.candidates.len(), 3);
@@ -490,9 +489,18 @@ mod tests {
         app.request_auto_mix_preview(Some(2));
         assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
         assert!(!app.ui.auto_mix_previewing());
-        app.request_auto_mix_apply(2);
+        crate::tests::click_assistant_for_test(&mut app, &ctx, "Wide");
+        assert_eq!(app.ui.auto_mix_selected_candidate, 2);
+        crate::tests::click_assistant_for_test(&mut app, &ctx, "Apply to Mixer");
         assert!(app.applied_mix.is_some());
         assert!(app.ui.mix_applied());
+        assert!(app.ui.project.tracks[0].pan < -0.1);
+        assert!(app.ui.project.tracks[1].pan > 0.1);
+        assert!(app.ui.project.tracks[0].gain < 1.0);
+        let (pan, fader) = first_mixer_thumbs(&mut app, &ctx);
+        assert!(pan < original_pan - 3.0, "The mixer should move the pan knob left");
+        assert!(fader > original_fader + 3.0, "The mixer should lower the gain fader");
+        assert!(app.sync_needed);
         assert_ne!(serde_json::to_value(&app.ui.project).unwrap(), before);
         assert_eq!(
             std::fs::read(directory.path().join("auto-mix-source.wav")).unwrap(),
@@ -501,6 +509,36 @@ mod tests {
         keyboard_undo(&mut app);
         assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
         assert!(!app.ui.mix_applied());
+    }
+
+    fn first_mixer_thumbs(app: &mut App, ctx: &egui::Context) -> (f32, f32) {
+        let (_, output) = crate::tests::assistant_test_frame(app, ctx, Vec::new());
+        let label = output.shapes.iter().find_map(|clipped| {
+            let egui::Shape::Text(text) = &clipped.shape else { return None };
+            (text.galley.text() == "PAN" && clipped.clip_rect.contains(text.pos))
+                .then_some(text.pos + text.galley.size() * 0.5)
+        }).expect("The first mixer strip should be visible");
+        let pan = output.shapes.iter().find_map(|clipped| {
+            let egui::Shape::Circle(circle) = &clipped.shape else { return None };
+            (circle.radius == 5.0
+                && circle.fill == noctave_lab::theme::SURFACE_WHITE
+                && (circle.center.y - label.y).abs() < 2.0
+                && (15.0..=105.0).contains(&(circle.center.x - label.x)))
+                .then_some(circle.center.x)
+        }).expect("The first mixer strip should paint its pan knob");
+        let fader = output.shapes.iter().find_map(|clipped| {
+            let egui::Shape::LineSegment { points, stroke } = &clipped.shape else { return None };
+            let center = points[0].lerp(points[1], 0.5);
+            (stroke.color == noctave_lab::theme::ACCENT_BLUE
+                && stroke.width == 1.5
+                && ((points[1].x - points[0].x) - 18.0).abs() < 0.1
+                && points[0].y == points[1].y
+                && center.y > label.y + 34.0
+                && (15.0..=105.0).contains(&(center.x - label.x))
+                && clipped.clip_rect.contains(center))
+                .then_some(center.y)
+        }).expect("The first mixer strip should paint its gain fader");
+        (pan, fader)
     }
 
     #[test]

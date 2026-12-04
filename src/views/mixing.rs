@@ -1,4 +1,4 @@
-use crate::automation::MAX_VOLUME;
+use crate::automation::{AutomationTarget, MAX_VOLUME};
 use crate::model::{AudioInputSource, Track, TrackKind};
 use crate::synth::NativeInstrument;
 use crate::phosphor::regular as icons;
@@ -20,6 +20,18 @@ fn fader_position(gain: f32) -> f32 {
 
 fn fader_gain(position: f32) -> f32 {
     MAX_VOLUME * position.clamp(0.0, 1.0).powi(3)
+}
+
+pub(super) fn gain_label(gain: f32) -> String {
+    if gain <= 0.0 {
+        return "−∞ dB".into();
+    }
+    let db = 20.0 * gain.log10();
+    if db.abs() < 0.05 {
+        "0.0 dB".into()
+    } else {
+        format!("{db:+.1} dB")
+    }
 }
 
 pub fn show(
@@ -733,13 +745,7 @@ fn draw_strip_shell(
 
             // 3. Pan, mute, and solo
             if let Some((muted, solo)) = mute_solo {
-                let pan_lbl = if pan.abs() < 0.02 {
-                    "C".to_string()
-                } else if *pan < 0.0 {
-                    format!("{:.0}L", pan.abs() * 50.0)
-                } else {
-                    format!("{:.0}R", pan.abs() * 50.0)
-                };
+                let pan_lbl = AutomationTarget::Pan.format_value(*pan);
                 let (pan_row, _) =
                     ui.allocate_exact_size(Vec2::new(inner.width(), 18.0), Sense::hover());
                 ui.painter().text(
@@ -1050,16 +1056,7 @@ fn draw_strip_shell(
             }
 
             // 7. GAIN + Numeric dB Readout Pill (Image 2 style)
-            let db_str = if *gain <= 0.0 {
-                "-∞ dB".to_string()
-            } else {
-                let db = 20.0 * gain.log10();
-                if db.abs() < 0.05 {
-                    "0.0 dB".to_string()
-                } else {
-                    format!("{db:+.1} dB")
-                }
-            };
+            let db_str = gain_label(*gain);
             let (gain_row, _) =
                 ui.allocate_exact_size(Vec2::new(inner.width(), 22.0), Sense::hover());
             ui.painter().text(

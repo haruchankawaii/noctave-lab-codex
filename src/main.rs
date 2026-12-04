@@ -5750,6 +5750,53 @@ mod tests {
         );
     }
 
+    pub(super) fn assistant_test_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> (Vec<UiAction>, egui::FullOutput) {
+        let mut actions = Vec::new();
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 640.0))),
+                focused: true,
+                events,
+                ..Default::default()
+            },
+            |ctx| actions = app.ui.show(ctx, &AudioView::default()),
+        );
+        (actions, output)
+    }
+
+    pub(super) fn click_assistant_for_test(app: &mut App, ctx: &egui::Context, label: &str) {
+        fn position(shape: &egui::Shape, clip: egui::Rect, label: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    let center = text.pos + text.galley.size() * 0.5;
+                    clip.contains(center).then_some(center)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| position(shape, clip, label)),
+                _ => None,
+            }
+        }
+        assistant_test_frame(app, ctx, Vec::new());
+        let (_, output) = assistant_test_frame(app, ctx, Vec::new());
+        let pos = output.shapes.iter().find_map(|shape| position(&shape.shape, shape.clip_rect, label))
+            .unwrap_or_else(|| panic!("Assistant control '{label}' was not visible"));
+        assistant_test_frame(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        let (actions, _) = assistant_test_frame(app, ctx, [true, false].into_iter().map(|pressed| {
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }
+        }).collect());
+        for action in actions {
+            app.perform(action);
+        }
+    }
+
     #[test]
     fn audio_sources_migrate_once_and_edits_are_independent_from_global_defaults() {
         let directory = tempfile::tempdir().unwrap();

@@ -3,6 +3,15 @@ use super::*;
 
 const ANALYSIS_RATE: u32 = 48_000;
 
+pub(super) fn has_mix_plugins(project: &Project) -> bool {
+    use noctave_lab::effects::EffectKind::Vst3;
+    project.tracks.iter().any(|track| track.plugin.is_some())
+        || project.tracks.iter().flat_map(|track| &track.effects)
+            .chain(project.routing.buses.iter().flat_map(|bus| &bus.effects))
+            .chain(&project.master_effects)
+            .any(|effect| effect.kind() == Vst3)
+}
+
 /// Reset owns only mixer deltas; it never restores an old arrangement snapshot.
 pub(super) struct AppliedMix {
     before: Project,
@@ -68,11 +77,12 @@ impl App {
         }
         self.stop_idea_preview(true);
         self.sync();
-        if let Some(engine) = &self.engine {
-            // Opaque edits in a VST editor must be included in the measured graph.
+        if let Some(engine) = &self.engine && has_mix_plugins(&self.ui.project) {
+            // Opaque instrument and effect edits belong in the measured graph.
             self.mix_jobs.cancel();
             self.snapshot = Some(SnapshotAction::Mix);
             self.ui.set_mix_pending(true);
+            self.ui.set_mix_message("Reading the current plug-in settings…".into());
             for track in &self.ui.project.tracks {
                 if track.plugin.is_some() {
                     engine.close_editor(track.id);
@@ -103,14 +113,7 @@ impl App {
             }
             return true;
         }
-        if self.engine.is_none()
-            || !self
-                .ui
-                .project
-                .tracks
-                .iter()
-                .any(|track| track.plugin.is_some())
-        {
+        if self.engine.is_none() || !has_mix_plugins(&self.ui.project) {
             return false;
         }
         self.stop_idea_preview(true);
@@ -124,7 +127,7 @@ impl App {
                 }
             }
             self.snapshot = Some(action);
-            let message = "Checking the current instrument state before using this report…".into();
+            let message = "Reading the current plug-in settings…".into();
             if auto {
                 self.ui.set_auto_mix_pending(true);
                 self.ui.set_auto_mix_message(message);
@@ -168,6 +171,7 @@ impl App {
         let directory = self.directory.clone();
         let (request, cancelled) = self.mix_jobs.start();
         self.ui.set_mix_pending(true);
+        self.ui.set_mix_message("Measuring the selected mix range…".into());
         let (tx, rx) = mpsc::channel();
         self.jobs.push(rx);
         std::thread::spawn(move || {
@@ -390,19 +394,23 @@ impl App {
                 return;
             }
         };
+        self.commit_assisted_mix(project, "Mix Assistant changes applied to the mixer.");
+    }
+
+    pub(super) fn commit_assisted_mix(&mut self, project: Project, message: &str) {
         self.stop_idea_preview(true);
         self.ui.checkpoint();
-        self.applied_mix = Some(AppliedMix {
-            before: self.ui.project.clone(),
-            after: project.clone(),
-        });
+        self.applied_mix = Some(AppliedMix::new(self.ui.project.clone(), project.clone()));
         self.ui.project = project;
         self.ui.project_changed();
+        self.ui.clear_assistant_reports();
         self.ui.set_mix_applied(true);
+        self.ui.workspace = noctave_lab::ui::WorkspaceTab::Mixing;
+        self.ui.mix_filter = noctave_lab::ui::MixFilter::Semua;
+        self.ui.assistant_modal = noctave_lab::ui::AssistantModal::None;
         self.sync_needed = true;
-        self.ui.set_mix_message(
-            "Suggestions applied as one Undo. Analyze again to measure the resulting mix.".into(),
-        );
+        self.message = format!("{message} Undo reverses the changes together.");
+        self.set_mix_reset_message(message.into());
     }
 
     pub(super) fn reset_mix(&mut self) {
@@ -438,6 +446,7 @@ impl App {
         self.ui.checkpoint();
         self.ui.project = restored;
         self.ui.project_changed();
+        self.ui.clear_assistant_reports();
         self.applied_mix = None;
         self.ui.set_mix_applied(false);
         self.sync_needed = true;
@@ -522,14 +531,19 @@ mod tests {
         let mut app = fixture(directory.path());
         let bytes = std::fs::read(directory.path().join("mix-source.wav")).unwrap();
         let before = serde_json::to_value(&app.ui.project).unwrap();
-        app.analyze_mix();
+        let ctx = egui::Context::default();
+        app.ui.assistant_modal = noctave_lab::ui::AssistantModal::Mix;
+        crate::tests::click_assistant_for_test(&mut app, &ctx, "Analyze Mix");
+        assert!(app.mix_jobs.pending());
         await_mix(&mut app);
         assert!(app.ui.mix_report().unwrap().master.peak_db.unwrap() > 0.0);
         assert_eq!(serde_json::to_value(&app.ui.project).unwrap(), before);
-        let selected = app.ui.mix_selected();
-        assert!(!selected.is_empty());
-        app.apply_mix(&selected);
+        assert!(!app.ui.mix_selected().is_empty());
+        crate::tests::click_assistant_for_test(&mut app, &ctx, "Apply to Mixer");
         assert!(app.applied_mix.is_some());
+        assert_eq!(app.ui.workspace, noctave_lab::ui::WorkspaceTab::Mixing);
+        assert_eq!(app.ui.assistant_modal, noctave_lab::ui::AssistantModal::None);
+        assert!(app.sync_needed);
         let changed_gain = app.ui.project.tracks[0].gain;
         assert!(changed_gain < 2.0 || !app.ui.project.master_effects.is_empty());
         // The reset restores just the mixer, retaining subsequent editorial changes.

@@ -78,6 +78,21 @@ pub struct MixLocks {
     pub pan: bool,
 }
 
+impl MixLocks {
+    /// Active lanes own the rendered value. A fader edit would be inaudible there.
+    pub(crate) fn for_track(track: &Track) -> Self {
+        use crate::automation::AutomationTarget::{Pan, Volume};
+        let mut locks = track.mix_locks;
+        for lane in &track.automation {
+            if !lane.bypassed && !lane.points.is_empty() {
+                locks.gain |= lane.target == Volume;
+                locks.pan |= lane.target == Pan;
+            }
+        }
+        locks
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MixMetrics {
@@ -173,6 +188,18 @@ pub struct MixSuggestion {
     pub title: String,
     pub reason: String,
     pub change: MixChange,
+}
+impl MixSuggestion {
+    pub(crate) fn protected(&self, project: &Project) -> bool {
+        let locks = match self.track {
+            Some(id) => {
+                let Some(track) = project.find_track(id) else { return true };
+                MixLocks::for_track(track)
+            }
+            None => project.master_mix_locks,
+        };
+        self.change.locked(locks)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaskingPair {
@@ -1103,7 +1130,7 @@ fn recommendations(
             .metrics
             .peak_db
             .filter(|peak| *peak > settings.target_peak_db + 0.5)
-            && !track.mix_locks.gain
+            && !MixLocks::for_track(track).gain
             && track.gain > 0.0
         {
             let reduction = (settings.target_peak_db - peak).max(-24.0);
@@ -1252,8 +1279,8 @@ fn recommendations(
                 && right_analysis.metrics.stereo_width < 0.06
                 && left.pan.abs() < 0.05
                 && right.pan.abs() < 0.05
-                && !left.mix_locks.pan
-                && !right.mix_locks.pan
+                && !MixLocks::for_track(left).pan
+                && !MixLocks::for_track(right).pan
                 && !panned.contains(&left.id)
                 && !panned.contains(&right.id)
             {
@@ -1619,10 +1646,11 @@ pub fn apply_selected(
                 {
                     return Err("Suggestion is outside the selected analysis track".into());
                 }
-                project
-                    .find_track(id)
-                    .ok_or("The target mix track no longer exists")?
-                    .mix_locks
+                MixLocks::for_track(
+                    project
+                        .find_track(id)
+                        .ok_or("The target mix track no longer exists")?,
+                )
             }
             None => {
                 if report.settings.selected_track.is_some() {
@@ -1633,7 +1661,7 @@ pub fn apply_selected(
         };
         if suggestion.change.locked(locks) {
             return Err(
-                "A selected mix component is locked; unlock it or remove its suggestion".into(),
+                "A selected mixer control is protected by a lock or automation. Analyze again to review the available changes.".into(),
             );
         }
         let component = match suggestion.change {
@@ -2284,6 +2312,42 @@ mod tests {
         assert!(apply_selected(&project, &report, &[0]).is_err());
         assert!(apply_selected(&project, &report, &[99]).is_err());
         assert!(apply_selected(&project, &report, &[0, 0]).is_err());
+    }
+
+    #[test]
+    fn mix_changes_respect_active_gain_and_pan_automation() {
+        use crate::automation::{AutomationCurve, AutomationLane, AutomationTarget};
+
+        let (mut project, a, b) = project();
+        let tone = sine(48_000, 1.0, 780.0, 0.8, 1.0);
+        let initial = report(&project, 1.0, a, b, &tone, &tone);
+        let fader_changes: Vec<_> = initial.suggestions.iter()
+            .filter(|suggestion| suggestion.track == Some(a)
+                && matches!(suggestion.change, MixChange::Gain { .. } | MixChange::Pan { .. }))
+            .map(|suggestion| suggestion.id)
+            .collect();
+        assert_eq!(fader_changes.len(), 2);
+
+        let track = project.find_track_mut(a).unwrap();
+        for target in [AutomationTarget::Volume, AutomationTarget::Pan] {
+            let mut lane = AutomationLane::new(target);
+            lane.insert_or_update_point(0.0, 0.9, AutomationCurve::Linear, None);
+            track.automation.push(lane);
+        }
+        for id in &fader_changes {
+            assert!(apply_selected(&project, &initial, &[*id]).is_err());
+        }
+        let protected = report(&project, 1.0, a, b, &tone, &tone);
+        assert!(!protected.suggestions.iter().any(|suggestion| suggestion.track == Some(a)
+            && matches!(suggestion.change, MixChange::Gain { .. } | MixChange::Pan { .. })));
+
+        for lane in &mut project.find_track_mut(a).unwrap().automation {
+            lane.bypassed = true;
+        }
+        let candidate = apply_selected(&project, &initial, &fader_changes).unwrap();
+        let track = candidate.find_track(a).unwrap();
+        assert!(track.pan < 0.0 && track.gain < 1.0);
+        assert_eq!(track.automation, project.find_track(a).unwrap().automation);
     }
     #[test]
     fn master_trim_is_after_existing_non_linear_effects_and_capacity_is_atomic() {
