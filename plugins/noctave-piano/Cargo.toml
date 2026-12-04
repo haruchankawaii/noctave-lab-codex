@@ -1,6 +1,6 @@
 [package]
 name = "noctave-piano"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "Noctave Lab's sampled acoustic grand piano"
 

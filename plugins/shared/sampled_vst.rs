@@ -17,7 +17,7 @@ use crate::{
     patch::{EDITABLE_END, P, PARAMS, PRESETS, Patch},
     profile::{
         self, BANK_RESOURCE, CONTROLLER_ID, Engine, PROCESSOR_ID, STATE_EXTRAS, STATE_MAGIC,
-        STATE_VERSION, SUBCATEGORY, TAIL_SECONDS,
+        SUBCATEGORY, TAIL_SECONDS,
     },
 };
 
@@ -52,7 +52,7 @@ pub(crate) fn encode(patch: Patch) -> [u8; STATE_SIZE] {
     {
         *destination = value.to_le_bytes();
     }
-    for (chunk, &id) in bytes[LEGACY_STATE_SIZE..]
+    for (chunk, &(_, id)) in bytes[LEGACY_STATE_SIZE..]
         .as_chunks_mut::<4>()
         .0
         .iter_mut()
@@ -63,12 +63,14 @@ pub(crate) fn encode(patch: Patch) -> [u8; STATE_SIZE] {
     bytes
 }
 
+fn state_extras(version: u8) -> impl Iterator<Item = usize> {
+    STATE_EXTRAS
+        .iter()
+        .filter_map(move |&(since, id)| (version >= since).then_some(id as usize))
+}
+
 fn state_size(version: u8) -> usize {
-    if version == STATE_VERSION {
-        STATE_SIZE
-    } else {
-        LEGACY_STATE_SIZE
-    }
+    LEGACY_STATE_SIZE + 4 * state_extras(version).count()
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Option<Patch> {
@@ -77,7 +79,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Patch> {
         return None;
     }
     let mut patch = Patch::from_program(0);
-    let ids = (0..EDITABLE_END).chain(STATE_EXTRAS.iter().map(|id| *id as usize));
+    let ids = (0..EDITABLE_END).chain(state_extras(version));
     for (id, chunk) in ids.zip(bytes[8..].as_chunks::<4>().0) {
         let value = f32::from_le_bytes(*chunk);
         if !(0.0..=1.0).contains(&value) {
@@ -587,7 +589,7 @@ impl IEditControllerTrait for Controller {
             info.flags |= kIsProgramChange | kIsList;
         }
         if index as usize >= P::Bend as usize
-            && !STATE_EXTRAS.iter().any(|param| *param as i32 == index)
+            && !STATE_EXTRAS.iter().any(|&(_, param)| param as i32 == index)
         {
             info.flags = kIsHidden;
         }

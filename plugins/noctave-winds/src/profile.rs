@@ -12,7 +12,7 @@ pub(crate) const PROCESSOR_ID: TUID = uid(0xAEFBA40F, 0x8AF945B1, 0x8F3FC817, 0x
 pub(crate) const CONTROLLER_ID: TUID = uid(0x06EE222C, 0x63FB4223, 0xA3C3C593, 0x0741B9CE);
 pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCWIND01";
 pub(crate) const STATE_VERSION: u8 = 1;
-pub(crate) const STATE_EXTRAS: &[P] = &[];
+pub(crate) const STATE_EXTRAS: &[(u8, P)] = &[];
 pub(crate) const TAIL_SECONDS: f32 = 28.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {

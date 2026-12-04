@@ -13059,6 +13059,92 @@ mod tests {
         })
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Requires DAW_TEST_VST3 pointing to Noctave Piano"]
+    fn piano_manual_sustain_survives_transport_and_live_midi() {
+        let _native_guard = INSTALLED_VST_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut project, id) = installed_voice_project();
+        let track = project.find_track_mut(id).unwrap();
+        assert_eq!(track.plugin.as_ref().unwrap().name, "Noctave Piano");
+        track.clips[0].midi_controls = vec![
+            MidiControlPoint {
+                beat: 2.0,
+                control: MidiControl::Sustain(127),
+            },
+            MidiControlPoint {
+                beat: 3.0,
+                control: MidiControl::Sustain(0),
+            },
+        ];
+        let mut renderer = Renderer::new(project, Path::new("."), 48_000).unwrap();
+        let plugin = renderer.tracks[0].plugin.as_mut().unwrap();
+        plugin.open_hidden_editor().unwrap();
+        assert!(plugin.editor_is_open());
+        let pedal = plugin
+            .parameters()
+            .unwrap()
+            .into_iter()
+            .find(|parameter| parameter.name == "Sustain Pedal")
+            .expect("Noctave Piano should expose its manual sustain parameter");
+        let assert_pedal = |renderer: &Renderer, step| {
+            let parameters = renderer.tracks[0]
+                .plugin
+                .as_ref()
+                .unwrap()
+                .parameters()
+                .unwrap();
+            let value = parameters
+                .iter()
+                .find(|parameter| parameter.id == pedal.id)
+                .unwrap()
+                .value;
+            assert_eq!(value, 0.75, "{step} changed manual sustain");
+        };
+        plugin.set_parameter(pedal.id, 0.75).unwrap();
+        plugin.close_editor();
+        assert!(!plugin.editor_is_open());
+
+        let mut output = [[0.0; 2]; BLOCK];
+        renderer.seek(0.0);
+        renderer.play();
+        renderer.render(&[], &mut output).unwrap();
+        assert_pedal(&renderer, "Play");
+        for beat in [2.5, 3.5] {
+            renderer.seek(beat);
+            renderer.render(&[], &mut output).unwrap();
+            assert_pedal(&renderer, "Recorded pedal chase");
+        }
+
+        renderer.start_count_in(Uuid::new_v4(), 1.0).unwrap();
+        renderer.render(&[], &mut output).unwrap();
+        assert_pedal(&renderer, "Recording count-in");
+        renderer.set_midi_recording_tracks(HashSet::from([id]));
+        renderer.play();
+        renderer.control_change(id, 64, 127);
+        renderer.queue_live_note(id, 60, 0.8, true);
+        renderer.render(&[], &mut output).unwrap();
+        assert_pedal(&renderer, "Live pedal down");
+        renderer.queue_live_note(id, 60, 0.0, false);
+        renderer.control_change(id, 64, 0);
+        renderer.render(&[], &mut output).unwrap();
+        assert_pedal(&renderer, "Live pedal up");
+        renderer.stop();
+        renderer.render(&[], &mut output).unwrap();
+        assert_pedal(&renderer, "Stop");
+
+        let plugin = renderer.tracks[0].plugin.as_mut().unwrap();
+        plugin.flush_pending_parameters().unwrap();
+        let saved = plugin.save_state().unwrap();
+        let mut project = renderer.project.clone();
+        project.find_track_mut(id).unwrap().plugin.as_mut().unwrap().state = saved;
+        drop(renderer);
+        let reopened = Renderer::new(project, Path::new("."), 48_000).unwrap();
+        assert_pedal(&reopened, "Project reopen");
+    }
+
     #[test]
     #[ignore = "Requires DAW_TEST_VST3 pointing to an installed VST3 instrument"]
     fn stopping_playback_releases_notes_without_a_volume_spike() {

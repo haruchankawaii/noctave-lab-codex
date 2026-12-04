@@ -10,7 +10,7 @@ pub(crate) const PROCESSOR_ID: TUID = uid(0x63E45953, 0x926F4334, 0x9D24161A, 0x
 pub(crate) const CONTROLLER_ID: TUID = uid(0x823F195B, 0x2C20441F, 0xA3C4B3FA, 0x003C9E63);
 pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCTGST02";
 pub(crate) const STATE_VERSION: u8 = 2;
-pub(crate) const STATE_EXTRAS: &[P] = &[P::SustainHold, P::Legato];
+pub(crate) const STATE_EXTRAS: &[(u8, P)] = &[(2, P::SustainHold), (2, P::Legato)];
 pub(crate) const TAIL_SECONDS: f32 = 11.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {

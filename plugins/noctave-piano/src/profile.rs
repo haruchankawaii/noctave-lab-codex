@@ -8,15 +8,16 @@ pub(crate) const BANK_RESOURCE: &str = "Concert Grand.pcm";
 pub(crate) const SUBCATEGORY: &str = "Instrument|Piano";
 pub(crate) const PROCESSOR_ID: TUID = uid(0xCFB7E924, 0x4E194DBC, 0xAC304C40, 0xAA04765A);
 pub(crate) const CONTROLLER_ID: TUID = uid(0xF1DE5CA8, 0x38EC47CC, 0xADC456C6, 0x8635CC3B);
-pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCTPST03";
-pub(crate) const STATE_VERSION: u8 = 3;
-pub(crate) const STATE_EXTRAS: &[P] = &[P::SustainHold];
+pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCTPST04";
+pub(crate) const STATE_VERSION: u8 = 4;
+pub(crate) const STATE_EXTRAS: &[(u8, P)] = &[(3, P::SustainHold), (4, P::Pedal)];
 pub(crate) const TAIL_SECONDS: f32 = 8.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {
     match header {
         b"NCTPST01" => Some(1),
         b"NCTPST02" => Some(2),
+        b"NCTPST03" => Some(3),
         value if value == STATE_MAGIC => Some(STATE_VERSION),
         _ => None,
     }
@@ -42,7 +43,7 @@ pub(crate) fn process_mode(engine: &mut Engine, offline: bool) {
 pub(crate) fn controller_parameter(cc: i16) -> Option<P> {
     Some(match cc {
         1 => P::Wheel,
-        64 => P::Pedal,
+        64 => P::MidiPedal,
         67 => P::Soft,
         129 => P::Bend,
         _ => return None,
@@ -117,6 +118,8 @@ mod tests {
         patch.apply(P::Air as usize, 0.315);
         patch.apply(P::Bend as usize, 1.0);
         patch.apply(P::SustainHold as usize, 0.44);
+        patch.apply(P::Pedal as usize, 0.625);
+        patch.apply(P::MidiPedal as usize, 0.875);
         let mut state = encode(patch);
         let restored = decode(&state).unwrap();
         assert_eq!(restored.0[..EDITABLE_END], patch.0[..EDITABLE_END]);
@@ -124,6 +127,15 @@ mod tests {
         assert_eq!(restored.unit(P::Air), 0.315);
         assert_eq!(restored.unit(P::Bend), crate::patch::BEND_CENTER);
         assert_eq!(restored.unit(P::SustainHold), 0.44);
+        assert_eq!(restored.unit(P::Pedal), 0.625);
+        assert_eq!(restored.unit(P::MidiPedal), 0.0);
+
+        let mut legacy = state[..state.len() - 4].to_vec();
+        legacy[..8].copy_from_slice(b"NCTPST03");
+        let legacy_patch = decode(&legacy).unwrap();
+        assert_eq!(legacy_patch.unit(P::SustainHold), 0.44);
+        assert_eq!(legacy_patch.unit(P::Pedal), 0.0);
+
         state[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(decode(&state).is_none());
     }

@@ -215,6 +215,7 @@ impl Piano {
         self.body = [0.0; 2];
         self.room.clear();
         self.pedal_alt = false;
+        self.patch.apply(P::MidiPedal as usize, 0.0);
         self.speed = self.target_speed;
         self.wheel = self.patch.unit(P::Wheel);
     }
@@ -236,8 +237,12 @@ impl Piano {
         if id == P::Bend as usize || id == P::BendRange as usize || id == P::Program as usize {
             self.update_bend();
         }
-        if id == P::Pedal as usize {
-            self.move_pedal(previous.unit(P::Pedal), self.patch.unit(P::Pedal));
+        if id == P::Pedal as usize || id == P::MidiPedal as usize {
+            let before = previous.pedal();
+            let after = self.patch.pedal();
+            if before != after {
+                self.move_pedal(before, after);
+            }
         }
     }
 
@@ -355,7 +360,7 @@ impl Piano {
             self.settings.hammer * (0.036 + 0.075 * f32::from(voice.velocity) / 127.0),
             true,
         );
-        let pedal = self.patch.unit(P::Pedal);
+        let pedal = self.patch.pedal();
         if pedal < 0.5 && voice.hold_left == 0 {
             self.damp(&mut voice, pedal);
         }
@@ -437,7 +442,7 @@ impl Piano {
         self.wheel += (self.patch.unit(P::Wheel) - self.wheel) * self.smoothing;
         let controls = self.settings;
         let air = controls.air * (0.75 + self.wheel * 0.48);
-        let pedal = self.patch.unit(P::Pedal);
+        let pedal = self.patch.pedal();
         let mut expired_holds = 0_u128;
         let mut stereo = self.stolen;
         for sample in &mut self.stolen {
@@ -592,20 +597,41 @@ mod tests {
     #[test]
     fn damper_releases_after_pedal_up_with_mechanical_sounds_muted_by_default() {
         let mut piano = Piano::new(recorded_bank(), 48_000.0);
+        let cc64 = crate::profile::controller_parameter(64).unwrap() as usize;
         for index in 0..PRESETS.len() {
             let patch = Patch::from_program(index);
             assert_eq!(patch.unit(P::Hammer), 0.0);
             assert_eq!(patch.unit(P::PedalNoise), 0.0);
         }
-        piano.parameter(P::Pedal as usize, 1.0);
+        piano.parameter(cc64, 1.0);
         piano.note_on(48, 0, 1, 0.76, 0.0);
         measure_voice(&mut piano, 2400);
         piano.note_off(48, 0, 1);
         assert!(piano.releases.iter().all(Option::is_none));
         measure_voice(&mut piano, 16_000);
         assert_eq!(piano.notes.iter().flatten().next().unwrap().decay, 1.0);
-        piano.parameter(P::Pedal as usize, 0.0);
+        piano.parameter(cc64, 0.0);
         measure_voice(&mut piano, 15_000);
+        assert!(piano.notes.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn releasing_the_midi_pedal_preserves_manual_sustain_and_its_audio_tail() {
+        let mut piano = Piano::new(recorded_bank(), 48_000.0);
+        let cc64 = crate::profile::controller_parameter(64).unwrap() as usize;
+        piano.parameter(P::Pedal as usize, 0.75);
+        piano.parameter(cc64, 1.0);
+        piano.note_on(48, 0, 1, 0.76, 0.0);
+        measure_voice(&mut piano, 2400);
+        piano.note_off(48, 0, 1);
+        piano.parameter(cc64, 0.0);
+        let (held, _) = measure_voice(&mut piano, 12_000);
+        assert_eq!(piano.patch.unit(P::Pedal), 0.75);
+        assert!(held > 0.003);
+        assert_eq!(piano.notes.iter().flatten().next().unwrap().decay, 1.0);
+
+        piano.parameter(P::Pedal as usize, 0.0);
+        measure_voice(&mut piano, 24_000);
         assert!(piano.notes.iter().all(Option::is_none));
     }
 

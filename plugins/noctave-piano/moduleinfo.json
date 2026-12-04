@@ -1,6 +1,6 @@
 {
   "Name": "Noctave Piano",
-  "Version": "1.0.0",
+  "Version": "1.0.1",
   "Factory Info": {
     "Vendor": "Noctave Lab",
     "URL": "",
@@ -12,7 +12,7 @@
       "Category": "Audio Module Class",
       "Name": "Noctave Piano",
       "Vendor": "Noctave Lab",
-      "Version": "1.0.0",
+      "Version": "1.0.1",
       "SDKVersion": "VST 3.7",
       "Sub Categories": ["Instrument", "Piano"]
     },
@@ -21,7 +21,7 @@
       "Category": "Component Controller Class",
       "Name": "Noctave Piano",
       "Vendor": "Noctave Lab",
-      "Version": "1.0.0",
+      "Version": "1.0.1",
       "SDKVersion": "VST 3.7"
     }
   ]

@@ -72,6 +72,7 @@ parameters! {
     Pedal: "Sustain Pedal", "%", 0.0, 100.0, 0;
     Soft: "Soft Pedal", "%", 0.0, 100.0, 0;
     SustainHold: "Sustain Hold", "ms", 0.0, 4_000.0, 0;
+    MidiPedal: "MIDI Sustain Pedal", "%", 0.0, 100.0, 0;
 }
 
 pub const BEND_CENTER: f32 = 8192.0 / 16383.0;
@@ -87,6 +88,10 @@ impl Patch {
 
     pub fn unit(self, p: P) -> f32 {
         self.0[p as usize]
+    }
+
+    pub fn pedal(self) -> f32 {
+        self.unit(P::Pedal).max(self.unit(P::MidiPedal))
     }
 
     pub fn from_program(program: usize) -> Self {
@@ -109,8 +114,9 @@ impl Patch {
             let previous = parameter.plain(self.0[id]) as usize;
             if index != previous {
                 let mut next = Self::from_program(index);
-                let live = EDITABLE_END..P::SustainHold as usize;
-                next.0[live.clone()].copy_from_slice(&self.0[live]);
+                for parameter in [P::Bend, P::Wheel, P::Pedal, P::Soft, P::MidiPedal] {
+                    next.0[parameter as usize] = self.unit(parameter);
+                }
                 *self = next;
             }
         } else {

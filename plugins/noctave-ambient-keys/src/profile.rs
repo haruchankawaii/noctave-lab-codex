@@ -12,7 +12,7 @@ pub(crate) const PROCESSOR_ID: TUID = uid(0xE6CF04F1, 0x5DBA493A, 0x9D281A85, 0x
 pub(crate) const CONTROLLER_ID: TUID = uid(0x54F27938, 0xB10C4A62, 0x9CCD5472, 0xBD68A052);
 pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCTKEYS1";
 pub(crate) const STATE_VERSION: u8 = 1;
-pub(crate) const STATE_EXTRAS: &[P] = &[];
+pub(crate) const STATE_EXTRAS: &[(u8, P)] = &[];
 pub(crate) const TAIL_SECONDS: f32 = 28.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {

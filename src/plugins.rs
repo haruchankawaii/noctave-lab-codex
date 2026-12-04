@@ -595,6 +595,11 @@ impl PluginInstrument {
         self.control.open_editor(false)
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn open_hidden_editor(&self) -> Result<(), String> {
+        self.control.open_editor(true)
+    }
+
     pub fn close_editor(&mut self) {
         let _ = self.control.close_editor();
     }
