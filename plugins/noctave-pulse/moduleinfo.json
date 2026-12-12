@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Pulse",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "1E0D9241105847A2A0118BF7C256B959",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Pulse",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Sampler"]
+    },
+    {
+      "CID": "4B5C4A91956941F6AE05B15A0513C98E",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Pulse",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}

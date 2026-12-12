@@ -67,6 +67,7 @@ try {
         'Noctave Strings'              = @('strings', 'Strings.pcm')
         'Noctave Voices'               = @('voices', 'Voices.pcm')
         'Noctave Winds'                = @('winds', 'Winds.pcm')
+        'Noctave Pulse'                = @('pulse', 'Pulse.pcm')
         'Noctave Cinematic Percussion' = @('percussion', 'CinematicPercussion.pcm')
     }
     foreach ($name in $bundles.Keys) {

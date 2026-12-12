@@ -22,7 +22,9 @@ use windows_sys::Win32::{
     },
     UI::{
         Controls::{DRAWITEMSTRUCT, EM_SETCUEBANNER, EM_SETSEL, ODS_COMBOBOXEDIT, ODS_SELECTED},
-        Input::KeyboardAndMouse::{GetFocus, VK_ESCAPE, VK_RETURN},
+        Input::KeyboardAndMouse::{
+            GetCapture, GetFocus, ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN,
+        },
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
@@ -54,6 +56,7 @@ pub(crate) struct Field {
     x: i32,
     y: i32,
     width: i32,
+    pad: Option<i32>,
 }
 
 pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, width: i32) -> Field {
@@ -63,6 +66,21 @@ pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, wid
         x,
         y,
         width,
+        pad: None,
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) const fn pad(parameter: P, label: &'static str, index: i32) -> Field {
+    Field {
+        pad: Some(index),
+        ..field(
+            parameter,
+            label,
+            269 + index % 4 * 123,
+            159 + (3 - index / 4) * 51,
+            114,
+        )
     }
 }
 
@@ -234,7 +252,7 @@ impl Window {
         SendMessageW(list, LB_SETITEMHEIGHT, 0, 23);
         SetWindowSubclass(list, Some(favorites::preset_list), 1, 0);
         self.filter_presets();
-        for field in &FIELDS {
+        for field in FIELDS.iter().filter(|f| f.pad.is_none()) {
             let id = FIRST_PARAM + field.parameter as i32;
             let choices = profile::choices(field.parameter);
             if choices.is_empty() {
@@ -348,7 +366,7 @@ impl Window {
         if previous.is_none_or(|past| past.unit(P::Program) != patch.unit(P::Program)) {
             self.select_program(patch);
         }
-        for field in &FIELDS {
+        for field in FIELDS.iter().filter(|f| f.pad.is_none()) {
             let hwnd = GetDlgItem(self.hwnd.get(), FIRST_PARAM + field.parameter as i32);
             if hwnd != GetFocus()
                 && previous
@@ -434,17 +452,74 @@ impl Window {
             rect(198, 89, 26, 23),
             MUTED,
         );
-        for (y, title) in [126, 250, 374].into_iter().zip(EDITOR_GROUPS) {
-            card(dc, rect(255, y, 513, 111), WHITE, BORDER);
+        if FIELDS.iter().any(|f| f.pad.is_some()) {
+            card(dc, rect(255, 126, 513, 237), WHITE, BORDER);
+            card(dc, rect(255, 372, 513, 128), WHITE, BORDER);
             draw_text(
                 dc,
                 self.fonts.bold,
-                title,
-                rect(271, y + 10, 380, 21),
+                EDITOR_GROUPS[0],
+                rect(271, 132, 445, 22),
                 PRIMARY,
             );
+            draw_text(
+                dc,
+                self.fonts.bold,
+                EDITOR_GROUPS[2],
+                rect(271, 375, 445, 20),
+                PRIMARY,
+            );
+            for f in &FIELDS {
+                let Some(index) = f.pad else { continue };
+                let active = GetCapture() == self.hwnd.get()
+                    && PARAMS[f.parameter as usize].plain(self.model.patch.get().unit(f.parameter))
+                        as i32
+                        == index + 1;
+                let color = match index {
+                    0 | 2 | 3 => BLUE,
+                    6 | 10 | 15 => 0x00948000,
+                    12..=14 => 0x00d95578,
+                    _ => MUTED,
+                };
+                card(
+                    dc,
+                    rect(f.x, f.y, f.width, 44),
+                    if active { color } else { CANVAS },
+                    if active { color } else { BORDER },
+                );
+                fill(
+                    dc,
+                    rect(f.x + 5, f.y + 10, 3, 24),
+                    if active { WHITE } else { color },
+                );
+                draw_text(
+                    dc,
+                    self.fonts.bold,
+                    f.label,
+                    rect(f.x + 13, f.y + 3, 99, 21),
+                    if active { WHITE } else { PRIMARY },
+                );
+                draw_text(
+                    dc,
+                    self.fonts.label,
+                    &format!("MIDI {}", 36 + index),
+                    rect(f.x + 13, f.y + 22, 95, 19),
+                    if active { WHITE } else { MUTED },
+                );
+            }
+        } else {
+            for (y, title) in [126, 250, 374].into_iter().zip(EDITOR_GROUPS) {
+                card(dc, rect(255, y, 513, 111), WHITE, BORDER);
+                draw_text(
+                    dc,
+                    self.fonts.bold,
+                    title,
+                    rect(271, y + 10, 380, 21),
+                    PRIMARY,
+                );
+            }
         }
-        for field in &FIELDS {
+        for field in FIELDS.iter().filter(|f| f.pad.is_none()) {
             let control = GetDlgItem(self.hwnd.get(), FIRST_PARAM + field.parameter as i32);
             draw_text(
                 dc,
@@ -547,6 +622,33 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ERASEBKGND => return 1,
         WM_TIMER => window.sync(),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let x = lp as i16 as i32;
+            let y = (lp >> 16) as i16 as i32;
+            for f in &FIELDS {
+                if let Some(index) = f.pad
+                    && (f.x..f.x + f.width).contains(&x)
+                    && (f.y..f.y + 44).contains(&y)
+                {
+                    SetCapture(hwnd);
+                    let id = f.parameter as usize;
+                    window
+                        .model
+                        .edit(id, PARAMS[id].normalized((index + 1) as f32));
+                    window.sync();
+                    return 0;
+                }
+            }
+        }
+        WM_LBUTTONUP if GetCapture() == hwnd => {
+            ReleaseCapture();
+        }
+        WM_CAPTURECHANGED => {
+            if let Some(f) = FIELDS.iter().find(|f| f.pad.is_some()) {
+                window.model.edit(f.parameter as usize, 0.);
+                window.sync();
+            }
+        }
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut paint);

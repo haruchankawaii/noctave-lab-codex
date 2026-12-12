@@ -1,0 +1,14 @@
+Noctave Pulse 1.0.0
+
+Clipabay Free Drum Kit by Black Ribbon Studios, CC0 1.0 Universal
+https://clipabay.com/free-drum-kit
+https://clipabay.com/downloads/clipabay-free-drum-kit.zip
+All 67 WAV hits converted to PCM. See SAMPLE-MAP.json and CC0-1.0.txt.
+Additional synthesized hits and plugin code by Noctave Lab (MIT).
+
+
+Manrope is SIL Open Font License 1.1. See Manrope-OFL.txt.
+VST3 Rust bindings and com-scrape-types are MIT or Apache-2.0.
+https://github.com/coupler-rs/vst3-rs
+windows-sys and windows-link are MIT or Apache-2.0.
+https://github.com/microsoft/windows-rs
