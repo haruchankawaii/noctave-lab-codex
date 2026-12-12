@@ -114,6 +114,7 @@ const BUNDLED_INSTRUMENTS: &[(&str, Option<&str>)] = &[
     ("Noctave Voices", Some("Voices.pcm")),
     ("Noctave Winds", Some("Winds.pcm")),
     ("Noctave Atmos", Some("Atmos.pcm")),
+    ("Noctave Breaks", Some("Breaks.pcm")),
     ("Noctave Pulse", Some("Pulse.pcm")),
     (
         "Noctave Cinematic Percussion",

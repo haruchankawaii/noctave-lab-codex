@@ -144,7 +144,7 @@ struct Processor {
 }
 
 impl Class for Processor {
-    type Interfaces = (IComponent, IAudioProcessor);
+    type Interfaces = (IComponent, IAudioProcessor, IProcessContextRequirements);
 }
 
 impl IPluginBaseTrait for Processor {
@@ -291,6 +291,24 @@ unsafe fn next_event(list: Option<ComRef<'_, IEventList>>, index: i32) -> Option
     (list.getEvent(index, &mut event) == kResultOk).then_some(event)
 }
 
+// Sample instruments without a beat clock keep their existing free-running timing.
+#[allow(dead_code)]
+trait FreeRunning {
+    const NEEDS_TEMPO: bool = false;
+    fn host_tempo(&mut self, _tempo: Option<f64>) {}
+}
+impl FreeRunning for Engine {}
+
+impl IProcessContextRequirementsTrait for Processor {
+    unsafe fn getProcessContextRequirements(&self) -> u32 {
+        if Engine::NEEDS_TEMPO {
+            IProcessContextRequirements_::Flags_::kNeedTempo as u32
+        } else {
+            0
+        }
+    }
+}
+
 impl IAudioProcessorTrait for Processor {
     unsafe fn setBusArrangements(
         &self,
@@ -402,6 +420,14 @@ impl IAudioProcessorTrait for Processor {
             }
             return kResultOk;
         };
+        if Engine::NEEDS_TEMPO {
+            let tempo = data
+                .processContext
+                .as_ref()
+                .filter(|c| c.state & ProcessContext_::StatesAndFlags_::kTempoValid as u32 != 0)
+                .map(|c| c.tempo);
+            engine.host_tempo(tempo);
+        }
         profile::process_mode(&mut engine, data.processMode == ProcessModes_::kOffline);
         let mut queues = [Queue::EMPTY; PARAMS.len()];
         let mut active = [0usize; PARAMS.len()];

@@ -10,5 +10,8 @@ Thumbs.db
 /dist/Noctave Pulse*.wav
 
 /dist/Plugins/Noctave Atmos.vst3/
+/dist/Plugins/Noctave Breaks.vst3/
 /dist/Noctave Atmos*.zip
+/dist/Noctave Breaks*.zip
 /dist/Noctave Atmos*.wav
+/dist/Noctave Breaks*.wav

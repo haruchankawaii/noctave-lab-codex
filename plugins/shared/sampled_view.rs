@@ -106,6 +106,14 @@ pub(crate) const fn pad(
     }
 }
 
+#[allow(dead_code)]
+pub(crate) const fn loop_pad(parameter: P) -> Field {
+    Field {
+        pad: Some(16),
+        ..field(parameter, "Hold loop", 544, 72, 97)
+    }
+}
+
 // A new pad bank is prepended to the existing programs. Keep favorite IDs stable.
 fn recorded_count() -> usize {
     FIELDS
@@ -497,7 +505,16 @@ impl Window {
             dc,
             self.fonts.title,
             preset.name,
-            rect(255, 76, 360, 35),
+            rect(
+                255,
+                76,
+                if FIELDS.iter().any(|f| f.pad == Some(16)) {
+                    280
+                } else {
+                    360
+                },
+                35,
+            ),
             PRIMARY,
         );
         card(dc, rect(649, 82, 118, 25), BLUE_SOFT, BLUE_EDGE);
@@ -629,14 +646,16 @@ impl Window {
                     f.electronic
                         .get(program)
                         .or_else(|| f.captions.get(program.wrapping_sub(f.electronic.len())))
-                        .map_or(f.label, |row| row[index as usize]),
+                        .map_or(f.label, |row| {
+                            row.get(index as usize).copied().unwrap_or(f.label)
+                        }),
                     rect(f.x + 13, f.y + 3, 99, 21),
                     if active { WHITE } else { PRIMARY },
                 );
                 draw_text(
                     dc,
                     self.fonts.label,
-                    &format!("MIDI {}", 36 + index),
+                    &format!("MIDI {}", if index == 16 { 60 } else { 36 + index }),
                     rect(f.x + 13, f.y + 22, 95, 19),
                     if active { WHITE } else { MUTED },
                 );

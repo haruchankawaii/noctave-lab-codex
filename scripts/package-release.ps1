@@ -68,6 +68,7 @@ try {
         'Noctave Voices'               = @('voices', 'Voices.pcm')
         'Noctave Winds'                = @('winds', 'Winds.pcm')
         'Noctave Atmos'                = @('atmos', 'Atmos.pcm')
+        'Noctave Breaks'                = @('breaks', 'Breaks.pcm')
         'Noctave Pulse'                = @('pulse', 'Pulse.pcm')
         'Noctave Cinematic Percussion' = @('percussion', 'CinematicPercussion.pcm')
     }

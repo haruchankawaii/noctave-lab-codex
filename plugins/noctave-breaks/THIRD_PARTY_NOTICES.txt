@@ -1,0 +1,18 @@
+Noctave Breaks 1.0
+Audio recordings released under Creative Commons Zero 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+The plugin source is MIT licensed. See LICENSE, CC0-1.0.txt, Manrope-OFL.txt
+and the Licenses folder for additional terms.
+
+Dead Robot Music, Totally Free CC0 Samples
+https://deadrobotmusic.com/samples
+https://freesound.org/people/deadrobotmusic/
+Selected Percussion Loops WAV recordings. Freesound numbers appear in
+SAMPLE-MAP.json. Excerpted, resampled, leveled and sliced by Noctave Lab.
+
+Karoryfer Samples, Gogodze Seventies, Big Rusty, Unruly and Swirly Brushes.
+Versilian Studios, Virtuosity Jazz, performed by Austin McMahon.
+Mixed WAV editions by Intuzu, distributed by Audizer under CC0.
+https://audizer.com/free-drum-kits/acoustic/
+Noctave Lab programmed the first sixteen breaks from individual recorded
+drum hits. These are not continuous live drum performances.

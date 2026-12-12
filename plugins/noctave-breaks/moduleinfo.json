@@ -1,0 +1,29 @@
+{
+  "Name": "Noctave Breaks",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": { "Unicode": true }
+  },
+  "Classes": [
+    {
+      "CID": "B325715BA3B74DA7981D285985BD987D",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Breaks",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": ["Instrument", "Sampler"]
+    },
+    {
+      "CID": "5A42D91985DC4C91B279D401C0690BB4",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Breaks",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ]
+}
