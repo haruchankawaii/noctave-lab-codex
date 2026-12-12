@@ -1,7 +1,7 @@
 use crate::{
     bank::{Bank, Mapping, RATE, Sample},
     effects::Space,
-    patch::{LIVE_KITS, P, PRESETS, Patch},
+    patch::{ELECTRONIC, LIVE_KITS, P, PRESETS, Patch},
 };
 use std::sync::Arc;
 
@@ -119,7 +119,8 @@ impl Pulse {
         }
         let p = self.patch;
         let program = p.plain(P::Program) as usize;
-        let recorded = program < LIVE_KITS;
+        let electronic = program < ELECTRONIC;
+        let recorded = (ELECTRONIC..ELECTRONIC + LIVE_KITS).contains(&program);
         let [kick, snare, clap, closed, open, accent] = PRESETS[program].sounds;
         let (source, group, level, pan): (usize, usize, f32, f32) = match key {
             24..=35 | 60..=83 => (56, 4, 0.68, 0.),
@@ -148,9 +149,13 @@ impl Pulse {
             _ => return,
         };
         let pitch = if key >= 60 { key - 24 } else { key };
-        let source = if recorded {
+        let source = if electronic && group != 4 {
+            255
+        } else if recorded {
             match key {
-                24..=35 | 60..=83 => 245 + usize::from(matches!(program, 0 | 2 | 3 | 7 | 9)),
+                24..=35 | 60..=83 => {
+                    245 + usize::from(matches!(program - ELECTRONIC, 0 | 2 | 3 | 7 | 9))
+                }
                 36..=47 => kick + (key - 36) as usize,
                 48 => snare,
                 49..=51 => kick + (key - 37) as usize,
@@ -182,7 +187,7 @@ impl Pulse {
         };
         let velocity = velocity.min(1.).powf(1.45 * p.unit(P::Velocity));
         let amp = level * velocity * (1. + human * 0.17);
-        let short = if recorded {
+        let short = if recorded || electronic {
             12. * (1. - p.unit(P::Length)).powi(2)
         } else {
             match key {
@@ -196,17 +201,34 @@ impl Pulse {
         for i in 0..if key == 48 { 4 } else { 1 } {
             let offset = i as f32;
             // The roll alternates centre and ghost recordings. No pitch ramp on real hits.
-            let ghost = recorded && key == 48 && i % 2 == 1;
-            let voice = if ghost { kick + 4 } else { source };
+            let ghost = (recorded || electronic) && key == 48 && i % 2 == 1;
+            let voice = if ghost && recorded { kick + 4 } else { source };
             let dynamic = if recorded && key == 48 {
                 strike.saturating_sub([0, 34, 20, 47][i])
             } else {
                 strike
             };
+            let (root, layer) = if voice == 255 {
+                let slot = if key == 48 {
+                    if ghost { 40 } else { 38 }
+                } else {
+                    key
+                };
+                (
+                    if key >= 52 {
+                        ELECTRONIC as u8
+                    } else {
+                        program as u8
+                    },
+                    slot as u8,
+                )
+            } else {
+                (pitch as u8, dynamic)
+            };
             let Some(sample) = self.bank.select(
                 voice,
-                pitch as u8,
-                dynamic,
+                root,
+                layer,
                 take.wrapping_add(i / 2),
                 Mapping::Extended,
             ) else {
@@ -214,7 +236,7 @@ impl Pulse {
             };
             let tune = if group == 4 {
                 f32::from(pitch) - sample.root as f32
-            } else if recorded {
+            } else if recorded || electronic {
                 p.plain(P::Tune)
             } else {
                 p.plain(P::Tune) + human * 0.5 + if key == 40 { -2. } else { 0. } + offset * 1.2

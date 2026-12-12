@@ -1,4 +1,24 @@
-Noctave Pulse 1.1.0
+Noctave Pulse 1.2.0
+
+Electronic kits - CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Dead Robot - Totally Free CC0 Samples, September 25 2024
+https://deadrobotmusic.com/samples
+Selected drum one-shots and glitch effects. Original Freesound IDs are
+included in the source paths in SAMPLE-MAP.json.
+
+LMMS contributors - LMMS assets, CC0
+https://github.com/LMMS/assets/tree/bc09e0745c69c73bd6c3112122031e4963ce3876
+
+PhaseForge Audio Labs - Free CC0 Collection
+https://phaseforge.com.co/free/
+Original Freesound authors, URLs and CC0 references are included in each
+PhaseForge entry of SAMPLE-MAP.json. No AI loop packs included.
+
+Original samples selected and mapped by Noctave Lab. Converted to 44.1 kHz
+PCM, trimmed, level matched and dithered with a short end fade. Genre
+assignments and kit names are by Noctave Lab.
 
 Recorded kits - Creative Commons Zero 1.0 Universal (CC0)
 https://creativecommons.org/publicdomain/zero/1.0/

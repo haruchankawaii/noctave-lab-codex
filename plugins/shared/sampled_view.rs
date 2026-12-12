@@ -58,6 +58,7 @@ pub(crate) struct Field {
     width: i32,
     pad: Option<i32>,
     captions: &'static [[&'static str; 16]],
+    electronic: &'static [[&'static str; 16]],
 }
 
 pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, width: i32) -> Field {
@@ -69,6 +70,7 @@ pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, wid
         width,
         pad: None,
         captions: &[],
+        electronic: &[],
     }
 }
 
@@ -78,10 +80,12 @@ pub(crate) const fn pad(
     label: &'static str,
     index: i32,
     captions: &'static [[&'static str; 16]],
+    electronic: &'static [[&'static str; 16]],
 ) -> Field {
     Field {
         pad: Some(index),
         captions,
+        electronic,
         ..field(
             parameter,
             label,
@@ -99,8 +103,22 @@ fn recorded_count() -> usize {
         .find(|f| f.pad.is_some())
         .map_or(0, |f| f.captions.len())
 }
+fn electronic_count() -> usize {
+    FIELDS
+        .iter()
+        .find(|f| f.pad.is_some())
+        .map_or(0, |f| f.electronic.len())
+}
 fn favorite_id(index: usize) -> usize {
-    (index + PRESETS.len() - recorded_count()) % PRESETS.len()
+    let e = electronic_count();
+    let r = recorded_count();
+    if index < e {
+        PRESETS.len() - e + index
+    } else if index < e + r {
+        PRESETS.len() - e - r + index - e
+    } else {
+        index - e - r
+    }
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -253,13 +271,24 @@ impl Window {
             if live > 0 {
                 categories.insert(0, "Recorded kits");
             }
+            let e = electronic_count();
+            if e > 0 {
+                categories.insert(0, "Electronic kits");
+            }
+            let program = self.model.patch.get().plain(P::Program) as usize;
             for label in std::iter::once("All categories").chain(categories) {
                 SendMessageW(category, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
             }
             SendMessageW(
                 category,
                 CB_SETCURSEL,
-                usize::from((self.model.patch.get().plain(P::Program) as usize) < live),
+                if program < e {
+                    1
+                } else if program < e + live {
+                    1 + usize::from(e > 0)
+                } else {
+                    0
+                },
                 0,
             );
             rect(29, 208, 195, 274)
@@ -338,7 +367,10 @@ impl Window {
                     let preset = &PRESETS[index];
                     category.as_deref().is_none_or(|filter| {
                         preset.category == filter
-                            || (filter == "Recorded kits" && index < recorded_count())
+                            || (filter == "Electronic kits" && index < electronic_count())
+                            || (filter == "Recorded kits"
+                                && (electronic_count()..electronic_count() + recorded_count())
+                                    .contains(&index))
                     }) && (query.is_empty()
                         || preset.name.to_lowercase().contains(&query)
                         || preset.category.to_lowercase().contains(&query))
@@ -524,8 +556,9 @@ impl Window {
                 draw_text(
                     dc,
                     self.fonts.bold,
-                    f.captions
+                    f.electronic
                         .get(program)
+                        .or_else(|| f.captions.get(program.wrapping_sub(f.electronic.len())))
                         .map_or(f.label, |row| row[index as usize]),
                     rect(f.x + 13, f.y + 3, 99, 21),
                     if active { WHITE } else { PRIMARY },

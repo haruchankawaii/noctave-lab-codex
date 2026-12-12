@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from pulse_electronic import append_electronic, URLS as ELECTRONIC_URLS, DEAD
 from pulse_recordings import append_recordings, HASHES, URLS
 
 ROOT = Path(__file__).resolve().parents[1] / "target"
@@ -78,5 +79,8 @@ for source, (name, base, ratio, depth, sweep, decay) in enumerate([
     add(source, name, signal * np.exp(-t/decay) * np.minimum(t*1400, 1))
 
 append_recordings(add)
+electronic = append_electronic(add)
+if 16 + len(records) + len(pcm) > 320 * 1024**2:
+    raise ValueError("Bank exceeds sampler limit")
 (OUT / "Pulse.pcm").write_bytes(struct.pack("<8sII", b"NCTPLS01", rate, len(manifest)) + records + pcm)
-(OUT / "pulse-bank.json").write_text(json.dumps(dict(recording_urls=URLS, archives=HASHES, url=URL, sha256=SHA, hits=manifest), indent=2))
+(OUT / "pulse-bank.json").write_text(json.dumps(dict(electronic=electronic, electronic_urls={**ELECTRONIC_URLS,"Dead Robot": DEAD}, recording_urls=URLS, archives=HASHES, url=URL, sha256=SHA, hits=manifest), indent=2))

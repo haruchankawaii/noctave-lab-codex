@@ -1,5 +1,6 @@
 use crate::parameter::Parameter;
-pub const SOURCE_COUNT: usize = 255;
+pub const SOURCE_COUNT: usize = 256;
+pub const ELECTRONIC: usize = 36;
 pub const LIVE_KITS: usize = 12;
 const BEND_CENTER: f32 = 8192. / 16383.;
 macro_rules! parameters {
@@ -119,22 +120,71 @@ const fn recorded(index: usize, category: &'static str, name: &'static str) -> P
     }
 }
 
+// Bank 255 maps program to root and MIDI pad to layer. All kits use the
+// same neutral controls, with the sound supplied entirely by their own files.
+const fn electronic(category: &'static str, name: &'static str, output: f32) -> Preset {
+    Preset {
+        name,
+        category,
+        sounds: [255; 6],
+        values: [
+            output, 100., 100., 90., 88., 92., 0., 100., 75., 0., 0., 0., 100., 0.,
+        ],
+    }
+}
+
 // Legacy source slots: kick, snare, clap, closed, open, accent.
 // Controls: drum pitch, decay, tone, saturation, ambience, variation.
 #[rustfmt::skip]
 pub const PRESETS:&[Preset]=&[
-    recorded(0, "Heavy", "Rust Cathedral"),
-    recorded(1, "R&B", "Seventies Soul"),
-    recorded(2, "Dubstep", "Alloy Pressure"),
-    recorded(3, "Breakcore", "Riot Wire"),
-    recorded(4, "Artcore", "Silver Stage"),
-    recorded(5, "Lo-Fi", "Brush Cafe"),
-    recorded(6, "House", "Open Floor"),
-    recorded(7, "Garage", "Loose Parts"),
-    recorded(8, "Drum & Bass", "Dry Session"),
-    recorded(9, "Industrial", "Marching Steel"),
-    recorded(10, "Body", "Bare Hands"),
-    recorded(11, "Percussion", "Flamenco Club"),
+    electronic("Dubstep", "Rift Cannon", -3.5),
+    electronic("Dubstep", "Sub Reactor", -3.3),
+    electronic("Dubstep", "Vortex", -7.5),
+    electronic("Dubstep", "Bass Quarry", -7.5),
+    electronic("Breakcore", "Bit Shredder", -7.6),
+    electronic("Breakcore", "Hard Reset", -9.4),
+    electronic("Breakcore", "Flash Cut", -4.7),
+    electronic("Breakcore", "Zero Buffer", -2.0),
+    electronic("Artcore", "Glass Orbit", -5.9),
+    electronic("Artcore", "Prism Snow", -5.9),
+    electronic("Artcore", "Aurora Run", -5.1),
+    electronic("Artcore", "Night Aria", -6.9),
+    electronic("R&B", "Velvet Steps", -2.0),
+    electronic("R&B", "Silk Room", -5.9),
+    electronic("R&B", "Slow Jam", -7.3),
+    electronic("R&B", "Blue Satin", -2.3),
+    electronic("Lo-Fi", "Dusty Reel", -2.7),
+    electronic("Lo-Fi", "Tape Deck", -8.4),
+    electronic("Lo-Fi", "Bedroom Wax", -4.3),
+    electronic("Lo-Fi", "Side B", -8.3),
+    electronic("Drum & Bass", "Neuro Chase", -5.8),
+    electronic("Drum & Bass", "Liquid Signal", -4.6),
+    electronic("Trap", "Low Rider", -6.6),
+    electronic("Trap", "Skyline", -8.3),
+    electronic("UK Drill", "Shadow Lane", -2.0),
+    electronic("Phonk", "Memphis Run", -9.7),
+    electronic("House", "South Beach", -9.1),
+    electronic("House", "High Rise", -11.4),
+    electronic("Techno", "Chrome Furnace", -4.0),
+    electronic("Techno", "Motor Pulse", -5.9),
+    electronic("Hardstyle", "Aftershock", -9.1),
+    electronic("Hardstyle", "Overload", -8.0),
+    electronic("Future Bass", "Supernova", -8.0),
+    electronic("UK Garage", "Split Step", -5.1),
+    electronic("Boom Bap", "Block Press", -2.0),
+    electronic("Electro", "Arcade Drive", -8.6),
+    recorded(0, "Live Heavy", "Rust Cathedral"),
+    recorded(1, "Live R&B", "Seventies Soul"),
+    recorded(2, "Live Dubstep", "Alloy Pressure"),
+    recorded(3, "Live Breakcore", "Riot Wire"),
+    recorded(4, "Live Artcore", "Silver Stage"),
+    recorded(5, "Live Lo-Fi", "Brush Cafe"),
+    recorded(6, "Live House", "Open Floor"),
+    recorded(7, "Live Garage", "Loose Parts"),
+    recorded(8, "Live Drum & Bass", "Dry Session"),
+    recorded(9, "Live Industrial", "Marching Steel"),
+    recorded(10, "Live Body", "Bare Hands"),
+    recorded(11, "Live Percussion", "Flamenco Club"),
     kit("Legacy 1.0", "Neon Circuit", [1, 13, 23, 32, 35, 60], [0., 76., 12., 24., 8., 12.]),
     kit("Legacy 1.0", "Night Transit", [2, 11, 22, 27, 36, 58], [-1., 68., -8., 12., 6., 9.]),
     kit("Legacy 1.0", "Vapor Arc", [5, 19, 24, 29, 38, 57], [2., 79., -9., 15., 19., 22.]),

@@ -10,23 +10,30 @@ pub(crate) const BANK_SOURCES: usize = crate::patch::SOURCE_COUNT;
 pub(crate) const SUBCATEGORY: &str = "Instrument|Sampler";
 pub(crate) const PROCESSOR_ID: TUID = uid(0x1E0D9241, 0x105847A2, 0xA0118BF7, 0xC256B959);
 pub(crate) const CONTROLLER_ID: TUID = uid(0x4B5C4A91, 0x956941F6, 0xAE05B15A, 0x0513C98E);
-pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCPULS02";
-pub(crate) const STATE_VERSION: u8 = 2;
+pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCPULS03";
+pub(crate) const STATE_VERSION: u8 = 3;
 pub(crate) const STATE_EXTRAS: &[(u8, P)] = &[];
 pub(crate) const TAIL_SECONDS: f32 = 20.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {
     if header == b"NCPULS01" {
         Some(1)
+    } else if header == b"NCPULS02" {
+        Some(2)
     } else {
         (header == STATE_MAGIC).then_some(STATE_VERSION)
     }
 }
 
 pub(crate) fn migrate_parameter(version: u8, id: usize, value: f32) -> f32 {
-    if version == 1 && id == P::Program as usize {
-        return crate::patch::PARAMS[id]
-            .normalized(crate::patch::LIVE_KITS as f32 + (value * 59.).round());
+    if id == P::Program as usize && version < 3 {
+        let offset = crate::patch::ELECTRONIC;
+        let program = if version == 1 {
+            crate::patch::LIVE_KITS + (value * 59.).round() as usize
+        } else {
+            (value * 71.).round() as usize
+        };
+        return crate::patch::PARAMS[id].normalized((offset + program) as f32);
     }
     value
 }
@@ -51,11 +58,50 @@ mod editor {
     };
 
     pub(crate) const EDITOR_CLASS: &str = "NoctavePulseEditor";
-    pub(crate) const EDITOR_SUBTITLE: &str = "Recorded kits   /   Bass on MIDI 24-35";
+    pub(crate) const EDITOR_SUBTITLE: &str = "Electronic + Live   /   Bass on MIDI 24-35";
     pub(crate) const EDITOR_GROUPS: [&str; 3] = ["Drum pads    /    Click to audition", "", "Mix"];
     pub(crate) fn choices(parameter: P) -> &'static [&'static str] {
         PARAMS[parameter as usize].choices
     }
+    #[rustfmt::skip]
+    const ELECTRO:[[&str;16];crate::patch::ELECTRONIC]=[
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Bass hit", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Impact", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Impact", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Sub drop", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Accent", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Hat roll", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Hat roll", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Hat roll", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Ride", "Bell", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Bell", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Accent", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Stab", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Snap", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Snap", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Snap", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Snap", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Shaker", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Shaker", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Shaker", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Cowbell", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Bass hit", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Stab", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Bass hit", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Hat roll", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Bass hit", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Cowbell", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Cowbell", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Clap", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Stab", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Accent", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Stab", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Stab", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Cowbell", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Stab", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Crash", "Stab", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Snare FX", "High tom", "Open hat", "Tick", "Roll", "Crash", "Shaker", "Snare alt"],
+        ["Kick", "Perc", "Snare", "Snare B", "Ghost", "Low tom", "Closed hat", "Mid tom", "Glitch", "High tom", "Open hat", "Tick", "Roll", "Ride", "Cowbell", "Snare alt"],
+    ];
     #[rustfmt::skip]
     const CAPTIONS:[[&str;16];crate::patch::LIVE_KITS]=[
         ["Kick", "Side stick", "Snare", "Claps", "Edge", "Floor 22", "Closed hat", "Tom 18", "Snap L", "Tom 14", "Open hat", "Shaker", "Roll", "Crash", "Stack", "Ride"],
@@ -86,22 +132,22 @@ mod editor {
         field(P::Velocity, "Velocity", 468, 448, 88),
         field(P::Width, "Width", 566, 448, 88),
         field(P::Human, "Humanize", 664, 448, 92),
-        crate::view::pad(P::Hit, "Kick", 0, &CAPTIONS),
-        crate::view::pad(P::Hit, "Rim", 1, &CAPTIONS),
-        crate::view::pad(P::Hit, "Snare", 2, &CAPTIONS),
-        crate::view::pad(P::Hit, "Clap", 3, &CAPTIONS),
-        crate::view::pad(P::Hit, "Ghost", 4, &CAPTIONS),
-        crate::view::pad(P::Hit, "Low tom", 5, &CAPTIONS),
-        crate::view::pad(P::Hit, "Closed hat", 6, &CAPTIONS),
-        crate::view::pad(P::Hit, "Mid tom", 7, &CAPTIONS),
-        crate::view::pad(P::Hit, "Snap", 8, &CAPTIONS),
-        crate::view::pad(P::Hit, "High tom", 9, &CAPTIONS),
-        crate::view::pad(P::Hit, "Open hat", 10, &CAPTIONS),
-        crate::view::pad(P::Hit, "Shaker", 11, &CAPTIONS),
-        crate::view::pad(P::Hit, "Roll", 12, &CAPTIONS),
-        crate::view::pad(P::Hit, "Crash", 13, &CAPTIONS),
-        crate::view::pad(P::Hit, "Accent", 14, &CAPTIONS),
-        crate::view::pad(P::Hit, "Ride", 15, &CAPTIONS),
+        crate::view::pad(P::Hit, "Kick", 0, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Rim", 1, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Snare", 2, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Clap", 3, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Ghost", 4, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Low tom", 5, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Closed hat", 6, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Mid tom", 7, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Snap", 8, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "High tom", 9, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Open hat", 10, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Shaker", 11, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Roll", 12, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Crash", 13, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Accent", 14, &CAPTIONS, &ELECTRO),
+        crate::view::pad(P::Hit, "Ride", 15, &CAPTIONS, &ELECTRO),
     ];
 }
 #[cfg(windows)]
