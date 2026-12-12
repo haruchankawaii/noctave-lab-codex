@@ -23,7 +23,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::{DRAWITEMSTRUCT, EM_SETCUEBANNER, EM_SETSEL, ODS_COMBOBOXEDIT, ODS_SELECTED},
         Input::KeyboardAndMouse::{
-            GetCapture, GetFocus, ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN,
+            GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_RETURN,
         },
         Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -56,6 +56,7 @@ pub(crate) struct Field {
     x: i32,
     y: i32,
     width: i32,
+    xy: Option<P>,
     pad: Option<i32>,
     captions: &'static [[&'static str; 16]],
     electronic: &'static [[&'static str; 16]],
@@ -68,9 +69,18 @@ pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, wid
         x,
         y,
         width,
+        xy: None,
         pad: None,
         captions: &[],
         electronic: &[],
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) const fn xy(x: P, y: P) -> Field {
+    Field {
+        xy: Some(y),
+        ..field(x, "", 275, 166, 164)
     }
 }
 
@@ -309,7 +319,7 @@ impl Window {
         SendMessageW(list, LB_SETITEMHEIGHT, 0, 23);
         SetWindowSubclass(list, Some(favorites::preset_list), 1, 0);
         self.filter_presets();
-        for field in FIELDS.iter().filter(|f| f.pad.is_none()) {
+        for field in FIELDS.iter().filter(|f| f.pad.is_none() && f.xy.is_none()) {
             let id = FIRST_PARAM + field.parameter as i32;
             let choices = profile::choices(field.parameter);
             if choices.is_empty() {
@@ -426,7 +436,7 @@ impl Window {
         if previous.is_none_or(|past| past.unit(P::Program) != patch.unit(P::Program)) {
             self.select_program(patch);
         }
-        for field in FIELDS.iter().filter(|f| f.pad.is_none()) {
+        for field in FIELDS.iter().filter(|f| f.pad.is_none() && f.xy.is_none()) {
             let hwnd = GetDlgItem(self.hwnd.get(), FIRST_PARAM + field.parameter as i32);
             if hwnd != GetFocus()
                 && previous
@@ -513,7 +523,67 @@ impl Window {
             rect(198, 89, 26, 23),
             MUTED,
         );
-        if FIELDS.iter().any(|f| f.pad.is_some()) {
+        if let Some(f) = FIELDS.iter().find(|f| f.xy.is_some()) {
+            card(dc, rect(255, 126, 204, 237), WHITE, BORDER);
+            card(dc, rect(465, 126, 303, 237), WHITE, BORDER);
+            card(dc, rect(255, 372, 513, 128), WHITE, BORDER);
+            let patch = self.model.patch.get();
+            let x = patch.unit(f.parameter);
+            let y = patch.unit(f.xy.unwrap());
+            draw_text(
+                dc,
+                self.fonts.bold,
+                "Blend",
+                rect(269, 133, 65, 22),
+                PRIMARY,
+            );
+            draw_text(
+                dc,
+                self.fonts.label,
+                &format!("X {:.0}   Y {:.0}", 100. * x, 100. * y),
+                rect(348, 133, 103, 22),
+                BLUE,
+            );
+            let w = f.width;
+            card(
+                dc,
+                rect(f.x - 8, f.y - 8, w + 17, w + 17),
+                BLUE_SOFT,
+                BLUE_EDGE,
+            );
+            for n in 1..4 {
+                fill(dc, rect(f.x + n * w / 4, f.y, 1, w), BORDER);
+                fill(dc, rect(f.x, f.y + n * w / 4, w, 1), BORDER);
+            }
+            for (i, l) in ["A", "B", "C", "D"].iter().enumerate() {
+                draw_text(
+                    dc,
+                    self.fonts.bold,
+                    l,
+                    rect(
+                        f.x + (i as i32 % 2) * (w - 12),
+                        f.y + (i as i32 / 2) * (w - 18),
+                        15,
+                        18,
+                    ),
+                    MUTED,
+                )
+            }
+            let (cx, cy) = (
+                f.x + (w as f32 * x).round() as i32,
+                f.y + (w as f32 * y).round() as i32,
+            );
+            fill(dc, rect(cx, f.y, 1, w), BLUE_EDGE);
+            fill(dc, rect(f.x, cy, w, 1), BLUE_EDGE);
+            card(dc, rect(cx - 7, cy - 7, 15, 15), BLUE, WHITE);
+            draw_text(
+                dc,
+                self.fonts.label,
+                "Drag to blend layers",
+                rect(290, 340, 165, 19),
+                MUTED,
+            );
+        } else if FIELDS.iter().any(|f| f.pad.is_some()) {
             card(dc, rect(255, 126, 513, 237), WHITE, BORDER);
             card(dc, rect(255, 372, 513, 128), WHITE, BORDER);
             draw_text(
@@ -583,7 +653,7 @@ impl Window {
                 );
             }
         }
-        for field in FIELDS.iter().filter(|f| f.pad.is_none()) {
+        for field in FIELDS.iter().filter(|f| f.pad.is_none() && f.xy.is_none()) {
             let control = GetDlgItem(self.hwnd.get(), FIRST_PARAM + field.parameter as i32);
             draw_text(
                 dc,
@@ -686,10 +756,32 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ERASEBKGND => return 1,
         WM_TIMER => window.sync(),
+        WM_MOUSEMOVE if GetCapture() == hwnd => {
+            if let Some(f) = FIELDS.iter().find(|f| f.xy.is_some()) {
+                let norm = |d: i32| (d as f32 / f.width as f32).clamp(0., 1.);
+                window
+                    .model
+                    .edit(f.parameter as usize, norm(lp as i16 as i32 - f.x));
+                window
+                    .model
+                    .edit(f.xy.unwrap() as usize, norm((lp >> 16) as i16 as i32 - f.y));
+                window.sync();
+                return 0;
+            }
+        }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let x = lp as i16 as i32;
             let y = (lp >> 16) as i16 as i32;
             for f in &FIELDS {
+                if f.xy.is_some()
+                    && (f.x - 8..=f.x + f.width + 8).contains(&x)
+                    && (f.y - 8..=f.y + f.width + 8).contains(&y)
+                {
+                    SetFocus(hwnd);
+                    SetCapture(hwnd);
+                    SendMessageW(hwnd, WM_MOUSEMOVE, wp, lp);
+                    return 0;
+                }
                 if let Some(index) = f.pad
                     && (f.x..f.x + f.width).contains(&x)
                     && (f.y..f.y + 44).contains(&y)

@@ -1,0 +1,35 @@
+Noctave Atmos 1.0
+Audio sources dedicated under CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Dead Robot Music, Ambient Sounds Pads and Foley Textures
+https://deadrobotmusic.com/samples
+https://freesound.org/people/deadrobotmusic/
+The original sound IDs and recording names appear in SAMPLE-MAP.json.
+
+Ambient Sounds Library, selected CC0 field recordings
+https://github.com/Leminno-org/ambient-sounds-library
+https://freesound.org/people/barkenov/sounds/640655/
+https://freesound.org/people/SamsterBirdies/sounds/584269/
+https://freesound.org/people/JW_Audio/sounds/810231/
+https://freesound.org/people/keweldog/sounds/181801/
+https://freesound.org/people/Sadiquecat/sounds/799439/
+https://freesound.org/people/TimBahrij/sounds/234918/
+
+Versilian Community Sample Library, including Quiet pipe organ
+https://github.com/sgossner/VCSL
+VS Chamber Orchestra 2 Community Edition by Sam Gossner and Simon Dalzell
+https://github.com/sgossner/VSCO-2-CE
+A Sampled Celesta by Neil Bickford
+https://gitlab.com/echoparallax/a-sampled-celesta
+FreePats, Xavimart, Gonzalo, Roberto
+https://freepats.zenvoid.org/Ethnic/kalimba.html
+https://freepats.zenvoid.org/ChromaticPercussion/glass.html
+Karoryfer x Bigcat Cello, performed by Kamila Borowiak
+https://github.com/sfzinstruments/karoryfer-bigcat.cello
+
+Selected zones from Noctave Ambient Keys, Strings and Winds are identified
+by bank, instrument index, root note and velocity. Noctave trimmed, resampled,
+rebalanced, tuned and looped sources for this bank.
+Manrope is bundled under SIL OFL. See Manrope-OFL.txt and Licenses for
+the font and software dependency terms. The plugin code uses the MIT license.
