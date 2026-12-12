@@ -1,5 +1,31 @@
-Noctave Pulse 1.0.0
+Noctave Pulse 1.1.0
 
+Recorded kits - Creative Commons Zero 1.0 Universal (CC0)
+https://creativecommons.org/publicdomain/zero/1.0/
+See CC0-1.0.txt and SAMPLE-MAP.json for the license and file inventory.
+
+Karoryfer Samples - Big Rusty Drums, Gogodze, Swirly Drums, Unruly Drums
+and Frankensnare. Versilian Studios - Virtuosity Drums, performed by Austin
+McMahon. Mixed WAV editions by Intuzu distributed by Audizer as Big Rusty,
+Gogodze Seventies, Swirly Brushes, Unruly, Frankensnare, Virtuosity Jazz
+and Virtuosity Percussion.
+https://audizer.com/free-drum-kits/acoustic/
+
+Body Percussion, contributors to sfzinstruments/body_percussion
+https://github.com/sfzinstruments/body_percussion/tree/4ac9d8966679c648b62fa10a188179e186b97f24
+World Percussion 2020-09-05, FreePats, Xavimart, Gonzalo, Roberto and
+Versilian Studios
+https://freepats.zenvoid.org/Percussion/world-and-rare-percussion.html
+Versilian Community Sample Library - Bass Drums 1 and 2 and Claps
+https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e
+Karoryfer Samples - Black And Blue Basses 1.002. Only regular finger and
+pick takes from Noctave Bass, excluding all third-party slap articulations.
+https://github.com/sfzinstruments/karoryfer.black-and-blue-basses/releases/tag/v1.002
+
+Recorded hits are trimmed, resampled and peak calibrated for playback.
+No endorsement by any sample provider is implied.
+
+Legacy 1.0 kits only
 Clipabay Free Drum Kit by Black Ribbon Studios, CC0 1.0 Universal
 https://clipabay.com/free-drum-kit
 https://clipabay.com/downloads/clipabay-free-drum-kit.zip

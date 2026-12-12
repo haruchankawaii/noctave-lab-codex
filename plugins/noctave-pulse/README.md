@@ -1,20 +1,9 @@
-# Noctave Pulse 1.0.0
+# Noctave Pulse 1.1.0
 
-Windows x64 VST3 drum rack with 60 kits, 16 audition pads and a chromatic 808. Filter by genre or search by name. Click the star to save favorites. Play and sequence notes on a MIDI track. Clicking a pad previews a hit through a running host and does not write MIDI.
+Windows x64 VST3. The editor opens on Recorded kits. Each of the 12 kits has 15 separate groups of recordings and one four-stroke performance using two of those groups. The 16 pads show the actual instruments. Repeated hits cycle takes when available. Velocity selects a recorded layer where available and also controls gain. The presets use identical neutral settings with drive and room off. Use the category menu to recall the 60 Legacy 1.0 kits.
 
-| MIDI | Sound |
-| --- | --- |
-| 24-35 | Sub bass from C1 to B1 |
-| 36-39 | Kick, rim, snare, clap |
-| 40-43 | Ghost snare, low tom, closed hat, mid tom |
-| 44-47 | Snap, high tom, open hat, shaker |
-| 48-51 | Four-hit snare roll, wide crash, kit accent, ride |
-| 52-55 | Crash, reverse cymbal, tambourine, woodblock |
-| 56-59 | Cowbell, clave, low and high congas |
-| 60-83 | Sub bass from C2 to B3 |
+Click a pad to audition. Sequence MIDI 36-51 in the piano roll. MIDI 48 triggers a four-stroke roll with fixed 43 ms spacing. Write individual hits for tempo-locked fills. MIDI 52-59 provides shared extras (concert drum, rimshot, tom, bell tree, stomp, darbuka and two congas). MIDI 24-35 and 60-83 play the two shared recorded bass articulations across C1-B3 depending on kit. Drum tune leaves the bass in key. CC1 adds echo, CC11 controls expression and pitch bend spans two semitones each way.
 
-Numbers are MIDI note numbers. Pitches use A4 = 440 Hz. Drum hits ring out and the sub responds to note length up to the sample duration. New hats, kicks and sub notes choke the previous voice in their group. Roll spacing is fixed at 43 ms. Write individual hits for tempo-locked fills.
+Legacy 1.0 projects retain their original program on VST state restore. Legacy kits use electronic one-shots and chromatic 808s. External automation of the normalized Factory Preset parameter must be remapped if used, since the list grew from 60 to 72. New index = old index + 12.
 
-Drum tune leaves the sub in key. Humanize varies level and pitch except on kicks and bass. CC1 adds echo, CC11 controls expression and pitch bend spans two semitones each way. Five group levels feed a stereo output.
-
-Run scripts/build-pulse.ps1 from the repository with Rust, Python, numpy and soundfile. The build verifies the SHA-256 of the CC0 archive or its cached copy in target. Keep the entire .vst3 folder intact. See THIRD_PARTY_NOTICES.txt and SAMPLE-MAP.json for sources.
+Run scripts/build-pulse.ps1 from the repository with Rust, Python 3.11+, numpy, scipy, soundfile and Windows tar with 7z support. Requires a matching Electric Bass.pcm in target/bass-bank, target/pulse-recordings or the Noctave Lab installation. The build checks all source hashes before packing. Keep the entire VST3 folder intact. See THIRD_PARTY_NOTICES.txt and SAMPLE-MAP.json for sources.

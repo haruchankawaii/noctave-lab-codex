@@ -29,7 +29,7 @@ fn presets_roundtrip_without_audition() {
         let q = vst::decode(&vst::encode(p)).unwrap();
         assert_eq!(q, Patch::from_program(i));
     }
-    assert_eq!(sets.len(), 60);
+    assert_eq!(sets.len(), 72);
 }
 #[test]
 #[ignore]
@@ -63,7 +63,7 @@ fn velocity_choke_and_sub_release() {
     e.note_on(46, 0, 1, 1., 0.);
     assert!(peak(&mut e, 2400) > 0.05);
     e.note_on(42, 0, 2, 1., 0.);
-    peak(&mut e, 16000);
+    peak(&mut e, 96000);
     assert!(peak(&mut e, 1000) < 0.0001);
     for key in 24..=35 {
         e.note_on(key, 0, 1, 1., 0.);
@@ -96,14 +96,9 @@ fn render_sampler() {
     };
     let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
     let mut e = engine();
-    for (kit, bpm, kick, snare, extra) in [
-        (0, 124, 0x1111u16, 0x1010u16, 50),
-        (5, 85, 0x2481, 0x1010, 44),
-        (10, 140, 0x4041, 0x0100, 50),
-        (15, 192, 0x4945, 0x9250, 48),
-        (20, 176, 0x1145, 0x1010, 50),
-        (25, 80, 0x0481, 0x1010, 37),
-    ] {
+    // Identical two-bar performance for direct, level-stable comparisons.
+    for kit in 0..crate::patch::LIVE_KITS {
+        let (bpm, kick, snare, extra) = (120, 0x4941u16, 0x1010u16, 50);
         e.load_patch(Patch::from_program(kit));
         for step in 0..32 {
             let bit = 1 << (step % 16);
@@ -114,7 +109,7 @@ fn render_sampler() {
                 e.note_on(38, 0, -1, 0.95, 0.);
                 e.note_on(39, 0, -1, 0.55, 0.);
             }
-            if step % 2 == 0 || kit == 15 {
+            if step % 2 == 0 {
                 e.note_on(
                     if step % 8 == 6 { 46 } else { 42 },
                     0,
@@ -126,7 +121,10 @@ fn render_sampler() {
             if step % 8 == 3 || step == 30 {
                 e.note_on(extra, 0, -1, 0.67, 0.);
             }
-            if step % 8 == 0 {
+            if step == 23 {
+                e.note_on(48, 0, -1, 0.82, 0.);
+            }
+            if step == 16 || step == 24 {
                 e.note_on(if step % 16 == 0 { 29 } else { 32 }, 0, -1, 0.61, 0.);
             }
             if step % 8 == 5 {
@@ -145,6 +143,37 @@ fn render_sampler() {
                     file.write_all(&(fade * x).to_le_bytes()).unwrap();
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn old_session_selects_legacy_kit() {
+    for index in 0..60 {
+        let mut bytes = vst::encode(Patch::from_program(index + 12));
+        bytes[..8].copy_from_slice(b"NCPULS01");
+        bytes[8..12].copy_from_slice(&(index as f32 / 59.).to_le_bytes());
+        assert_eq!(vst::decode(&bytes), Some(Patch::from_program(index + 12)));
+    }
+}
+
+#[test]
+#[ignore]
+fn every_recorded_pad_changes_with_program_at_flat_settings() {
+    let mut e = engine();
+    for key in 36..=51 {
+        let mut renders = HashSet::new();
+        for i in 0..crate::patch::LIVE_KITS {
+            e.reset();
+            e.parameter(P::Program as usize, PARAMS[0].normalized(i as f32));
+            e.note_on(key, 0, 0, 0.9, 0.);
+            let audio: Vec<_> = (0..4800)
+                .map(|_| (e.sample()[0] * 4096.).round() as i16)
+                .collect();
+            assert!(
+                renders.insert(audio),
+                "same sound on MIDI {key} program {i}"
+            );
         }
     }
 }

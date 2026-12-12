@@ -1,7 +1,7 @@
 use crate::{
     bank::{Bank, Mapping, RATE, Sample},
     effects::Space,
-    patch::{P, PRESETS, Patch},
+    patch::{LIVE_KITS, P, PRESETS, Patch},
 };
 use std::sync::Arc;
 
@@ -32,6 +32,7 @@ pub struct Pulse {
     bend: f64,
     tone: f32,
     seq: u32,
+    takes: [usize; 128],
 }
 
 impl Pulse {
@@ -50,6 +51,7 @@ impl Pulse {
             bend: 1.,
             tone: 0.,
             seq: 0,
+            takes: [0; 128],
         };
         synth.update();
         synth
@@ -69,6 +71,7 @@ impl Pulse {
         self.space.reset();
         self.low = [0.; 2];
         self.seq = 0;
+        self.takes.fill(0);
         self.patch.0[P::Hit as usize] = 0.;
     }
     pub fn load_patch(&mut self, p: Patch) {
@@ -115,8 +118,9 @@ impl Pulse {
             return;
         }
         let p = self.patch;
-        let [kick, snare, clap, closed, open, accent] =
-            PRESETS[p.plain(P::Program) as usize].sounds;
+        let program = p.plain(P::Program) as usize;
+        let recorded = program < LIVE_KITS;
+        let [kick, snare, clap, closed, open, accent] = PRESETS[program].sounds;
         let (source, group, level, pan): (usize, usize, f32, f32) = match key {
             24..=35 | 60..=83 => (56, 4, 0.68, 0.),
             36 => (kick, 0, 0.89, 0.),
@@ -144,12 +148,21 @@ impl Pulse {
             _ => return,
         };
         let pitch = if key >= 60 { key - 24 } else { key };
-        let Some(sample) = self
-            .bank
-            .select(source, pitch as u8, 127, 0, Mapping::Extended)
-        else {
-            return;
+        let source = if recorded {
+            match key {
+                24..=35 | 60..=83 => 245 + usize::from(matches!(program, 0 | 2 | 3 | 7 | 9)),
+                36..=47 => kick + (key - 36) as usize,
+                48 => snare,
+                49..=51 => kick + (key - 37) as usize,
+                52..=59 => 247 + (key - 52) as usize,
+                _ => return,
+            }
+        } else {
+            source
         };
+        let take = self.takes[key as usize];
+        self.takes[key as usize] = take.wrapping_add(1);
+        let strike = (velocity.min(1.) * 127.).round() as u8;
         // Crossfade retriggers without cutting off unrelated kit voices.
         for h in &mut self.hits {
             if (group == 2 || group == 4 || group == 0) && h.group == group
@@ -169,25 +182,46 @@ impl Pulse {
         };
         let velocity = velocity.min(1.).powf(1.45 * p.unit(P::Velocity));
         let amp = level * velocity * (1. + human * 0.17);
-        let tune = if group == 4 {
-            f32::from(pitch) - sample.root as f32
+        let short = if recorded {
+            12. * (1. - p.unit(P::Length)).powi(2)
         } else {
-            p.plain(P::Tune) + human * 0.5 + if key == 40 { -2. } else { 0. }
-        };
-        let short = match key {
-            40 => 28.,
-            48 => 62.,
-            53 => 0.,
-            _ => 12. * (1. - p.unit(P::Length)).powi(2),
+            match key {
+                40 => 28.,
+                48 => 62.,
+                53 => 0.,
+                _ => 12. * (1. - p.unit(P::Length)).powi(2),
+            }
         };
         let fall = (-short / self.rate).exp();
         for i in 0..if key == 48 { 4 } else { 1 } {
             let offset = i as f32;
+            // The roll alternates centre and ghost recordings. No pitch ramp on real hits.
+            let ghost = recorded && key == 48 && i % 2 == 1;
+            let voice = if ghost { kick + 4 } else { source };
+            let dynamic = if recorded && key == 48 {
+                strike.saturating_sub([0, 34, 20, 47][i])
+            } else {
+                strike
+            };
+            let Some(sample) = self.bank.select(
+                voice,
+                pitch as u8,
+                dynamic,
+                take.wrapping_add(i / 2),
+                Mapping::Extended,
+            ) else {
+                continue;
+            };
+            let tune = if group == 4 {
+                f32::from(pitch) - sample.root as f32
+            } else if recorded {
+                p.plain(P::Tune)
+            } else {
+                p.plain(P::Tune) + human * 0.5 + if key == 40 { -2. } else { 0. } + offset * 1.2
+            };
             let gain = amp * (1. - offset * 0.16);
-            let speed = RATE / self.rate as f64
-                * 2f64.powf(
-                    ((tune + offset * 1.2 + tuning.clamp(-1200., 1200.) * 0.01) / 12.) as f64,
-                );
+            let speed = RATE * sample.tune / self.rate as f64
+                * 2f64.powf(((tune + tuning.clamp(-1200., 1200.) * 0.01) / 12.) as f64);
             if self.hits.len() >= 64 {
                 let quietest = self
                     .hits

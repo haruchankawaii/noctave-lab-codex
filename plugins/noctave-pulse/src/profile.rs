@@ -10,16 +10,24 @@ pub(crate) const BANK_SOURCES: usize = crate::patch::SOURCE_COUNT;
 pub(crate) const SUBCATEGORY: &str = "Instrument|Sampler";
 pub(crate) const PROCESSOR_ID: TUID = uid(0x1E0D9241, 0x105847A2, 0xA0118BF7, 0xC256B959);
 pub(crate) const CONTROLLER_ID: TUID = uid(0x4B5C4A91, 0x956941F6, 0xAE05B15A, 0x0513C98E);
-pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCPULS01";
-pub(crate) const STATE_VERSION: u8 = 1;
+pub(crate) const STATE_MAGIC: &[u8; 8] = b"NCPULS02";
+pub(crate) const STATE_VERSION: u8 = 2;
 pub(crate) const STATE_EXTRAS: &[(u8, P)] = &[];
 pub(crate) const TAIL_SECONDS: f32 = 20.0;
 
 pub(crate) fn state_version(header: &[u8]) -> Option<u8> {
-    (header == STATE_MAGIC).then_some(STATE_VERSION)
+    if header == b"NCPULS01" {
+        Some(1)
+    } else {
+        (header == STATE_MAGIC).then_some(STATE_VERSION)
+    }
 }
 
-pub(crate) fn migrate_parameter(_version: u8, _id: usize, value: f32) -> f32 {
+pub(crate) fn migrate_parameter(version: u8, id: usize, value: f32) -> f32 {
+    if version == 1 && id == P::Program as usize {
+        return crate::patch::PARAMS[id]
+            .normalized(crate::patch::LIVE_KITS as f32 + (value * 59.).round());
+    }
     value
 }
 
@@ -43,11 +51,26 @@ mod editor {
     };
 
     pub(crate) const EDITOR_CLASS: &str = "NoctavePulseEditor";
-    pub(crate) const EDITOR_SUBTITLE: &str = "Drum rack    /    Chromatic 808 on MIDI 24-35";
+    pub(crate) const EDITOR_SUBTITLE: &str = "Recorded kits   /   Bass on MIDI 24-35";
     pub(crate) const EDITOR_GROUPS: [&str; 3] = ["Drum pads    /    Click to audition", "", "Mix"];
     pub(crate) fn choices(parameter: P) -> &'static [&'static str] {
         PARAMS[parameter as usize].choices
     }
+    #[rustfmt::skip]
+    const CAPTIONS:[[&str;16];crate::patch::LIVE_KITS]=[
+        ["Kick", "Side stick", "Snare", "Claps", "Edge", "Floor 22", "Closed hat", "Tom 18", "Snap L", "Tom 14", "Open hat", "Shaker", "Roll", "Crash", "Stack", "Ride"],
+        ["Kick", "Side stick", "Snare", "Handclap", "Edge", "Low tom", "Tight hat", "Mid tom", "Snap R", "High tom", "Half hat", "Egg shaker", "Roll", "Sizzle", "Triangle", "Flat ride"],
+        ["Bass drum", "Rimshot", "Aluminum", "Clap", "Steel", "Mahogany", "Pedal hat", "Sapele", "Block", "Ash", "Loose hat", "Cabasa", "Roll", "China", "Vibraslap", "Ride bell"],
+        ["Dirty kick", "Rimshot", "Snare 13", "Clap", "Edge", "Tom 22", "Closed hat", "Tom 14", "Snap L", "Tom 13", "Open hat", "Shaker", "Roll", "Crash", "Agogo", "Ride"],
+        ["Jazz kick", "Cross stick", "Snare", "Clap", "Buzz", "Floor tom", "Closed hat", "Timbale", "Snap R", "Rack tom", "Open hat", "Bells", "Roll", "Crash", "Triangle", "Ride"],
+        ["Cajon", "Edge", "Brush", "Fingerclap", "Dig", "Tom 16", "Closed hat", "Tom 12", "Cheek", "Tom 10", "Open hat", "Maracas", "Roll", "Crash", "Flutter", "Ride"],
+        ["Open kick", "Side stick", "Maple", "Clap", "Muted", "Conga low", "Closed hat", "Conga high", "Claves", "Timbale", "Open hat", "Tambourine", "Roll", "Sizzle", "Agogo", "Sizzle ride"],
+        ["Kick", "Side stick", "Snare 14", "Clap", "Snare 22", "Low bongo", "Pedal hat", "Hi bongo", "Block", "Tom 8", "Loose hat", "Egg shaker", "Roll", "Crash bow", "Cuica", "Ride bell"],
+        ["Kick 22", "Rimshot", "Alder", "Clap", "Off centre", "Low bongo", "Pedal hat", "Hi bongo", "Block", "Mute conga", "Half hat", "Maracas", "Roll", "Cracked", "Guiro", "Ride bell"],
+        ["March kick", "Rimshot", "Birch 13", "Clap", "Birch 14", "Djembe", "Pedal hat", "Tom 13", "Block", "Darbouka", "Half hat", "Tambourine", "Roll", "China", "Ziggurat", "Cowbell"],
+        ["Stomp", "Shoulder", "Chest L", "Clap", "Chest R", "Belly", "Cheek L", "Side", "Cheek R", "Head", "Cheek out", "Tambourine", "Roll", "Splash", "Heel", "Half stomp"],
+        ["Cajon", "Castanets", "Maple", "Clap", "Wood", "Darbuka", "Pedal hat", "Bongo 1", "Claves", "Bongo 2", "Loose hat", "Tambourine", "Roll", "Guiro", "Cuica", "Cowbell"],
+    ];
     pub(crate) const FIELDS: [Field; 30] = [
         field(P::Tone, "Tone", 375, 10, 85),
         field(P::Drive, "Drive", 472, 10, 85),
@@ -57,28 +80,28 @@ mod editor {
         field(P::Snare, "Snare / Clap", 368, 396, 90),
         field(P::Hats, "Hats", 468, 396, 88),
         field(P::Perc, "Perc / FX", 566, 396, 88),
-        field(P::Sub, "Sub", 664, 396, 92),
+        field(P::Sub, "Bass", 664, 396, 92),
         field(P::Tune, "Drum tune", 271, 448, 87),
         field(P::Length, "Decay", 368, 448, 90),
         field(P::Velocity, "Velocity", 468, 448, 88),
         field(P::Width, "Width", 566, 448, 88),
         field(P::Human, "Humanize", 664, 448, 92),
-        crate::view::pad(P::Hit, "Kick", 0),
-        crate::view::pad(P::Hit, "Rim", 1),
-        crate::view::pad(P::Hit, "Snare", 2),
-        crate::view::pad(P::Hit, "Clap", 3),
-        crate::view::pad(P::Hit, "Ghost", 4),
-        crate::view::pad(P::Hit, "Low tom", 5),
-        crate::view::pad(P::Hit, "Closed hat", 6),
-        crate::view::pad(P::Hit, "Mid tom", 7),
-        crate::view::pad(P::Hit, "Snap", 8),
-        crate::view::pad(P::Hit, "High tom", 9),
-        crate::view::pad(P::Hit, "Open hat", 10),
-        crate::view::pad(P::Hit, "Shaker", 11),
-        crate::view::pad(P::Hit, "Roll", 12),
-        crate::view::pad(P::Hit, "Crash", 13),
-        crate::view::pad(P::Hit, "Accent", 14),
-        crate::view::pad(P::Hit, "Ride", 15),
+        crate::view::pad(P::Hit, "Kick", 0, &CAPTIONS),
+        crate::view::pad(P::Hit, "Rim", 1, &CAPTIONS),
+        crate::view::pad(P::Hit, "Snare", 2, &CAPTIONS),
+        crate::view::pad(P::Hit, "Clap", 3, &CAPTIONS),
+        crate::view::pad(P::Hit, "Ghost", 4, &CAPTIONS),
+        crate::view::pad(P::Hit, "Low tom", 5, &CAPTIONS),
+        crate::view::pad(P::Hit, "Closed hat", 6, &CAPTIONS),
+        crate::view::pad(P::Hit, "Mid tom", 7, &CAPTIONS),
+        crate::view::pad(P::Hit, "Snap", 8, &CAPTIONS),
+        crate::view::pad(P::Hit, "High tom", 9, &CAPTIONS),
+        crate::view::pad(P::Hit, "Open hat", 10, &CAPTIONS),
+        crate::view::pad(P::Hit, "Shaker", 11, &CAPTIONS),
+        crate::view::pad(P::Hit, "Roll", 12, &CAPTIONS),
+        crate::view::pad(P::Hit, "Crash", 13, &CAPTIONS),
+        crate::view::pad(P::Hit, "Accent", 14, &CAPTIONS),
+        crate::view::pad(P::Hit, "Ride", 15, &CAPTIONS),
     ];
 }
 #[cfg(windows)]

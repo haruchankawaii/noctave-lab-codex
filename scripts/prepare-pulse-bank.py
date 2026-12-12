@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from pulse_recordings import append_recordings, HASHES, URLS
 
 ROOT = Path(__file__).resolve().parents[1] / "target"
 OUT = ROOT / "pulse-bank"
@@ -30,16 +31,16 @@ records, pcm, manifest = bytearray(), bytearray(), []
 rng = np.random.default_rng(1199)
 
 
-def add(source, name, audio, root=60):
+def add(source, name, audio, root=60, velocity=127, tune=1.0):
     audio = np.array(audio, ndmin=1).reshape(len(audio), -1)
     if audio.shape[1] not in (1, 2) or not np.isfinite(audio).all():
         raise ValueError(name)
     audio[-220:] *= np.linspace(1, 0, 220)[:, None]
-    records.extend(struct.pack("<4BIIfII", source, root, 127, audio.shape[1]-1,
-                               len(pcm), len(audio), 1.0, 0, 0))
+    records.extend(struct.pack("<4BIIfII", source, root, velocity, audio.shape[1]-1,
+                               len(pcm), len(audio), tune, 0, 0))
     dither = rng.random(audio.shape) - rng.random(audio.shape)
     pcm.extend(np.rint(audio * (32000 / np.max(abs(audio))) + dither).astype("<i2").tobytes())
-    manifest.append(dict(id=source, root=root, source=name, frames=len(audio)))
+    manifest.append(dict(id=source, root=root, source=name, velocity=velocity, frames=len(audio)))
 
 
 with zipfile.ZipFile(archive) as kit:
@@ -76,5 +77,6 @@ for source, (name, base, ratio, depth, sweep, decay) in enumerate([
     signal = np.sin(phase + depth*np.sin(phase*ratio)*np.exp(-6*t/decay))
     add(source, name, signal * np.exp(-t/decay) * np.minimum(t*1400, 1))
 
+append_recordings(add)
 (OUT / "Pulse.pcm").write_bytes(struct.pack("<8sII", b"NCTPLS01", rate, len(manifest)) + records + pcm)
-(OUT / "pulse-bank.json").write_text(json.dumps(dict(url=URL, sha256=SHA, hits=manifest), indent=2))
+(OUT / "pulse-bank.json").write_text(json.dumps(dict(recording_urls=URLS, archives=HASHES, url=URL, sha256=SHA, hits=manifest), indent=2))

@@ -57,6 +57,7 @@ pub(crate) struct Field {
     y: i32,
     width: i32,
     pad: Option<i32>,
+    captions: &'static [[&'static str; 16]],
 }
 
 pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, width: i32) -> Field {
@@ -67,13 +68,20 @@ pub(crate) const fn field(parameter: P, label: &'static str, x: i32, y: i32, wid
         y,
         width,
         pad: None,
+        captions: &[],
     }
 }
 
 #[allow(dead_code)]
-pub(crate) const fn pad(parameter: P, label: &'static str, index: i32) -> Field {
+pub(crate) const fn pad(
+    parameter: P,
+    label: &'static str,
+    index: i32,
+    captions: &'static [[&'static str; 16]],
+) -> Field {
     Field {
         pad: Some(index),
+        captions,
         ..field(
             parameter,
             label,
@@ -82,6 +90,17 @@ pub(crate) const fn pad(parameter: P, label: &'static str, index: i32) -> Field 
             114,
         )
     }
+}
+
+// A new pad bank is prepended to the existing programs. Keep favorite IDs stable.
+fn recorded_count() -> usize {
+    FIELDS
+        .iter()
+        .find(|f| f.pad.is_some())
+        .map_or(0, |f| f.captions.len())
+}
+fn favorite_id(index: usize) -> usize {
+    (index + PRESETS.len() - recorded_count()) % PRESETS.len()
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -230,10 +249,19 @@ impl Window {
             let mut categories: Vec<_> = PRESETS.iter().map(|preset| preset.category).collect();
             categories.sort_unstable();
             categories.dedup();
+            let live = recorded_count();
+            if live > 0 {
+                categories.insert(0, "Recorded kits");
+            }
             for label in std::iter::once("All categories").chain(categories) {
                 SendMessageW(category, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
             }
-            SendMessageW(category, CB_SETCURSEL, 0, 0);
+            SendMessageW(
+                category,
+                CB_SETCURSEL,
+                usize::from((self.model.patch.get().plain(P::Program) as usize) < live),
+                0,
+            );
             rect(29, 208, 195, 274)
         } else {
             rect(29, 144, 195, 338)
@@ -305,15 +333,15 @@ impl Window {
         let filtered: Vec<_> = {
             let favorites = self.favorites.borrow();
             (0..PRESETS.len())
-                .filter(|&index| !checked || favorites.contains(index))
+                .filter(|&index| !checked || favorites.contains(favorite_id(index)))
                 .filter(|&index| {
                     let preset = &PRESETS[index];
-                    category
-                        .as_deref()
-                        .is_none_or(|filter| preset.category == filter)
-                        && (query.is_empty()
-                            || preset.name.to_lowercase().contains(&query)
-                            || preset.category.to_lowercase().contains(&query))
+                    category.as_deref().is_none_or(|filter| {
+                        preset.category == filter
+                            || (filter == "Recorded kits" && index < recorded_count())
+                    }) && (query.is_empty()
+                        || preset.name.to_lowercase().contains(&query)
+                        || preset.category.to_lowercase().contains(&query))
                 })
                 .collect()
         };
@@ -421,7 +449,8 @@ impl Window {
             rect(22, 39, 300, 19),
             MUTED,
         );
-        let preset = &PRESETS[self.model.patch.get().plain(P::Program) as usize];
+        let program = self.model.patch.get().plain(P::Program) as usize;
+        let preset = &PRESETS[program];
         draw_text(
             dc,
             self.fonts.title,
@@ -495,7 +524,9 @@ impl Window {
                 draw_text(
                     dc,
                     self.fonts.bold,
-                    f.label,
+                    f.captions
+                        .get(program)
+                        .map_or(f.label, |row| row[index as usize]),
                     rect(f.x + 13, f.y + 3, 99, 21),
                     if active { WHITE } else { PRIMARY },
                 );
@@ -695,7 +726,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         rect(row.left + 8, row.top, row.right - row.left - 35, 23),
                         if selected { BLUE } else { PRIMARY },
                     );
-                    favorites::draw_star(draw.hDC, row, window.favorites.borrow().contains(index));
+                    favorites::draw_star(
+                        draw.hDC,
+                        row,
+                        window.favorites.borrow().contains(favorite_id(index)),
+                    );
                 }
                 return 1;
             }
@@ -755,7 +790,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         favorites::TOGGLE_STAR => {
             let index = window.filtered.borrow().get(wp).copied();
             if let Some(index) = index {
-                let saved = window.favorites.borrow_mut().toggle(index);
+                let saved = window.favorites.borrow_mut().toggle(favorite_id(index));
                 match saved {
                     Ok(()) => window.filter_presets(),
                     Err(error) => {
