@@ -3,20 +3,23 @@ use crate::effects::EffectKind;
 use crate::model::{PluginRef, TrackKind};
 use crate::phosphor::regular as icons;
 use crate::synth::{SynthPreset, SynthSettings};
-use crate::theme::{
-    self, ACCENT_BLUE, ACCENT_BLUE_BORDER, ACCENT_BLUE_SOFT, ACCENT_CYAN, ACCENT_GREEN,
-    ACCENT_PURPLE, BORDER_STRONG, BORDER_SUBTLE, SURFACE_MUTED, SURFACE_SUBTLE, SURFACE_WHITE,
-    TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{self, colors};
 use crate::ui::{AudioView, DawUi, LibraryFilter, UiAction};
-use crate::widgets;
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+    self, Align, Align2, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
+
+pub(super) fn set_expanded(ctx: &egui::Context, expanded: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("studio_library_expanded"), expanded));
+}
+
+pub(super) fn expanded(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("studio_library_expanded")).unwrap_or(false))
+}
 
 pub(super) fn preferred_width(ctx: &egui::Context) -> f32 {
     ctx.data(|d| d.get_temp::<f32>(egui::Id::new("library_panel_width")))
-        .unwrap_or(224.0).clamp(150.0, 420.0)
+        .unwrap_or(252.0).clamp(150.0, 420.0)
 }
 
 pub fn show(
@@ -28,13 +31,13 @@ pub fn show(
 ) {
     let width_id = egui::Id::new("library_panel_width");
 
-    let panel_resp = egui::SidePanel::left("library_panel")
+    let panel_resp = egui::SidePanel::left("library_panel").show_separator_line(false)
         .exact_width(panel_w)
         .resizable(false)
         .frame(
             egui::Frame::NONE
-                .fill(SURFACE_WHITE)
-                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .fill(colors().side)
+                .stroke(Stroke::new(1.0_f32, colors().line))
                 .inner_margin(Margin::symmetric(12, 12)),
         )
         .show(ctx, |ui| {
@@ -44,11 +47,15 @@ pub fn show(
 
             // Header: Title + Scan VST3 + Add Folder + Collapse
             ui.horizontal(|ui| {
-                ui.label(theme::text_bold("Library", 14.5, TEXT_PRIMARY));
+                ui.label(theme::text_bold("Library", 14.5, colors().text));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if tiny_header_icon(ui, icons::SIDEBAR, "Collapse Library panel").clicked() {
                         ui_state.show_library = false;
+                        set_expanded(ctx, false);
+                    }
+                    if inner_w > 200.0 && tiny_header_icon(ui, icons::ARROWS_OUT, "Toggle wide browser").clicked() {
+                        set_expanded(ctx, !expanded(ctx));
                     }
                     if tiny_header_icon(ui, icons::FOLDER_OPEN, "Add VST3 folder & scan").clicked() {
                         actions.push(UiAction::ScanPluginFolder);
@@ -66,11 +73,11 @@ pub fn show(
             let (search_rect, _) =
                 ui.allocate_exact_size(Vec2::new(search_w, 32.0), Sense::hover());
             ui.painter()
-                .rect_filled(search_rect, CornerRadius::same(8), SURFACE_WHITE);
+                .rect_filled(search_rect, CornerRadius::same(5), colors().panel);
             ui.painter().rect_stroke(
                 search_rect,
-                CornerRadius::same(8),
-                Stroke::new(1.0_f32, BORDER_STRONG),
+                CornerRadius::same(5),
+                Stroke::new(1.0_f32, colors().edge),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -78,7 +85,7 @@ pub fn show(
                 Align2::CENTER_CENTER,
                 icons::MAGNIFYING_GLASS,
                 theme::font_regular(13.0),
-                TEXT_FAINT,
+                colors().faint,
             );
             let inner = Rect::from_min_max(
                 Pos2::new(search_rect.left() + 26.0, search_rect.top() + 3.0),
@@ -91,7 +98,7 @@ pub fn show(
                         .hint_text(
                             egui::RichText::new("Search...")
                                 .font(theme::font_regular(11.5))
-                                .color(Color32::from_rgba_unmultiplied(100, 116, 139, 130)),
+                                .color(colors().muted),
                         )
                         .font(theme::font_regular(12.0))
                         .desired_width(inner.width()),
@@ -110,7 +117,7 @@ pub fn show(
                     Align2::CENTER_CENTER,
                     icons::X,
                     theme::font_regular(11.0),
-                    TEXT_MUTED,
+                    colors().muted,
                 );
                 if clr.clicked() {
                     ui_state.library_search.clear();
@@ -121,7 +128,7 @@ pub fn show(
 
             // Filter pills: All | Instruments | Effects | Media
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(4.0, 5.0);
+                ui.spacing_mut().item_spacing = Vec2::new(2.0, 4.0);
                 for (filter, label) in [
                     (LibraryFilter::Semua, "All"),
                     (LibraryFilter::Instrumen, "Instruments"),
@@ -136,8 +143,8 @@ pub fn show(
 
             ui.add_space(10.0);
 
-            // Reserve space at bottom for pinned DROP TARGET footer
-            let bottom_reserve = 76.0;
+            // Reserve space for the track and import menu
+            let bottom_reserve = 52.0;
             let list_height = (ui.available_height() - bottom_reserve).max(120.0);
             let query = ui_state.library_search.trim().to_ascii_lowercase();
             let active_node = super::active_mixer_node(ui_state);
@@ -179,8 +186,6 @@ pub fn show(
                                 "Noctave Synth",
                                 "Built-in · Synthesizer",
                                 icons::PIANO_KEYS,
-                                ACCENT_BLUE_SOFT,
-                                ACCENT_BLUE,
                             );
                             if r.drag_started() {
                                 super::set_library_drag(
@@ -211,7 +216,7 @@ pub fn show(
                                     ui.close();
                                 }
                                 ui.separator();
-                                ui.label(theme::text_semibold("Load Preset", 10.5, TEXT_MUTED));
+                                ui.label(theme::text_semibold("Load Preset", 10.5, colors().muted));
                                 for preset in SynthPreset::ALL {
                                     if ui.button(preset.name()).clicked() {
                                         actions.push(UiAction::LoadNativeSynth {
@@ -233,8 +238,6 @@ pub fn show(
                                 "Noctave Drums",
                                 "Built-in · Drum Kit",
                                 icons::METRONOME,
-                                Color32::from_rgb(237, 233, 254),
-                                ACCENT_PURPLE,
                             );
                             if r.drag_started() {
                                 super::set_library_drag(
@@ -265,7 +268,7 @@ pub fn show(
                                     ui.close();
                                 }
                                 ui.separator();
-                                ui.label(theme::text_semibold("Kit Presets", 10.5, TEXT_MUTED));
+                                ui.label(theme::text_semibold("Kit Presets", 10.5, colors().muted));
                                 for preset in DrumPreset::ALL {
                                     if ui.button(preset.name()).clicked() {
                                         actions.push(UiAction::LoadNativeDrums {
@@ -301,8 +304,6 @@ pub fn show(
                                 &p.name,
                                 &sub,
                                 icons::PLUG,
-                                ACCENT_BLUE_SOFT,
-                                ACCENT_BLUE,
                             );
                             let pref = PluginRef {
                                 path: p.path.clone(),
@@ -358,8 +359,6 @@ pub fn show(
                                 name,
                                 "Built-in · Audio FX",
                                 super::effect_icon(kind),
-                                Color32::from_rgb(224, 242, 254),
-                                ACCENT_CYAN,
                             );
                             if r.drag_started() {
                                 super::set_library_drag(
@@ -389,8 +388,6 @@ pub fn show(
                                 &p.name,
                                 &sub,
                                 icons::SLIDERS,
-                                Color32::from_rgb(224, 242, 254),
-                                ACCENT_CYAN,
                             );
                             if r.drag_started() {
                                 super::set_library_drag(
@@ -420,52 +417,42 @@ pub fn show(
 
                     // ── Media & Studio Tools ──
                     if show_media {
-                        for (title, sub, icon, tint_bg, tint_fg, kind_idx) in [
+                        for (title, sub, icon, kind_idx) in [
                             (
                                 "Import Audio (WAV / MP3)",
                                 "Load a WAV or MP3 clip to track",
                                 icons::WAVEFORM,
-                                Color32::from_rgb(220, 252, 231),
-                                ACCENT_GREEN,
                                 0u8,
                             ),
                             (
                                 "Import MIDI (.mid)",
                                 "Load standard MIDI file",
                                 icons::MUSIC_NOTES,
-                                ACCENT_BLUE_SOFT,
-                                ACCENT_BLUE,
                                 1u8,
                             ),
                             (
                                 "AI Stem Separation",
                                 "Split vocals, bass, drums",
                                 icons::SPARKLE,
-                                Color32::from_rgb(237, 233, 254),
-                                ACCENT_PURPLE,
                                 2u8,
                             ),
                             (
                                 "Audio -> MIDI",
                                 "Transcribe notes from audio",
                                 icons::PIANO_KEYS,
-                                Color32::from_rgb(224, 242, 254),
-                                ACCENT_CYAN,
                                 3u8,
                             ),
                             (
                                 "Chromatic Tuner",
                                 "Tune guitar & instruments",
                                 icons::GUITAR,
-                                SURFACE_MUTED,
-                                TEXT_SECONDARY,
                                 4u8,
                             ),
                         ] {
                             if !query.is_empty() && !title.to_ascii_lowercase().contains(&query) {
                                 continue;
                             }
-                            let r = draw_library_row(ui, title, sub, icon, tint_bg, tint_fg);
+                            let r = draw_library_row(ui, title, sub, icon);
                             if r.clicked() {
                                 match kind_idx {
                                     0 => actions.push(UiAction::ImportAudio),
@@ -479,37 +466,15 @@ pub fn show(
                     }
                 });
 
-            // Bottom pinned DROP TARGET box
-            ui.add_space(10.0);
-            let avail_w = ui.available_width();
-            let (drop_rect, drop_resp) =
-                ui.allocate_exact_size(Vec2::new(avail_w, 60.0), Sense::click());
-            ui.painter()
-                .rect_filled(drop_rect, CornerRadius::same(10), SURFACE_SUBTLE);
-            theme::dashed_rect_stroke(
-                ui.painter(),
-                drop_rect.shrink(0.5),
-                10.0,
-                if drop_resp.hovered() {
-                    ACCENT_BLUE
-                } else {
-                    BORDER_STRONG
-                },
-                1.1,
-            );
-            ui.painter().text(
-                Pos2::new(drop_rect.center().x, drop_rect.top() + 18.0),
-                Align2::CENTER_CENTER,
-                "DROP TARGET",
-                theme::font_semibold(10.0),
-                TEXT_FAINT,
-            );
-            ui.painter().text(
-                Pos2::new(drop_rect.center().x, drop_rect.top() + 36.0),
-                Align2::CENTER_CENTER,
-                "Click to add track or import media",
-                theme::font_regular(11.0),
-                TEXT_MUTED,
+            ui.add_space(8.0);
+            ui.separator();
+            let drop_resp = ui.add_sized(
+                [ui.available_width(), 30.0],
+                egui::Button::new(theme::text_semibold(
+                    format!("{}  Add or import", icons::PLUS),
+                    12.0,
+                    colors().secondary,
+                )).frame(false),
             );
             let drop_id = ui.make_persistent_id("lib_drop_target_menu");
             egui::Popup::menu(&drop_resp).id(drop_id).show(|ui| {
@@ -565,7 +530,7 @@ pub fn show(
                         Pos2::new(hrect.center().x, hrect.top()),
                         Pos2::new(hrect.center().x, hrect.bottom()),
                     ],
-                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, colors().accent),
                 );
             }
             if hresp.dragged()
@@ -575,7 +540,7 @@ pub fn show(
                     ctx.request_repaint();
                 }
             if hresp.double_clicked() {
-                ctx.data_mut(|d| d.insert_temp(width_id, 224.0_f32));
+                ctx.data_mut(|d| d.insert_temp(width_id, 252.0_f32));
             }
         });
 }
@@ -584,14 +549,14 @@ fn tiny_header_icon(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Respo
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
     if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), SURFACE_MUTED);
+            .rect_filled(rect, CornerRadius::same(6), colors().raised);
     }
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
         theme::font_regular(13.5),
-        TEXT_MUTED,
+        colors().muted,
     );
     resp.on_hover_text(tooltip)
 }
@@ -599,21 +564,21 @@ fn tiny_header_icon(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Respo
 fn filter_pill(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), theme::font_semibold(11.0), TEXT_PRIMARY);
-    let w = (galley.size().x + 16.0).max(40.0);
+        .layout_no_wrap(label.to_string(), theme::font_semibold(11.0), colors().text);
+    let w = (galley.size().x + 12.0).max(32.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
     let bg = if active {
-        ACCENT_BLUE
+        colors().soft
     } else if resp.hovered() {
-        SURFACE_MUTED
+        colors().raised
     } else {
-        SURFACE_SUBTLE
+        colors().side
     };
-    let border = if active { ACCENT_BLUE } else { BORDER_SUBTLE };
+    let border = if active { colors().soft } else { bg };
     let fg = if active {
-        Color32::WHITE
+        colors().accent
     } else {
-        TEXT_SECONDARY
+        colors().secondary
     };
     ui.painter().rect_filled(rect, CornerRadius::same(7), bg);
     ui.painter().rect_stroke(
@@ -637,60 +602,50 @@ fn draw_library_row(
     title: &str,
     subtitle: &str,
     icon: &str,
-    badge_bg: Color32,
-    badge_fg: Color32,
 ) -> egui::Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click_and_drag());
     if resp.dragged() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), ACCENT_BLUE_SOFT);
+            .rect_filled(rect, CornerRadius::same(5), colors().soft);
         ui.painter().rect_stroke(
             rect,
-            CornerRadius::same(8),
-            Stroke::new(1.5_f32, ACCENT_BLUE),
+            CornerRadius::same(5),
+            Stroke::new(1.5_f32, colors().accent),
             StrokeKind::Inside,
         );
     } else if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
+            .rect_filled(rect, CornerRadius::same(5), colors().side);
         ui.painter().rect_stroke(
             rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0_f32, ACCENT_BLUE_BORDER),
+            CornerRadius::same(5),
+            Stroke::new(1.0_f32, colors().outline),
             StrokeKind::Inside,
         );
     }
-    let badge_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + 6.0, rect.center().y - 14.0),
-        Vec2::splat(28.0),
+    // A single monochrome glyph leaves preset titles aligned without category chips.
+    ui.painter().text(
+        Pos2::new(rect.left() + 14.0, rect.center().y),
+        Align2::CENTER_CENTER, icon, theme::font_regular(16.0),
+        if resp.hovered() { colors().accent } else { colors().secondary },
     );
-    widgets::icon_badge(
-        ui.painter(),
-        badge_rect,
-        badge_bg,
-        None,
-        icon,
-        badge_fg,
-        14.0,
-        7,
+    let tx = rect.left() + 33.0;
+    let wide = w >= 365.0;
+    let split = if wide { rect.left() + w * 0.57 } else { rect.right() };
+    let mut title_rect = rect.shrink(3.0);
+    title_rect.max.x = split - 4.0;
+    let title_y = if wide { rect.center().y } else { rect.top() + 13.0 };
+    theme::cell_label(&ui.painter().with_clip_rect(title_rect),
+        Pos2::new(tx, title_y), title_rect.right(), title, theme::font_semibold(12.0), colors().text,
     );
-    let tx = badge_rect.right() + 8.0;
-    let p_clip = ui.painter().with_clip_rect(rect.shrink(4.0));
-    p_clip.text(
-        Pos2::new(tx, rect.top() + 8.0),
-        Align2::LEFT_TOP,
-        title,
-        theme::font_semibold(12.0),
-        TEXT_PRIMARY,
+    theme::cell_label(&ui.painter().with_clip_rect(rect.shrink(3.0)),
+        if wide { Pos2::new(split, rect.center().y) } else { Pos2::new(tx, rect.top() + 28.0) },
+        rect.right() - 4.0, subtitle, theme::font_regular(if wide { 11.5 } else { 10.5 }), colors().muted,
     );
-    p_clip.text(
-        Pos2::new(tx, rect.top() + 23.0),
-        Align2::LEFT_TOP,
-        subtitle,
-        theme::font_regular(10.0),
-        TEXT_MUTED,
-    );
-    resp
+    if wide {
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, colors().line));
+    }
+    resp.on_hover_text(format!("{title} · {subtitle}"))
 }

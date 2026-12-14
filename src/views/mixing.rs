@@ -3,11 +3,7 @@ use crate::model::{AudioInputSource, Track, TrackKind};
 use crate::synth::NativeInstrument;
 use crate::phosphor::regular as icons;
 use crate::routing::{self, MixerBus, MixerNode, RoutingDestination};
-use crate::theme::{
-    self, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_PURPLE, BORDER_STRONG, BORDER_SUBTLE,
-    NAVY_DARK, SURFACE_MUTED, SURFACE_SUBTLE, SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
-};
+use crate::theme::{self, colors};
 use crate::ui::{AssistantModal, AudioView, DawUi, MixFilter, UiAction};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
@@ -34,13 +30,15 @@ pub(super) fn gain_label(gain: f32) -> String {
     }
 }
 
+const STRIP_WIDTH: f32 = 144.0;
+
 pub fn show(
     ui_state: &mut DawUi,
     ui: &mut egui::Ui,
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    theme::main_card_frame()
+    theme::workspace_frame()
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             let track_count = ui_state
@@ -53,36 +51,36 @@ pub fn show(
             let total_channels = track_count + bus_count + 1;
 
             egui::Frame::NONE
-                .fill(SURFACE_WHITE)
-                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                .corner_radius(CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 })
+                .fill(colors().panel)
+                .stroke(Stroke::new(1.0_f32, colors().line))
+                .corner_radius(CornerRadius::ZERO)
                 .inner_margin(Margin::symmetric(14, 8))
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
 
-                        ui.label(theme::text_bold("Mixing", 14.5, TEXT_PRIMARY));
+                        ui.label(theme::text_bold("Mixing", 14.5, colors().text));
 
                         // "N channels" count badge
                         egui::Frame::NONE
-                            .fill(SURFACE_SUBTLE)
-                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                            .fill(colors().side)
+                            .stroke(Stroke::new(1.0_f32, colors().line))
                             .corner_radius(CornerRadius::same(7))
                             .inner_margin(Margin::symmetric(8, 3))
                             .show(ui, |ui| {
                                 ui.label(theme::text_semibold(
-                                    format!("{total_channels} channels"),
+                                    format!("{total_channels} {}", if total_channels == 1 { "channel" } else { "channels" }),
                                     11.0,
-                                    TEXT_MUTED,
+                                    colors().muted,
                                 ));
                             });
 
                         // Segmented Filter Switcher: All | Track | Bus
                         egui::Frame::NONE
-                            .fill(SURFACE_SUBTLE)
-                            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                            .corner_radius(CornerRadius::same(8))
+                            .fill(colors().side)
+                            .stroke(Stroke::new(1.0_f32, colors().line))
+                            .corner_radius(CornerRadius::same(5))
                             .inner_margin(Margin::same(2))
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -150,17 +148,34 @@ pub fn show(
                 });
 
             // ── 2. Channel Strips Horizontal Scroll Area ──
-            let pad = 12.0;
+            let pad = 10.0;
             egui::Frame::NONE
-                .fill(SURFACE_SUBTLE)
+                .fill(colors().side)
                 .inner_margin(Margin::same(pad as i8))
                 .show(ui, |ui| {
+                    // Keep the stereo output within reach while navigating a large session.
+                    let mut area = ui.available_rect_before_wrap();
+                    area.max.y = area.max.y.max(area.top() + 356.0);
+                    let pin_master = area.width() >= STRIP_WIDTH * 3.0 + 12.0;
+                    let mut bank = area;
+                    if pin_master {
+                        bank.max.x -= STRIP_WIDTH + 8.0;
+                    }
+                    // A whole number of strips fits before the output gutter at scroll origin.
+                    let visible = ((bank.width() + 1.0) / (STRIP_WIDTH + 1.0)).floor().max(1.0);
+                    let scale = ui.ctx().pixels_per_point();
+                    let strip_w = (((bank.width() + 1.0) / visible - 1.0) * scale).floor()
+                        / scale;
+                    let strip_w = strip_w.clamp(STRIP_WIDTH, STRIP_WIDTH + 36.0);
+                    let mut channels = ui.new_child(egui::UiBuilder::new()
+                        .max_rect(bank).layout(egui::Layout::top_down(Align::Min)));
+                    channels.set_clip_rect(bank.intersect(ui.clip_rect()));
                     egui::ScrollArea::horizontal()
                         .id_salt("mixing_strips_scroll")
                         .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                        .show(&mut channels, |ui| {
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.spacing_mut().item_spacing.x = 1.0;
 
                                 let show_tracks = matches!(
                                     ui_state.mix_filter,
@@ -181,7 +196,7 @@ pub fn show(
                                         .collect();
 
                                     for (idx, tid) in track_ids.into_iter().enumerate() {
-                                        draw_track_strip(ui_state, ui, audio, actions, tid, idx + 1);
+                                        draw_track_strip(ui_state, ui, audio, actions, tid, idx + 1, strip_w);
                                     }
                                 }
 
@@ -195,14 +210,24 @@ pub fn show(
                                         .collect();
 
                                     for (idx, bid) in bus_ids.into_iter().enumerate() {
-                                        draw_bus_strip(ui_state, ui, audio, actions, bid, idx + 1);
+                                        draw_bus_strip(ui_state, ui, audio, actions, bid, idx + 1, strip_w);
                                     }
                                 }
 
-                                // Always show Master Channel on the right
-                                draw_master_strip(ui_state, ui, audio, actions);
+                                if !pin_master {
+                                    draw_master_strip(ui_state, ui, audio, actions);
+                                }
                             });
                         });
+                    if pin_master {
+                        let mut output = area;
+                        output.min.x = output.right() - STRIP_WIDTH;
+                        let mut master = ui.new_child(egui::UiBuilder::new()
+                            .max_rect(output).layout(egui::Layout::top_down(Align::Min)));
+                        master.set_clip_rect(output.intersect(ui.clip_rect()));
+                        draw_master_strip(ui_state, &mut master, audio, actions);
+                    }
+                    ui.advance_cursor_after_rect(area);
                 });
         });
 }
@@ -304,22 +329,14 @@ fn draw_track_strip(
     actions: &mut Vec<UiAction>,
     track_id: Uuid,
     slot_number: usize,
+    strip_w: f32,
 ) {
     let Some(t) = ui_state.project.find_track(track_id) else {
         return;
     };
     let name = t.name.clone();
     let subtitle = track_subtitle(t);
-    let icon = match t.kind {
-        TrackKind::Midi => icons::PIANO_KEYS,
-        TrackKind::Audio => icons::WAVEFORM,
-        TrackKind::Idea => icons::SPARKLE,
-    };
-    let accent = match t.kind {
-        TrackKind::Midi => ACCENT_PURPLE,
-        TrackKind::Audio => ACCENT_CYAN,
-        TrackKind::Idea => theme::ACCENT_AMBER,
-    };
+    let (icon, accent) = theme::track_identity(t);
     let mut gain = t.gain;
     let mut pan = t.pan;
     let mut muted = t.muted;
@@ -340,6 +357,7 @@ fn draw_track_strip(
         ui,
         audio,
         actions,
+        strip_w,
         node,
         icon,
         &index_txt,
@@ -387,6 +405,7 @@ fn draw_bus_strip(
     actions: &mut Vec<UiAction>,
     bus_id: Uuid,
     slot_number: usize,
+    strip_w: f32,
 ) {
     let Some(bus) = ui_state.project.routing.find_bus(bus_id) else {
         return;
@@ -408,12 +427,13 @@ fn draw_bus_strip(
         ui,
         audio,
         actions,
+        strip_w,
         node,
         icons::SLIDERS_HORIZONTAL,
         &index_txt,
         &name,
         "Auxiliary bus",
-        theme::ACCENT_AMBER,
+        colors().amber,
         selected,
         &mut gain,
         &mut pan,
@@ -452,12 +472,13 @@ fn draw_master_strip(
         ui,
         audio,
         actions,
+        STRIP_WIDTH,
         node,
         icons::SPEAKER_HIGH,
         "OUT",
         "Master",
         "Stereo output",
-        NAVY_DARK,
+        colors().text,
         selected,
         &mut gain,
         &mut pan,
@@ -588,6 +609,7 @@ fn draw_strip_shell(
     ui: &mut egui::Ui,
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
+    strip_w: f32,
     node: MixerNode,
     header_icon: &str,
     index_txt: &str,
@@ -603,8 +625,9 @@ fn draw_strip_shell(
     let mut clicked_strip = false;
     let mut values_changed = false;
 
-    let strip_w = 144.0_f32;
-    let strip_h = 338.0_f32;
+    // ScrollArea can provide infinite height. Always size from the visible
+    // clip so every channel, including master, has the same usable travel.
+    let strip_h = (ui.clip_rect().bottom() - ui.cursor().top() - 18.0).clamp(338.0, 1100.0);
 
     let (card_rect, card_resp) =
         ui.allocate_exact_size(Vec2::new(strip_w, strip_h), Sense::click());
@@ -614,16 +637,9 @@ fn draw_strip_shell(
     }
 
     let p = ui.painter().clone();
-    p.rect_filled(card_rect, CornerRadius::same(10), SURFACE_WHITE);
-    p.rect_stroke(
-        card_rect,
-        CornerRadius::same(10),
-        Stroke::new(
-            if selected { 1.5_f32 } else { 1.0_f32 },
-            if selected { ACCENT_BLUE } else { BORDER_SUBTLE },
-        ),
-        StrokeKind::Inside,
-    );
+    p.rect_filled(card_rect, CornerRadius::ZERO, if selected { colors().soft } else { colors().panel });
+    p.hline(card_rect.x_range(),card_rect.top()+1.5,Stroke::new(3.0_f32,accent));
+    p.vline(card_rect.right(),card_rect.y_range(),Stroke::new(1.0_f32,colors().line));
 
     let inner = card_rect.shrink2(Vec2::new(10.0, 10.0));
     ui.scope_builder(
@@ -637,27 +653,9 @@ fn draw_strip_shell(
             // 1. Top Row: Type Icon box on left + Channel Index (01.. / OUT) on right
             let (top_r, _) = ui.allocate_exact_size(Vec2::new(inner.width(), 18.0), Sense::hover());
             let ico_rect = Rect::from_min_size(top_r.min, Vec2::splat(16.0));
-            ui.painter().rect_filled(
-                ico_rect,
-                CornerRadius::same(4),
-                if selected {
-                    theme::ACCENT_BLUE_SOFT
-                } else {
-                    SURFACE_SUBTLE
-                },
-            );
-            ui.painter().rect_stroke(
-                ico_rect,
-                CornerRadius::same(4),
-                Stroke::new(1.0_f32, if selected { ACCENT_BLUE } else { BORDER_SUBTLE }),
-                StrokeKind::Inside,
-            );
             ui.painter().text(
-                ico_rect.center(),
-                Align2::CENTER_CENTER,
-                header_icon,
-                theme::font_regular(10.0),
-                if selected { ACCENT_BLUE } else { accent },
+                ico_rect.center(), Align2::CENTER_CENTER,
+                header_icon, theme::font_regular(15.5), accent,
             );
             let channel_lanes: &[crate::automation::AutomationLane] = match node {
                 MixerNode::Track(id) => ui_state
@@ -687,11 +685,11 @@ fn draw_strip_shell(
                 Pos2::new(ico_rect.right() + 5.0, top_r.center().y - 7.0),
                 Vec2::new(34.0, 14.0),
             );
-            ui.painter().rect_filled(badge_r, CornerRadius::same(4), if active { theme::ACCENT_BLUE_SOFT } else { theme::SURFACE_SUBTLE });
+            if active { ui.painter().rect_filled(badge_r, 3, colors().soft); }
             ui.painter().rect_stroke(
                 badge_r,
                 CornerRadius::same(4),
-                Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER),
+                Stroke::new(1.0_f32, colors().outline),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -699,7 +697,7 @@ fn draw_strip_shell(
                 Align2::CENTER_CENTER,
                 "AUTO",
                 theme::font_semibold(7.5),
-                if active { ACCENT_BLUE } else { TEXT_FAINT },
+                if active { colors().accent } else { colors().faint },
             );
             let badge = ui.interact(badge_r, ui.id().with(("mix_auto_badge", node)), Sense::click())
                 .on_hover_ui(|ui| {
@@ -717,7 +715,7 @@ fn draw_strip_shell(
                 Align2::RIGHT_CENTER,
                 index_txt,
                 theme::font_mono(10.0),
-                if selected { ACCENT_BLUE } else { TEXT_FAINT },
+                if selected { colors().accent } else { colors().faint },
             );
 
             // 2. Title + Instrument/Source Subtitle
@@ -727,21 +725,12 @@ fn draw_strip_shell(
             if title_resp.clicked() {
                 clicked_strip = true;
             }
+            title_resp.on_hover_text(format!("{name}\n{subtitle}"));
             let tp = ui.painter().with_clip_rect(title_r);
-            tp.text(
-                Pos2::new(title_r.left(), title_r.top() + 8.0),
-                Align2::LEFT_CENTER,
-                name,
-                theme::font_bold(12.5),
-                TEXT_PRIMARY,
-            );
-            tp.text(
-                Pos2::new(title_r.left(), title_r.top() + 23.0),
-                Align2::LEFT_CENTER,
-                subtitle,
-                theme::font_regular(10.0),
-                TEXT_MUTED,
-            );
+            theme::cell_label(&tp, Pos2::new(title_r.left(), title_r.top() + 8.0),
+                title_r.right(), name, theme::font_bold(12.5), colors().text);
+            theme::cell_label(&tp, Pos2::new(title_r.left(), title_r.top() + 23.0),
+                title_r.right(), subtitle, theme::font_regular(10.0), colors().muted);
 
             // 3. Pan, mute, and solo
             if let Some((muted, solo)) = mute_solo {
@@ -753,14 +742,14 @@ fn draw_strip_shell(
                     Align2::LEFT_CENTER,
                     "PAN",
                     theme::font_semibold(9.5),
-                    TEXT_FAINT,
+                    colors().faint,
                 );
                 ui.painter().text(
                     Pos2::new(pan_row.right(), pan_row.center().y),
                     Align2::RIGHT_CENTER,
                     &pan_lbl,
                     theme::font_mono(9.5),
-                    TEXT_MUTED,
+                    colors().muted,
                 );
                 let slider_rect = Rect::from_min_max(
                     Pos2::new(pan_row.left() + 26.0, pan_row.top()),
@@ -777,20 +766,20 @@ fn draw_strip_shell(
                     Pos2::new(slider_rect.left(), slider_rect.center().y - 1.5),
                     Vec2::new(slider_rect.width(), 3.0),
                 );
-                ui.painter().rect_filled(track, CornerRadius::same(1), BORDER_SUBTLE);
+                ui.painter().rect_filled(track, CornerRadius::same(1), colors().line);
                 let cx = slider_rect.center().x;
                 let val_x = cx + (*pan) * (slider_rect.width() * 0.5 - 5.0);
                 let knob_pos = Pos2::new(val_x, slider_rect.center().y);
-                ui.painter().circle_filled(knob_pos, 5.0, SURFACE_WHITE);
+                ui.painter().circle_filled(knob_pos, 5.0, colors().panel);
                 ui.painter().circle_stroke(
                     knob_pos,
                     5.0,
                     Stroke::new(
                         1.4_f32,
                         if pan_resp.hovered() || pan_resp.dragged() {
-                            ACCENT_BLUE
+                            colors().accent
                         } else {
-                            Color32::from_rgb(56, 138, 214)
+                            colors().accent
                         },
                     ),
                 );
@@ -824,7 +813,7 @@ fn draw_strip_shell(
                             23.0,
                             "M",
                             *muted,
-                            Color32::from_rgb(245, 158, 11),
+                            colors().amber,
                         )
                         .clicked()
                         {
@@ -832,7 +821,7 @@ fn draw_strip_shell(
                             *muted = !*muted;
                             values_changed = true;
                         }
-                        if strip_pill_btn(ui, bw, 23.0, "S", *solo, ACCENT_BLUE).clicked() {
+                        if strip_pill_btn(ui, bw, 23.0, "S", *solo, colors().accent).clicked() {
                             ui_state.checkpoint();
                             *solo = !*solo;
                             values_changed = true;
@@ -848,14 +837,14 @@ fn draw_strip_shell(
                     Align2::LEFT_CENTER,
                     "PAN",
                     theme::font_semibold(9.5),
-                    TEXT_FAINT,
+                    colors().faint,
                 );
                 ui.painter().text(
                     Pos2::new(pan_row.right(), pan_row.center().y),
                     Align2::RIGHT_CENTER,
                     "C",
                     theme::font_mono(9.5),
-                    TEXT_MUTED,
+                    colors().muted,
                 );
                 let slider_rect = Rect::from_min_max(
                     Pos2::new(pan_row.left() + 26.0, pan_row.top()),
@@ -865,12 +854,12 @@ fn draw_strip_shell(
                     Pos2::new(slider_rect.left(), slider_rect.center().y - 1.5),
                     Vec2::new(slider_rect.width(), 3.0),
                 );
-                ui.painter().rect_filled(track, CornerRadius::same(1), BORDER_SUBTLE);
-                ui.painter().circle_filled(slider_rect.center(), 5.0, SURFACE_WHITE);
+                ui.painter().rect_filled(track, CornerRadius::same(1), colors().line);
+                ui.painter().circle_filled(slider_rect.center(), 5.0, colors().panel);
                 ui.painter().circle_stroke(
                     slider_rect.center(),
                     5.0,
-                    Stroke::new(1.4_f32, Color32::from_rgb(56, 138, 214)),
+                    Stroke::new(1.4_f32, colors().accent),
                 );
 
                 let (ms_row, _) =
@@ -882,20 +871,20 @@ fn draw_strip_shell(
                         .layout(egui::Layout::left_to_right(Align::Center)),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        let _ = strip_pill_btn(ui, bw, 23.0, "M", false, Color32::from_rgb(245, 158, 11));
-                        let _ = strip_pill_btn(ui, bw, 23.0, "S", false, ACCENT_BLUE);
+                        let _ = strip_pill_btn(ui, bw, 23.0, "M", false, colors().amber);
+                        let _ = strip_pill_btn(ui, bw, 23.0, "S", false, colors().accent);
                     },
                 );
             }
 
             // 4. Gain fader and stereo meter
-            let fader_h = 154.0_f32;
+            let fader_h = strip_h - 184.0;
             let (fader_area, _) =
                 ui.allocate_exact_size(Vec2::new(inner.width(), fader_h), Sense::hover());
 
             let scale_x = fader_area.left() + 22.0;
-            let top_y = fader_area.top() + 8.0;
-            let bot_y = fader_area.bottom() - 8.0;
+            let top_y = fader_area.top() + if fader_h > 250.0 { 18.0 } else { 8.0 };
+            let bot_y = fader_area.bottom() - if fader_h > 250.0 { 18.0 } else { 8.0 };
             let span_y = (bot_y - top_y).max(1.0);
             let y_for_gain = |gain| bot_y - fader_position(gain) * span_y;
             for (gain_at_tick, label) in [
@@ -912,7 +901,7 @@ fn draw_strip_shell(
                     Align2::RIGHT_CENTER,
                     label,
                     theme::font_mono(8.0),
-                    TEXT_FAINT,
+                    colors().faint,
                 );
             }
 
@@ -955,7 +944,7 @@ fn draw_strip_shell(
                 Pos2::new(fader_slot_rect.center().x + 2.0, bot_y),
             );
             ui.painter()
-                .rect_filled(rail, CornerRadius::same(2), BORDER_SUBTLE);
+                .rect_filled(rail, CornerRadius::same(2), colors().line);
 
             let knob_y = y_for_gain(*gain);
             let filled_rail = Rect::from_min_max(
@@ -963,7 +952,7 @@ fn draw_strip_shell(
                 Pos2::new(rail.right(), rail.bottom()),
             );
             ui.painter()
-                .rect_filled(filled_rail, CornerRadius::same(2), ACCENT_BLUE);
+                .rect_filled(filled_rail, CornerRadius::same(2), accent.gamma_multiply(0.7));
 
             if let Some(av) = auto_vol {
                 let ay = y_for_gain(av);
@@ -972,68 +961,69 @@ fn draw_strip_shell(
                         Pos2::new(fader_slot_rect.center().x - 11.0, ay),
                         Pos2::new(fader_slot_rect.center().x + 11.0, ay),
                     ],
-                    Stroke::new(2.0_f32, Color32::from_rgb(245, 158, 11)),
+                    Stroke::new(2.0_f32, colors().amber),
                 );
             }
 
             let thumb_rect = Rect::from_center_size(
                 Pos2::new(fader_slot_rect.center().x, knob_y),
-                Vec2::new(26.0, 11.0),
+                Vec2::new(26.0, if fader_h > 250.0 { 32.0 } else { 15.0 }),
             );
-            ui.painter()
-                .rect_filled(thumb_rect, CornerRadius::same(4), SURFACE_WHITE);
-            ui.painter().rect_stroke(
-                thumb_rect,
-                CornerRadius::same(4),
-                Stroke::new(
-                    1.2_f32,
-                    if fader_resp.hovered() || fader_resp.dragged() {
-                        ACCENT_BLUE
-                    } else {
-                        BORDER_STRONG
-                    },
-                ),
-                StrokeKind::Inside,
-            );
+            // The cap's central notch stays on the gain scale at every strip height.
+            let hot = fader_resp.hovered() || fader_resp.dragged();
+            let painter = ui.painter();
+            painter.rect_filled(thumb_rect.translate(Vec2::new(0.0, 2.0)), 3, Color32::from_black_alpha(55));
+            let rim = if hot { colors().accent } else { colors().secondary };
+            painter.rect_filled(thumb_rect, 3, rim);
+            let face = thumb_rect.shrink(1.0);
+            painter.rect_filled(face, 2, if theme::is_light() { Color32::WHITE } else { Color32::from_rgb(211,216,226) });
+            painter.hline(face.shrink(1.0).x_range(),face.top()+1.0,Stroke::new(1.0_f32,Color32::WHITE));
+            let notch = Rect::from_center_size(thumb_rect.center(), Vec2::new(24.0, 4.0));
+            painter.rect_filled(notch, 0, if theme::is_light() { colors().side } else { colors().navy });
             ui.painter().line_segment(
                 [
                     Pos2::new(thumb_rect.left() + 4.0, thumb_rect.center().y),
                     Pos2::new(thumb_rect.right() - 4.0, thumb_rect.center().y),
                 ],
-                Stroke::new(1.5_f32, ACCENT_BLUE),
+                Stroke::new(1.5_f32, colors().accent),
             );
 
             // Stereo Meter Bars on Right of Fader
             let (peak_l, peak_r, has_telemetry) =
                 mixer_channel_meter(node, &ui_state.project, audio);
-            let m_x = fader_area.right() - 18.0;
+            let m_x = fader_area.right() - 20.0;
             let meter_bounds = Rect::from_min_max(
                 Pos2::new(m_x, top_y),
-                Pos2::new(m_x + 10.0, bot_y),
+                Pos2::new(m_x + 15.0, bot_y),
             );
             for (idx, pk) in [peak_l, peak_r].into_iter().enumerate() {
-                let bar_x = m_x + idx as f32 * 6.0;
+                let bar_x = m_x + idx as f32 * 8.0;
                 let bar_r = Rect::from_min_max(
                     Pos2::new(bar_x, top_y),
-                    Pos2::new(bar_x + 4.0, bot_y),
+                    Pos2::new(bar_x + 6.0, bot_y),
                 );
                 ui.painter()
-                    .rect_filled(bar_r, CornerRadius::same(2), SURFACE_SUBTLE);
+                    .rect_filled(bar_r, CornerRadius::same(2), colors().raised);
                 if has_telemetry {
                     let h = fader_position(pk) * span_y;
                     if h > 1.0 {
                         let fill = Rect::from_min_max(
                             Pos2::new(bar_x, bot_y - h),
-                            Pos2::new(bar_x + 4.0, bot_y),
+                            Pos2::new(bar_x + 6.0, bot_y),
                         );
                         let col = if pk > 0.9 {
-                            Color32::from_rgb(239, 68, 68)
+                            colors().danger
                         } else if pk > 0.72 {
-                            Color32::from_rgb(245, 158, 11)
+                            colors().amber
                         } else {
-                            ACCENT_GREEN
+                            colors().green
                         };
-                        ui.painter().rect_filled(fill, CornerRadius::same(2), col);
+                        ui.painter().rect_filled(fill, 1.0, col);
+                        let mut tick = bot_y - 5.0;
+                        while tick > fill.top() {
+                            ui.painter().hline(fill.x_range(), tick, Stroke::new(1.0_f32, colors().side));
+                            tick -= 5.0;
+                        }
                     }
                 }
             }
@@ -1043,7 +1033,7 @@ fn draw_strip_shell(
                     Align2::CENTER_CENTER,
                     "—",
                     theme::font_mono(8.5),
-                    TEXT_FAINT,
+                    colors().faint,
                 );
                 ui.interact(
                     meter_bounds,
@@ -1064,18 +1054,18 @@ fn draw_strip_shell(
                 Align2::LEFT_CENTER,
                 "GAIN",
                 theme::font_semibold(9.5),
-                TEXT_FAINT,
+                colors().faint,
             );
             let db_pill = Rect::from_min_max(
                 Pos2::new(gain_row.right() - 62.0, gain_row.top()),
                 gain_row.max,
             );
             ui.painter()
-                .rect_filled(db_pill, CornerRadius::same(6), SURFACE_WHITE);
+                .rect_filled(db_pill, CornerRadius::same(6), colors().panel);
             ui.painter().rect_stroke(
                 db_pill,
                 CornerRadius::same(6),
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -1083,7 +1073,7 @@ fn draw_strip_shell(
                 Align2::CENTER_CENTER,
                 db_str,
                 theme::font_mono(10.0),
-                TEXT_PRIMARY,
+                colors().text,
             );
 
             // 8. Footer Output Routing ("— Master" / "— Stereo output")
@@ -1091,7 +1081,7 @@ fn draw_strip_shell(
                 ui.allocate_exact_size(Vec2::new(inner.width(), 22.0), Sense::click());
             ui.painter().line_segment(
                 [Pos2::new(out_box.left(), out_box.top()), Pos2::new(out_box.right(), out_box.top())],
-                Stroke::new(1.0_f32, Color32::from_rgb(241, 245, 249)),
+                Stroke::new(1.0_f32, colors().raised),
             );
             let footer_txt = match output_info {
                 Some((_, lbl)) => format!("→ {lbl}"),
@@ -1102,7 +1092,7 @@ fn draw_strip_shell(
                 Align2::CENTER_CENTER,
                 footer_txt,
                 theme::font_semibold(10.0),
-                if out_resp.hovered() { ACCENT_BLUE } else { TEXT_MUTED },
+                if out_resp.hovered() { colors().accent } else { colors().muted },
             );
 
             if let Some((cur_dest, _)) = output_info {
@@ -1141,6 +1131,8 @@ fn draw_strip_shell(
         },
     );
 
+    // The inset controls end before the outer gutter. Advance to the actual channel edge.
+    ui.advance_cursor_after_rect(card_rect);
     StripOutcome {
         clicked_strip,
         context_clicked,
@@ -1160,12 +1152,12 @@ fn strip_pill_btn(
     let bg = if active {
         active_col
     } else if resp.hovered() {
-        SURFACE_MUTED
+        colors().raised
     } else {
-        SURFACE_WHITE
+        colors().panel
     };
-    let border = if active { active_col } else { BORDER_SUBTLE };
-    let fg = if active { Color32::WHITE } else { TEXT_SECONDARY };
+    let border = if active { active_col } else { colors().line };
+    let fg = if active { colors().on_accent } else { colors().secondary };
     ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
     ui.painter().rect_stroke(
         rect,
@@ -1186,23 +1178,23 @@ fn strip_pill_btn(
 fn filter_segment(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), theme::font_semibold(11.0), TEXT_PRIMARY);
+        .layout_no_wrap(label.to_string(), theme::font_semibold(11.0), colors().text);
     let w = (galley.size().x + 16.0).max(40.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
     if active {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), SURFACE_WHITE);
+            .rect_filled(rect, CornerRadius::same(6), colors().panel);
         ui.painter().rect_stroke(
             rect,
             CornerRadius::same(6),
-            Stroke::new(1.0_f32, BORDER_SUBTLE),
+            Stroke::new(1.0_f32, colors().line),
             StrokeKind::Inside,
         );
     } else if resp.hovered() {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(6),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 160),
+            colors().raised,
         );
     }
     ui.painter().text(
@@ -1210,7 +1202,7 @@ fn filter_segment(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Respons
         Align2::CENTER_CENTER,
         label,
         theme::font_semibold(11.0),
-        if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
+        if active { colors().text } else { colors().secondary },
     );
     resp
 }

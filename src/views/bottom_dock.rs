@@ -20,7 +20,7 @@ use crate::routing::{self, EffectTarget, MixerNode, SendTap, SidechainRoute};
 use crate::song::{SectionEnding, SectionVariation};
 use crate::strings::STRING_ROLL_MAX_FRET;
 use crate::synth::{NativeInstrument, SynthPreset, SynthSettings, Waveform};
-use crate::theme::{self, ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_GREEN, ACCENT_PURPLE};
+use crate::theme::{self, colors};
 use crate::ui::{
     AudioView, BottomTab, DawUi, PianoTool, UiAction, UiPlugin, WorkspaceTab, note_name,
 };
@@ -36,7 +36,7 @@ pub fn show(
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    theme::main_card_frame()
+    theme::workspace_frame()
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             // Top 38px underline tab header bar
@@ -44,17 +44,12 @@ pub fn show(
             let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(w, 38.0), Sense::hover());
             ui.painter().rect_filled(
                 hdr_rect,
-                egui::CornerRadius {
-                    nw: 12,
-                    ne: 12,
-                    sw: 0,
-                    se: 0,
-                },
-                theme::SURFACE_WHITE,
+                egui::CornerRadius::ZERO,
+                colors().panel,
             );
             ui.painter().line_segment(
                 [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
-                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
             );
 
             ui.scope_builder(
@@ -128,14 +123,14 @@ pub fn show(
                                 let track_name = &ui_state.project.tracks[ti].name;
                                 let clip_name = &ui_state.project.tracks[ti].clips[ci].name;
                                 egui::Frame::NONE
-                                    .fill(theme::ACCENT_BLUE_SOFT)
-                                    .stroke(Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER))
+                                    .fill(colors().soft)
+                                    .stroke(Stroke::new(1.0_f32, colors().outline))
                                     .corner_radius(egui::CornerRadius::same(7))
                                     .inner_margin(Margin::symmetric(8, 3))
                                     .show(ui, |ui| {
                                         let label = format!("{track_name} · {clip_name}");
                                         ui.add(egui::Label::new(theme::text_semibold(
-                                            &label, 11.0, ACCENT_BLUE,
+                                            &label, 11.0, colors().accent,
                                         )).truncate()).on_hover_text(label);
                                     });
                             }
@@ -176,15 +171,15 @@ pub fn show(
 fn dock_underline_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), theme::font_semibold(12.0), theme::TEXT_PRIMARY);
+        .layout_no_wrap(label.to_string(), theme::font_semibold(12.0), colors().text);
     let w = galley.size().x + 6.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
     let fg = if active {
-        ACCENT_BLUE
+        colors().accent
     } else if resp.hovered() {
-        theme::TEXT_PRIMARY
+        colors().text
     } else {
-        theme::TEXT_MUTED
+        colors().muted
     };
     ui.painter().text(
         rect.center(),
@@ -199,7 +194,7 @@ fn dock_underline_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Res
                 Pos2::new(rect.left(), rect.bottom() - 1.0),
                 Pos2::new(rect.right(), rect.bottom() - 1.0),
             ],
-            Stroke::new(2.0_f32, ACCENT_BLUE),
+            Stroke::new(2.0_f32, colors().accent),
         );
     }
     resp
@@ -222,13 +217,33 @@ fn show_clip_tab(
     actions: &mut Vec<UiAction>,
 ) {
     let Some((track_id, ti, ci)) = find_selected_clip(ui_state) else {
-        ui.centered_and_justified(|ui| {
-            ui.label(theme::text_regular(
-                "Select a clip in the timeline or double-click inside a track to create an empty MIDI clip.",
-                13.0,
-                theme::TEXT_MUTED,
-            ));
-        });
+        if ui_state.project.tracks.is_empty() && ui_state.workspace == WorkspaceTab::Arrange
+            && ui.available_width() > 360.0 && ui.available_height() > 96.0
+        {
+            ui.add_space((ui.available_height() - 80.0) * 0.5);
+            ui.vertical_centered(|ui| {
+                ui.label(theme::text_semibold("Start with a sound", 15.0, colors().text));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let gap = 8.0;
+                    let width = 132.0;
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.add_space(((ui.available_width() - 2.0 * width - gap) * 0.5).max(0.0));
+                    let browse = format!("{}  Browse sounds", phosphor::regular::PIANO_KEYS);
+                    if ui.add_sized([width, 30.0], egui::Button::new(browse)).clicked() {
+                        super::library::set_expanded(ui.ctx(), true);
+                    }
+                    let import = format!("{}  Import audio", phosphor::regular::FOLDER_OPEN);
+                    if ui.add_sized([width, 30.0], egui::Button::new(import)).clicked() {
+                        actions.push(UiAction::ImportAudio);
+                    }
+                });
+            });
+        } else {
+            ui.centered_and_justified(|ui| {
+                ui.label(theme::text_regular("Select a clip to edit it here.", 13.0, colors().muted));
+            });
+        }
         return;
     };
 
@@ -263,42 +278,29 @@ fn show_midi_clip_editor(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
         ui.spacing_mut().slider_width = 56.0;
-        ui.label(theme::text_bold(&clip_name, 12.5, theme::TEXT_PRIMARY));
+        ui.label(theme::text_bold(&clip_name, 12.5, colors().text));
         super::hairline_sep(ui);
 
-        if theme::active_pill_button(
-            ui,
-            &format!("{} Pointer", phosphor::regular::CURSOR),
-            ui_state.piano_tool == PianoTool::Pointer,
-            26.0,
-        )
-        .on_hover_text("Select or move notes · Double-click an empty grid cell to add a note")
-        .clicked()
-        {
-            ui_state.piano_tool = PianoTool::Pointer;
-        }
-        if theme::active_pill_button(
-            ui,
-            &format!("{} Pencil", phosphor::regular::PENCIL_SIMPLE),
-            ui_state.piano_tool == PianoTool::Pencil,
-            26.0,
-        )
-        .clicked()
-        {
-            ui_state.piano_tool = PianoTool::Pencil;
-        }
-        if theme::active_pill_button(
-            ui,
-            &format!("{} Eraser", phosphor::regular::TRASH),
-            ui_state.piano_tool == PianoTool::Eraser,
-            26.0,
-        )
-        .clicked()
-        {
-            ui_state.piano_tool = PianoTool::Eraser;
+        for (tool, glyph, label, hint) in [
+            (PianoTool::Pointer, phosphor::regular::CURSOR, "Pointer", "Select or move notes · Double-click an empty grid cell to add a note"),
+            (PianoTool::Pencil, phosphor::regular::PENCIL_SIMPLE, "Pencil", "Draw notes"),
+            (PianoTool::Eraser, phosphor::regular::TRASH, "Eraser", "Erase notes"),
+        ] {
+            let active = ui_state.piano_tool == tool;
+            let text = if ui.max_rect().width() < 620.0 {
+                glyph.to_owned()
+            } else {
+                format!("{glyph}  {label}")
+            };
+            let button = egui::Button::new(theme::text_semibold(text, 11.5,
+                if active { colors().accent } else { colors().secondary }))
+                .frame(false).min_size(egui::vec2(26.0, 26.0));
+            let button = if active { button.fill(colors().soft) } else { button };
+            if ui.add(button).on_hover_text(hint).clicked() {
+                ui_state.piano_tool = tool;
+            }
         }
 
-        // Roll mode + String Roll focus (placed early so it stays unclipped for midi_focus.rs)
         if has_string_layout {
             super::hairline_sep(ui);
             if theme::active_pill_button(
@@ -435,7 +437,7 @@ fn show_note_velocity(
     };
     let selected = ui_state.selected_note_indices.iter().find_map(|&index| notes.get(index));
     let Some(note) = selected else {
-        ui.label(theme::text_regular("New Vel", 11.5, theme::TEXT_MUTED));
+        ui.label(theme::text_regular("Velocity", 11.5, colors().muted));
         ui.add(egui::Slider::new(&mut ui_state.default_note_velocity, (1.0 / 127.0)..=1.0)
             .max_decimals(2))
             .on_hover_text("Velocity for new notes drawn in the roll");
@@ -443,7 +445,7 @@ fn show_note_velocity(
     };
     let id = ui.make_persistent_id(("edit_note_velocity", clip.id));
     let mut velocity = (note.velocity * 127.0).round() as u8;
-    ui.label(theme::text_regular("Selected Vel", 11.5, theme::TEXT_MUTED));
+    ui.label(theme::text_regular("Selected Vel", 11.5, colors().muted));
     let response = ui.add_enabled(
         !clip.locked,
         egui::DragValue::new(&mut velocity)
@@ -474,18 +476,18 @@ fn show_note_velocity(
 fn note_velocity_colors(velocity: f32, selected: bool) -> (Color32, Stroke, Color32) {
     let velocity = velocity.clamp(0.0, 1.0);
     let fill: Color32 = egui::lerp(
-        egui::Rgba::from(theme::ACCENT_BLUE_TINT)
-            ..=egui::Rgba::from(Color32::from_rgb(16, 106, 202)),
+        egui::Rgba::from(colors().tint)
+            ..=egui::Rgba::from(colors().accent),
         velocity,
     ).into();
     let outline = if selected {
-        Stroke::new(1.6_f32, Color32::from_rgb(13, 55, 105))
+        Stroke::new(1.6_f32, colors().playhead)
     } else {
         Stroke::new(0.8_f32, fill.gamma_multiply(0.88))
     };
     let linear = egui::Rgba::from(fill);
     let luminance = linear.r() * 0.2126 + linear.g() * 0.7152 + linear.b() * 0.0722;
-    let text = if luminance < 0.19 { Color32::WHITE } else { theme::TEXT_PRIMARY };
+    let text = if luminance < 0.19 { Color32::WHITE } else { Color32::from_rgb(20, 22, 41) };
     (fill, outline, text)
 }
 
@@ -577,8 +579,27 @@ fn draw_piano_roll_canvas(
     let focus_range = ui_state.active_string_midi_range().filter(|(t, ..)| *t == track_id);
     let max_roll_h = roll_viewport.intersect(ui.clip_rect()).height().max(0.0);
 
-    egui::ScrollArea::both()
-        .id_salt(("piano_roll_scroll", ui_state.selected_clip))
+    let salt = ("piano_roll_scroll", ui_state.selected_clip);
+    let scroll_id = ui.make_persistent_id(egui::Id::new(salt));
+    let mut scroll = egui::ScrollArea::both().id_salt(salt);
+    // Only adjust a previously unopened roll. Keep the user's scroll even after edits.
+    if egui::scroll_area::State::load(ui.ctx(), scroll_id).is_none() {
+        let visible_height = (max_roll_h - ruler_h - ui.spacing().scroll.bar_width).max(row_h);
+        let mut pitches = notes.iter()
+            .filter(|n| n.start_beat < clip_len && n.start_beat + n.length_beats > 0.0
+                && (low..=high).contains(&n.pitch))
+            .map(|n| n.pitch)
+            .collect::<Vec<_>>();
+        if let Some(&highest) = pitches.iter().max()
+            && (f32::from(high - highest) + 1.0) * row_h > visible_height
+        {
+            let mid = pitches.len() / 2;
+            let pitch = *pitches.select_nth_unstable(mid).1;
+            let center = (f32::from(high - pitch) + 0.5) * row_h;
+            scroll = scroll.vertical_scroll_offset((center - visible_height * 0.5).max(0.0));
+        }
+    }
+    scroll
         .max_height(max_roll_h)
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
@@ -632,7 +653,7 @@ fn draw_piano_roll_canvas(
             }
 
             let p = ui.painter_at(visible_notes);
-            p.rect_filled(canvas_rect, 6.0, theme::SURFACE_WHITE);
+            p.rect_filled(canvas_rect, 0.0, colors().canvas);
 
             // Pitch rows + keyboard column
             for r in 0..num_rows {
@@ -647,16 +668,18 @@ fn draw_piano_roll_canvas(
                     .map(|(_, _, lo, hi)| (lo..=hi).contains(&pitch))
                     .unwrap_or(true);
                 let bg = if !in_focus {
-                    Color32::from_rgb(241, 244, 248)
+                    colors().raised
                 } else if is_black {
-                    theme::SURFACE_SUBTLE
+                    if theme::is_light() { colors().side } else { colors().canvas }
+                } else if theme::is_light() {
+                    colors().panel
                 } else {
-                    theme::SURFACE_WHITE
+                    colors().side
                 };
                 p.rect_filled(row_rect, 0.0, bg);
                 p.line_segment(
                     [row_rect.left_bottom(), row_rect.right_bottom()],
-                    Stroke::new(0.5_f32, theme::BORDER_SUBTLE),
+                    Stroke::new(0.5_f32, colors().line),
                 );
 
                 // Piano key on left
@@ -673,17 +696,17 @@ fn draw_piano_roll_canvas(
                         .values()
                         .any(|(t, n)| *t == track_id && *n == pitch);
                 let key_fill = if is_held {
-                    ACCENT_BLUE
+                    colors().accent
                 } else if is_black {
-                    theme::NAVY_DARK
+                    colors().navy
                 } else {
-                    theme::SURFACE_WHITE
+                    colors().panel
                 };
                 p.rect_filled(key_rect, 0.0, key_fill);
                 p.rect_stroke(
                     key_rect,
                     0.0,
-                    Stroke::new(0.5_f32, theme::BORDER_STRONG),
+                    Stroke::new(0.5_f32, colors().edge),
                     StrokeKind::Inside,
                 );
                 if pitch.is_multiple_of(12) || row_h >= 14.0 {
@@ -692,10 +715,12 @@ fn draw_piano_roll_canvas(
                         Align2::LEFT_CENTER,
                         note_name(pitch),
                         theme::font_mono(9.0),
-                        if is_held || is_black {
+                        if is_held {
+                            colors().on_accent
+                        } else if is_black {
                             Color32::WHITE
                         } else {
-                            theme::TEXT_SECONDARY
+                            colors().secondary
                         },
                     );
                 }
@@ -713,11 +738,11 @@ fn draw_piano_roll_canvas(
                 let is_bar = ((beat / bpb) - (beat / bpb).round()).abs() * bpb < 1e-3;
                 let is_beat = ((beat / beat_unit) - (beat / beat_unit).round()).abs() * beat_unit < 1e-3;
                 let col = if is_bar {
-                    theme::BORDER_STRONG
+                    colors().edge
                 } else if is_beat {
-                    theme::BORDER_SUBTLE
+                    colors().line
                 } else {
-                    Color32::from_rgb(241, 245, 249)
+                    colors().raised
                 };
                 p.line_segment(
                     [Pos2::new(x, canvas_rect.top()), Pos2::new(x, canvas_rect.bottom())],
@@ -757,10 +782,10 @@ fn draw_piano_roll_canvas(
             }
 
             let ruler_painter = ui.painter_at(ruler_rect);
-            ruler_painter.rect_filled(ruler_rect, 0.0, theme::SURFACE_MUTED);
+            ruler_painter.rect_filled(ruler_rect, 0.0, colors().raised);
             ruler_painter.line_segment(
                 [ruler_rect.left_bottom(), ruler_rect.right_bottom()],
-                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
             );
             let first_bar = ((f64::from((ui.clip_rect().left() - grid_left) / ppb).max(0.0)) / bpb)
                 .floor() as usize;
@@ -770,14 +795,14 @@ fn draw_piano_roll_canvas(
                 let x = grid_left + (bar as f64 * bpb) as f32 * ppb;
                 ruler_painter.line_segment(
                     [Pos2::new(x, ruler_rect.top() + 13.0), Pos2::new(x, ruler_rect.bottom())],
-                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
+                    Stroke::new(1.0_f32, colors().edge),
                 );
                 ruler_painter.text(
                     Pos2::new(x + 4.0, ruler_rect.top() + 3.0),
                     Align2::LEFT_TOP,
                     (bar + 1).to_string(),
                     theme::font_mono(9.5),
-                    theme::TEXT_SECONDARY,
+                    colors().secondary,
                 );
             }
 
@@ -786,11 +811,11 @@ fn draw_piano_roll_canvas(
                 let px = grid_left + rel_play as f32 * ppb;
                 p.line_segment(
                     [Pos2::new(px, canvas_rect.top()), Pos2::new(px, canvas_rect.bottom())],
-                    Stroke::new(1.5_f32, theme::PLAYHEAD_RED),
+                    Stroke::new(1.5_f32, colors().playhead),
                 );
                 ruler_painter.line_segment(
                     [Pos2::new(px, ruler_rect.top() + 11.0), Pos2::new(px, ruler_rect.bottom())],
-                    Stroke::new(1.5_f32, theme::PLAYHEAD_RED),
+                    Stroke::new(1.5_f32, colors().playhead),
                 );
                 ruler_painter.add(egui::Shape::convex_polygon(
                     vec![
@@ -798,7 +823,7 @@ fn draw_piano_roll_canvas(
                         Pos2::new(px + 5.0, ruler_rect.top() + 4.0),
                         Pos2::new(px, ruler_rect.top() + 12.0),
                     ],
-                    theme::PLAYHEAD_RED,
+                    colors().playhead,
                     Stroke::NONE,
                 ));
             }
@@ -1097,11 +1122,11 @@ fn draw_piano_roll_canvas(
                         );
                     }
                     let sel_rect = Rect::from_two_pos(mq.origin, mq.current);
-                    p.rect_filled(sel_rect, 2.0, ACCENT_BLUE.gamma_multiply(0.16));
+                    p.rect_filled(sel_rect, 2.0, colors().accent.gamma_multiply(0.16));
                     p.rect_stroke(
                         sel_rect,
                         2.0,
-                        Stroke::new(1.2_f32, ACCENT_BLUE),
+                        Stroke::new(1.2_f32, colors().accent),
                         StrokeKind::Inside,
                     );
                     ui_state.selected_note_indices = mq.base_selection.clone();
@@ -1296,7 +1321,7 @@ fn draw_string_roll_canvas(
                 Sense::click(),
             );
             let p = ui.painter_at(canvas_rect);
-            p.rect_filled(canvas_rect, 6.0, theme::SURFACE_WHITE);
+            p.rect_filled(canvas_rect, 0.0, colors().canvas);
 
             for display_row in 0..num_strings {
                 let phys_idx = num_strings - 1 - display_row;
@@ -1311,9 +1336,9 @@ fn draw_string_roll_canvas(
                     row_rect,
                     0.0,
                     if is_focused {
-                        theme::ACCENT_BLUE_SOFT
+                        colors().soft
                     } else {
-                        theme::SURFACE_WHITE
+                        colors().panel
                     },
                 );
                 // String wire line
@@ -1322,7 +1347,7 @@ fn draw_string_roll_canvas(
                         Pos2::new(row_rect.left(), row_rect.center().y),
                         Pos2::new(row_rect.right(), row_rect.center().y),
                     ],
-                    Stroke::new(1.0 + phys_idx as f32 * 0.25, theme::BORDER_STRONG),
+                    Stroke::new(1.0 + phys_idx as f32 * 0.25, colors().edge),
                 );
 
                 // Left string header
@@ -1334,15 +1359,15 @@ fn draw_string_roll_canvas(
                     hdr_rect,
                     0.0,
                     if is_focused {
-                        theme::ACCENT_BLUE_TINT
+                        colors().tint
                     } else {
-                        theme::SURFACE_SUBTLE
+                        colors().side
                     },
                 );
                 p.rect_stroke(
                     hdr_rect,
                     0.0,
-                    Stroke::new(0.8_f32, theme::BORDER_SUBTLE),
+                    Stroke::new(0.8_f32, colors().line),
                     StrokeKind::Inside,
                 );
                 p.text(
@@ -1350,7 +1375,7 @@ fn draw_string_roll_canvas(
                     Align2::LEFT_CENTER,
                     format!("S{} · {}", display_row + 1, note_name(open_pitch)),
                     theme::font_semibold(11.0),
-                    theme::TEXT_PRIMARY,
+                    colors().text,
                 );
             }
 
@@ -1473,11 +1498,11 @@ fn show_audio_clip_editor(
     let peaks = widgets::clip_waveform_peaks(&clip, ui_state.project.bpm, duration);
 
     ui.horizontal_wrapped(|ui| {
-        ui.label(theme::text_bold(&clip.name, 13.0, theme::TEXT_PRIMARY));
+        ui.label(theme::text_bold(&clip.name, 13.0, colors().text));
         ui.label(theme::text_mono(
             format!("• Duration {:.2}s  • Length {:.1} beats", duration, clip.length_beats),
             11.5,
-            theme::TEXT_MUTED,
+            colors().muted,
         ));
     });
     ui.horizontal_wrapped(|ui| {
@@ -1513,21 +1538,21 @@ fn show_audio_clip_editor(
     let mut changed = false;
 
     ui.horizontal(|ui| {
-        ui.label(theme::text_regular("Start (beats):", 11.5, theme::TEXT_SECONDARY));
+        ui.label(theme::text_regular("Start (beats):", 11.5, colors().secondary));
         if ui
             .add_enabled(!clip.locked, audio_clip_beat_field(&mut start_beat, 0.0))
             .changed()
         {
             changed = true;
         }
-        ui.label(theme::text_regular("Length:", 11.5, theme::TEXT_SECONDARY));
+        ui.label(theme::text_regular("Length:", 11.5, colors().secondary));
         if ui
             .add_enabled(!clip.locked, audio_clip_beat_field(&mut length_beats, 0.25))
             .changed()
         {
             changed = true;
         }
-        ui.label(theme::text_regular("Offset:", 11.5, theme::TEXT_SECONDARY));
+        ui.label(theme::text_regular("Offset:", 11.5, colors().secondary));
         if ui
             .add_enabled(!clip.locked, audio_clip_beat_field(&mut offset_beats, 0.0))
             .changed()
@@ -1555,18 +1580,18 @@ fn show_audio_clip_editor(
         Sense::hover(),
     );
     ui.painter()
-        .rect_filled(wave_rect, 8.0, theme::SURFACE_SUBTLE);
+        .rect_filled(wave_rect, 8.0, colors().side);
     ui.painter().rect_stroke(
         wave_rect,
         8.0,
-        Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+        Stroke::new(1.0_f32, colors().line),
         StrokeKind::Inside,
     );
     widgets::draw_waveform_peaks_preview(
         ui.painter(),
         wave_rect.shrink(8.0),
         peaks,
-        ACCENT_CYAN,
+        colors().cyan,
     );
 }
 
@@ -1685,11 +1710,11 @@ fn show_idea_clip_editor(
         ui.label(theme::text_bold(
             format!("{} Idea Clip: {}", phosphor::regular::SPARKLE, clip.name),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         super::hairline_sep(ui);
 
-        ui.label(theme::text_regular("Role:", 11.5, theme::TEXT_MUTED));
+        ui.label(theme::text_regular("Role:", 11.5, colors().muted));
         let mut selected_role = role.clone();
         ui.add_enabled_ui(!settings.locked && !busy_audio, |ui| {
             egui::ComboBox::from_id_salt(("idea_role_cb", clip.id))
@@ -1847,7 +1872,7 @@ fn show_idea_clip_editor(
 
         super::hairline_sep(ui);
         ui.add_enabled_ui(!was_locked && !busy_audio, |ui| {
-            ui.label(theme::text_regular("Strength:", 11.5, theme::TEXT_MUTED));
+            ui.label(theme::text_regular("Strength:", 11.5, colors().muted));
             for (st, lbl) in [
                 (InterpretationStrength::Exact, "Exact"),
                 (InterpretationStrength::Balanced, "Balanced"),
@@ -1921,7 +1946,7 @@ fn show_idea_clip_editor(
             }
 
             super::hairline_sep(ui);
-            ui.label(theme::text_regular("Section:", 11.5, theme::TEXT_MUTED));
+            ui.label(theme::text_regular("Section:", 11.5, colors().muted));
             let sec_label = settings
                 .section
                 .and_then(|sid| ui_state.project.sections.iter().find(|s| s.id == sid))
@@ -1967,9 +1992,9 @@ fn show_idea_clip_editor(
     if let Some((count, phrase_count, raw_count, conf, warnings)) = cached_summary {
         ui.horizontal_wrapped(|ui| {
             let summary_color = if !has_cached || cached_fresh {
-                ACCENT_BLUE
+                colors().accent
             } else {
-                ACCENT_AMBER
+                colors().amber
             };
             ui.label(theme::text_semibold(
                 format!(
@@ -1983,7 +2008,7 @@ fn show_idea_clip_editor(
                 ui.label(theme::text_regular(
                     format!("• Note: {w}"),
                     11.5,
-                    ACCENT_AMBER,
+                    colors().amber,
                 ));
             }
         });
@@ -1992,14 +2017,14 @@ fn show_idea_clip_editor(
             ui.label(theme::text_regular(
                 "Stale analysis: clip, tempo, or role changed since detection. Click 'Analyze Idea' to refresh before editing notes or locks.",
                 11.5,
-                ACCENT_AMBER,
+                colors().amber,
             ));
         }
     } else {
         ui.label(theme::text_regular(
             "Click 'Analyze Idea' to detect pitch and rhythm from this audio recording.",
             12.0,
-            theme::TEXT_MUTED,
+            colors().muted,
         ));
     }
 
@@ -2009,8 +2034,8 @@ fn show_idea_clip_editor(
         ui.add_space(4.0);
         let avail_w = ui.available_width().max(200.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 38.0), Sense::hover());
-        ui.painter().rect_filled(rect, 8.0, theme::SURFACE_SUBTLE);
-        widgets::draw_waveform_peaks_preview(ui.painter(), rect.shrink(6.0), peaks, ACCENT_BLUE);
+        ui.painter().rect_filled(rect, 8.0, colors().side);
+        widgets::draw_waveform_peaks_preview(ui.painter(), rect.shrink(6.0), peaks, colors().accent);
     }
 
     if has_cached {
@@ -2068,7 +2093,7 @@ fn show_idea_analysis_editor(
                     ui.label(theme::text_semibold(
                         "Phrase Locks:",
                         11.5,
-                        theme::TEXT_MUTED,
+                        colors().muted,
                     ));
                     for (idx, phrase) in analysis.phrases.iter().enumerate() {
                         let was_locked = idea_snapshot.settings.locked_phrases.contains(phrase);
@@ -2099,7 +2124,7 @@ fn show_idea_analysis_editor(
                 ui.label(theme::text_regular(
                     "No interpreted notes detected for this take.",
                     11.5,
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 ));
             } else {
                 show_idea_notes_grid(
@@ -2170,7 +2195,7 @@ fn show_idea_notes_grid(
         .striped(true)
         .show(ui, |ui| {
             for heading in ["#", "Play", "Pitch", "Detected", "Start", "Length", "Vel", "Lock"] {
-                ui.label(theme::text_semibold(heading, 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_semibold(heading, 11.0, colors().muted));
             }
             ui.end_row();
 
@@ -2182,14 +2207,14 @@ fn show_idea_notes_grid(
                 let mut note_edited = false;
                 let mut drag_started_or_keyboard = false;
 
-                ui.label(theme::text_regular(format!("{}", idx + 1), 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(format!("{}", idx + 1), 11.0, colors().muted));
 
                 // Hold-to-audition button
                 let play_label = format!("▶ {}", note_name(note.pitch));
                 let play_resp = ui
                     .add_enabled(
                         audition_track.is_some(),
-                        egui::Button::new(theme::text_regular(play_label, 11.0, theme::TEXT_PRIMARY))
+                        egui::Button::new(theme::text_regular(play_label, 11.0, colors().text))
                             .sense(Sense::click_and_drag())
                             .min_size(Vec2::new(58.0, 22.0)),
                     )
@@ -2235,7 +2260,7 @@ fn show_idea_notes_grid(
                         .get(idx)
                         .map(|o| format!("{:.1} Hz · {:.0}%", o.frequency_hz, o.confidence * 100.0))
                         .unwrap_or_else(|| "—".to_string());
-                    ui.label(theme::text_regular(obs_text, 11.0, theme::TEXT_MUTED));
+                    ui.label(theme::text_regular(obs_text, 11.0, colors().muted));
 
                     let max_start = (max_len - draft.length_beats).max(0.0);
                     let start_resp = ui.add(
@@ -2338,27 +2363,27 @@ fn show_idea_raw_evidence(
         .striped(true)
         .show(ui, |ui| {
             for heading in ["#", "Pitch", "Hz / Periodicity", "Start", "Length", "Vel"] {
-                ui.label(theme::text_semibold(heading, 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_semibold(heading, 11.0, colors().muted));
             }
             ui.end_row();
             for (idx, note) in raw_notes.iter().enumerate() {
-                ui.label(theme::text_regular(format!("{}", idx + 1), 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(format!("{}", idx + 1), 11.0, colors().muted));
                 ui.label(theme::text_regular(
                     format!("{} ({})", note_name(note.pitch), note.pitch),
                     11.0,
-                    theme::TEXT_PRIMARY,
+                    colors().text,
                 ));
                 let obs_text = observations
                     .get(idx)
                     .map(|o| format!("{:.1} Hz · {:.0}%", o.frequency_hz, o.confidence * 100.0))
                     .unwrap_or_else(|| "—".to_string());
-                ui.label(theme::text_regular(obs_text, 11.0, theme::TEXT_MUTED));
-                ui.label(theme::text_regular(format!("{:.2} b", note.start_beat), 11.0, theme::TEXT_MUTED));
-                ui.label(theme::text_regular(format!("{:.2} b", note.length_beats), 11.0, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(obs_text, 11.0, colors().muted));
+                ui.label(theme::text_regular(format!("{:.2} b", note.start_beat), 11.0, colors().muted));
+                ui.label(theme::text_regular(format!("{:.2} b", note.length_beats), 11.0, colors().muted));
                 ui.label(theme::text_regular(
                     format!("{:.0}%", note.velocity * 100.0),
                     11.0,
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 ));
                 ui.end_row();
             }
@@ -2377,7 +2402,7 @@ fn show_instrument_tab(
 ) {
     let Some(track_id) = ui_state.selected_track else {
         ui.centered_and_justified(|ui| {
-            ui.label(theme::text_regular("Select a MIDI track to edit its instrument.", 13.0, theme::TEXT_MUTED));
+            ui.label(theme::text_regular("Select a MIDI track to edit its instrument.", 13.0, colors().muted));
         });
         return;
     };
@@ -2389,7 +2414,7 @@ fn show_instrument_tab(
             ui.label(theme::text_regular(
                 format!("Track '{}' is {:?}. Select a MIDI track to edit its instrument.", track.name, track.kind),
                 12.5,
-                theme::TEXT_MUTED,
+                colors().muted,
             ));
         });
         return;
@@ -2405,7 +2430,7 @@ fn show_instrument_tab(
                         pad_meta.input_note
                     ),
                     12.0,
-                    ACCENT_BLUE,
+                    colors().accent,
                 ));
                 if theme::outline_button(ui, "Select Parent Drum Rack", 24.0).clicked() {
                     ui_state.select_track(pad_meta.source_track);
@@ -2435,7 +2460,7 @@ fn show_instrument_tab(
                     ui.label(theme::text_bold(
                         format!("MIDI track '{}' has no instrument loaded.", track.name),
                         13.0,
-                        theme::TEXT_PRIMARY,
+                        colors().text,
                     ));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -2470,7 +2495,7 @@ fn show_synth_editor(
         ui.label(theme::text_bold(
             format!("{} Noctave Synth — {}", phosphor::regular::PIANO_KEYS, track.name),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         super::hairline_sep(ui);
 
@@ -2506,14 +2531,14 @@ fn show_synth_editor(
             // Column 1: OSC 1 & OSC 2
         0 => {
             theme::inner_card_frame().show(ui, |ui| {
-                ui.label(theme::text_bold("OSCILLATORS", 11.5, ACCENT_BLUE));
+                ui.label(theme::text_bold("OSCILLATORS", 11.5, colors().accent));
                 ui.add_space(4.0);
                 for (lbl, osc, salt) in [
                     ("OSC 1", &mut settings.osc1, "o1"),
                     ("OSC 2", &mut settings.osc2, "o2"),
                 ] {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(theme::text_semibold(lbl, 11.5, theme::TEXT_PRIMARY));
+                        ui.label(theme::text_semibold(lbl, 11.5, colors().text));
                         egui::ComboBox::from_id_salt(("synth_wf", track.id, salt))
                             .width(86.0)
                             .selected_text(osc.waveform.name())
@@ -2559,7 +2584,7 @@ fn show_synth_editor(
             // Column 2: FILTER & AMP ENV
         1 => {
             theme::inner_card_frame().show(ui, |ui| {
-                ui.label(theme::text_bold("FILTER & ENVELOPE", 11.5, ACCENT_PURPLE));
+                ui.label(theme::text_bold("FILTER & ENVELOPE", 11.5, colors().purple));
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     changed |= widgets::knob_log_hz(
@@ -2655,7 +2680,7 @@ fn show_synth_editor(
             // Column 3: OUTPUT & SUB
         2 => {
             theme::inner_card_frame().show(ui, |ui| {
-                ui.label(theme::text_bold("SUB & OUTPUT", 11.5, ACCENT_GREEN));
+                ui.label(theme::text_bold("SUB & OUTPUT", 11.5, colors().green));
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     changed |= widgets::knob_f32(
@@ -2740,7 +2765,7 @@ fn show_drums_editor(
         ui.label(theme::text_bold(
             format!("{} Noctave Drums — {}", phosphor::regular::METRONOME, track.name),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         super::hairline_sep(ui);
 
@@ -2777,7 +2802,7 @@ fn show_drums_editor(
         // Left: 12-Piece Pad Bank
         0 => {
         theme::inner_card_frame().show(ui, |ui| {
-            ui.label(theme::text_bold("KIT PADS (Click to audition)", 11.5, ACCENT_AMBER));
+            ui.label(theme::text_bold("KIT PADS (Click to audition)", 11.5, colors().amber));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                     for (idx, piece) in DrumPiece::ALL.iter().enumerate() {
@@ -2802,7 +2827,7 @@ fn show_drums_editor(
             ui.label(theme::text_bold(
                 format!("{} — PAD & ROOM DETAILS", piece_def.name()),
                 11.5,
-                ACCENT_BLUE,
+                colors().accent,
             ));
             ui.add_space(4.0);
             let p = &mut settings.pieces[sel_idx];
@@ -2959,7 +2984,7 @@ fn show_vst_instrument_editor(
         && ui_state.frozen_clips_for_track(track).is_some_and(|clips| !clips.is_empty());
     if frozen {
         ui.horizontal_wrapped(|ui| {
-            ui.label(theme::text_bold(format!("{plugin_name} · Frozen"), 13.0, theme::TEXT_PRIMARY));
+            ui.label(theme::text_bold(format!("{plugin_name} · Frozen"), 13.0, colors().text));
             if theme::primary_button(ui, "Unfreeze Track", 28.0).clicked() {
                 actions.push(UiAction::UnfreezeTrack { track: track.id });
             }
@@ -2972,7 +2997,7 @@ fn show_vst_instrument_editor(
         ui.label(theme::text_bold(
             format!("{} {} — {}", phosphor::regular::SLIDERS, plugin_name, track.name),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         super::hairline_sep(ui);
 
@@ -3075,7 +3100,7 @@ fn show_vst_instrument_editor(
                 "No parameters match your search filter."
             },
             12.0,
-            theme::TEXT_MUTED,
+            colors().muted,
         ));
     } else {
         let gap = 8.0;
@@ -3146,7 +3171,7 @@ fn show_external_drum_rack(
             ui.label(theme::text_bold(
                 "MT Power Drum Rack Routing",
                 12.0,
-                ACCENT_AMBER,
+                colors().amber,
             ));
             if track.external_drum_rack.is_none() {
                 if audio.external_drum_pending {
@@ -3320,7 +3345,7 @@ fn show_effect_tab(
     // Signal Chain Header Bar (Image 5 layout: SIGNAL CHAIN + channel selector + Add + Guitar tone + flow)
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(theme::text_semibold("SIGNAL CHAIN", 10.5, theme::TEXT_FAINT));
+        ui.label(theme::text_semibold("SIGNAL CHAIN", 10.5, colors().faint));
 
         let track_choices: Vec<(Uuid, String)> = ui_state
             .project
@@ -3395,7 +3420,7 @@ fn show_effect_tab(
         let guitar_pop = ui.make_persistent_id(("dock_guitar_tone_menu", node));
         egui::Popup::menu(&guitar_resp).id(guitar_pop).show(|ui| {
             ui.set_min_width(300.0);
-            ui.label(theme::text_semibold("Guitar Tone Chains", 10.5, theme::TEXT_MUTED));
+            ui.label(theme::text_semibold("Guitar Tone Chains", 10.5, colors().muted));
             if let Some(track) = audio_track {
                 if ui.button("Use Metalcore DI (Focus + Amp & Cab)")
                     .on_hover_text("Replace this audio track’s effects with the factory tone")
@@ -3503,7 +3528,7 @@ fn show_effect_tab(
                 ui.label(theme::text_regular(
                     "Instrument  ->  Effects  ->  Fader  ->  Output",
                     11.0,
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 ));
             });
         }
@@ -3555,16 +3580,16 @@ fn show_effect_tab(
                     let mut eff_changed = false;
 
                     let card = egui::Frame::NONE
-                        .fill(egui::lerp(egui::Rgba::from(theme::SURFACE_WHITE)..=egui::Rgba::from(theme::ACCENT_BLUE_SOFT), lift).into())
+                        .fill(egui::lerp(egui::Rgba::from(colors().panel)..=egui::Rgba::from(colors().soft), lift).into())
                         .stroke(Stroke::new(
                             if is_selected { 1.5_f32 } else { 1.0_f32 },
                             if is_selected {
-                                ACCENT_BLUE
+                                colors().accent
                             } else {
-                                theme::BORDER_SUBTLE
+                                colors().line
                             },
                         ))
-                        .corner_radius(egui::CornerRadius::same(10))
+                        .corner_radius(egui::CornerRadius::same(5))
                         .inner_margin(Margin::same(12))
                         .show(ui, |ui| {
                             ui.with_layout(egui::Layout::top_down(Align::Min), |ui| {
@@ -3582,7 +3607,7 @@ fn show_effect_tab(
                                     ui.label(theme::text_mono(
                                         format!("{:02}", card_idx + 1),
                                         11.0,
-                                        theme::TEXT_FAINT,
+                                        colors().faint,
                                     ));
                                     let ll_track_id = match node {
                                         MixerNode::Track(id) | MixerNode::Bus(id) => Some(id),
@@ -3603,14 +3628,14 @@ fn show_effect_tab(
                                         .on_hover_text(format!("{name} · Drag the title to reorder"))
                                         .on_hover_cursor(egui::CursorIcon::Grab);
                                     if title_resp.hovered() || lifted {
-                                        ui.painter().rect_filled(title_rect, 5.0, theme::ACCENT_BLUE_SOFT);
+                                        ui.painter().rect_filled(title_rect, 5.0, colors().soft);
                                     }
                                     ui.painter().with_clip_rect(title_rect.shrink2(Vec2::new(3.0, 0.0))).text(
                                         Pos2::new(title_rect.left() + 5.0, title_rect.center().y),
                                         Align2::LEFT_CENTER,
                                         format!("{} {name}", phosphor::regular::DOTS_SIX_VERTICAL),
                                         theme::font_bold(13.0),
-                                        if effect.enabled { theme::TEXT_PRIMARY } else { theme::TEXT_MUTED },
+                                        if effect.enabled { colors().text } else { colors().muted },
                                     );
                                     let started = title_resp.drag_started_by(egui::PointerButton::Primary);
                                     if title_resp.clicked() || started {
@@ -3626,7 +3651,7 @@ fn show_effect_tab(
                                         ui.label(theme::text_semibold(
                                             "LL BYPASS",
                                             9.5,
-                                            ACCENT_AMBER,
+                                            colors().amber,
                                         ))
                                         .on_hover_text(
                                             "Temporarily bypassed during auto low-latency recording",
@@ -3639,7 +3664,7 @@ fn show_effect_tab(
                                                 egui::Button::new(theme::text_bold(
                                                     "...",
                                                     12.5,
-                                                    theme::TEXT_SECONDARY,
+                                                    colors().secondary,
                                                 ))
                                                 .frame(false),
                                             )
@@ -3664,7 +3689,7 @@ fn show_effect_tab(
                                                 ui.label(theme::text_semibold(
                                                     "Presets",
                                                     10.5,
-                                                    theme::TEXT_MUTED,
+                                                    colors().muted,
                                                 ));
                                                 for pr in &presets {
                                                     if ui.button(pr.name).clicked() {
@@ -3787,14 +3812,14 @@ fn show_effect_tab(
                                                     Align2::CENTER_CENTER,
                                                     super::effect_icon(EffectKind::Vst3),
                                                     theme::font_regular(22.0),
-                                                    ACCENT_BLUE,
+                                                    colors().accent,
                                                 );
                                                 p.text(
                                                     Pos2::new(rect.center().x, rect.center().y + 14.0),
                                                     Align2::CENTER_CENTER,
                                                     "VST3 Effect Plug-in",
                                                     theme::font_regular(11.0),
-                                                    theme::TEXT_MUTED,
+                                                    colors().muted,
                                                 );
                                             });
                                             ui.add_space(10.0);
@@ -3848,7 +3873,7 @@ fn show_effect_tab(
                                         ui.label(theme::text_semibold(
                                             "Sidechain:",
                                             10.0,
-                                            theme::TEXT_MUTED,
+                                            colors().muted,
                                         ));
                                         egui::ComboBox::from_id_salt(("fx_sc_src", eff_id))
                                             .width(142.0)
@@ -3966,11 +3991,11 @@ fn show_effect_tab(
                     ui.allocate_exact_size(Vec2::new(146.0, 216.0), Sense::click());
                 ui.painter().rect_filled(
                     drop_rect,
-                    egui::CornerRadius::same(10),
+                    egui::CornerRadius::same(5),
                     if drop_resp.hovered() {
-                        theme::ACCENT_BLUE_SOFT
+                        colors().soft
                     } else {
-                        theme::SURFACE_SUBTLE
+                        colors().side
                     },
                 );
                 theme::dashed_rect_stroke(
@@ -3978,9 +4003,9 @@ fn show_effect_tab(
                     drop_rect.shrink(0.5),
                     10.0,
                     if drop_resp.hovered() {
-                        ACCENT_BLUE
+                        colors().accent
                     } else {
-                        theme::BORDER_STRONG
+                        colors().edge
                     },
                     1.2,
                 );
@@ -3990,9 +4015,9 @@ fn show_effect_tab(
                     "+",
                     theme::font_bold(22.0),
                     if drop_resp.hovered() {
-                        ACCENT_BLUE
+                        colors().accent
                     } else {
-                        theme::TEXT_MUTED
+                        colors().muted
                     },
                 );
                 ui.painter().text(
@@ -4001,9 +4026,9 @@ fn show_effect_tab(
                     "Add Effect",
                     theme::font_semibold(12.0),
                     if drop_resp.hovered() {
-                        ACCENT_BLUE
+                        colors().accent
                     } else {
-                        theme::TEXT_SECONDARY
+                        colors().secondary
                     },
                 );
                 let drop_pop = ui.make_persistent_id(("dock_drop_fx", node));
@@ -4035,11 +4060,11 @@ fn show_effect_tab(
                     let x = x.clamp(rack.left() + 2.0, rack.right() - 2.0);
                     ui.painter().rect_filled(
                         Rect::from_min_max(Pos2::new(x - 5.0, rack.top()), Pos2::new(x + 5.0, rack.bottom())),
-                        5.0, theme::ACCENT_BLUE_TINT,
+                        5.0, colors().tint,
                     );
                     ui.painter().line_segment(
                         [Pos2::new(x, rack.top() + 2.0), Pos2::new(x, rack.bottom() - 2.0)],
-                        Stroke::new(3.0_f32, ACCENT_BLUE),
+                        Stroke::new(3.0_f32, colors().accent),
                     );
                     if ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary)) {
                         egui::DragAndDrop::take_payload::<FxRackDrag>(ui.ctx());
@@ -4134,7 +4159,7 @@ fn fx_add_popup_menu(
         .show(|ui| {
         ui.set_min_width(215.0);
         egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-            ui.label(theme::text_semibold("Built-in Audio FX", 10.5, theme::TEXT_MUTED));
+            ui.label(theme::text_semibold("Built-in Audio FX", 10.5, colors().muted));
             for kind in EffectKind::ALL {
                 let ico = super::effect_icon(kind);
                 if ui.button(format!("{ico}  {}", kind.name())).clicked() {
@@ -4145,7 +4170,7 @@ fn fx_add_popup_menu(
             let vst_fx: Vec<UiPlugin> = audio.plugins.iter().filter(|p| p.is_effect).cloned().collect();
             if !vst_fx.is_empty() {
                 ui.separator();
-                ui.label(theme::text_semibold("VST3 Effects", 10.5, theme::TEXT_MUTED));
+                ui.label(theme::text_semibold("VST3 Effects", 10.5, colors().muted));
                 let vst_ico = super::effect_icon(EffectKind::Vst3);
                 for plug in vst_fx {
                     if ui.button(format!("{vst_ico}  {}", plug.name)).clicked() {
@@ -4166,11 +4191,11 @@ fn draw_fx_viz_box(
 ) -> Rect {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, egui::CornerRadius::same(8), theme::SURFACE_SUBTLE);
+    p.rect_filled(rect, egui::CornerRadius::same(5), colors().side);
     p.rect_stroke(
         rect,
-        egui::CornerRadius::same(8),
-        Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+        egui::CornerRadius::same(5),
+        Stroke::new(1.0_f32, colors().line),
         StrokeKind::Inside,
     );
     let inner = rect.shrink2(Vec2::new(8.0, 7.0));
@@ -4207,7 +4232,7 @@ fn draw_fx_curve(
             Stroke::NONE,
         ));
     }
-    p.add(egui::Shape::line(top_pts, Stroke::new(2.0_f32, ACCENT_BLUE)));
+    p.add(egui::Shape::line(top_pts, Stroke::new(2.0_f32, colors().accent)));
 }
 
 fn show_native_effect_editor(
@@ -4241,9 +4266,9 @@ fn show_native_effect_editor(
                     let enabled = band.enabled;
                     let (prect, presp) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
                     let bg = if active {
-                        ACCENT_BLUE
+                        colors().accent
                     } else if presp.hovered() {
-                        theme::SURFACE_MUTED
+                        colors().raised
                     } else {
                         Color32::TRANSPARENT
                     };
@@ -4258,9 +4283,9 @@ fn show_native_effect_editor(
                         if active {
                             Color32::WHITE
                         } else if enabled {
-                            theme::TEXT_PRIMARY
+                            colors().text
                         } else {
-                            theme::TEXT_FAINT
+                            colors().faint
                         },
                     );
                     if presp.clicked() {
@@ -4478,7 +4503,7 @@ fn show_native_effect_editor(
                     let top_y = plot.bottom() - plot.height() * amp.clamp(0.06, 0.92);
                     p.line_segment(
                         [Pos2::new(x, plot.bottom()), Pos2::new(x, top_y)],
-                        Stroke::new(3.0_f32, if i == 0 { theme::TEXT_MUTED } else { ACCENT_BLUE }),
+                        Stroke::new(3.0_f32, if i == 0 { colors().muted } else { colors().accent }),
                     );
                 }
                 p.text(
@@ -4486,7 +4511,7 @@ fn show_native_effect_editor(
                     Align2::RIGHT_TOP,
                     format!("{tm:.0} ms · {:.0}% FB", fb * 100.0),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4529,14 +4554,14 @@ fn show_native_effect_editor(
                     pts1.push(Pos2::new(x, cy - a.sin() * amp * (0.4 + 0.6 * mx)));
                     pts2.push(Pos2::new(x, cy - (a + phase).sin() * amp * 0.72));
                 }
-                p.add(egui::Shape::line(pts2, Stroke::new(1.5_f32, theme::ACCENT_BLUE_BORDER)));
-                p.add(egui::Shape::line(pts1, Stroke::new(2.0_f32, ACCENT_BLUE)));
+                p.add(egui::Shape::line(pts2, Stroke::new(1.5_f32, colors().outline)));
+                p.add(egui::Shape::line(pts1, Stroke::new(2.0_f32, colors().accent)));
                 p.text(
                     Pos2::new(plot.left() + 2.0, plot.bottom() - 2.0),
                     Align2::LEFT_BOTTOM,
                     format!("{rt:.2} Hz · {dp:.1} ms"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4554,7 +4579,7 @@ fn show_native_effect_editor(
             draw_fx_viz_box(ui, inner_w, 82.0, |p, plot| {
                 p.line_segment(
                     [Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.top())],
-                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
+                    Stroke::new(1.0_f32, colors().edge),
                 );
                 let gain = 1.0 + (dr / 12.0).clamp(0.0, 3.5);
                 draw_fx_curve(p, plot, 40, |tx| {
@@ -4566,7 +4591,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("+{dr:.1} dB Drive"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4602,7 +4627,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("{dr:.1} dB · {tn:.0} Hz"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(4.0);
@@ -4643,7 +4668,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("+{dr:.1} dB · Bite {:.0}%", bt * 100.0),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4681,7 +4706,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("Fuzz +{dr:.0} dB · Sag {:.0}%", sg * 100.0),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4725,7 +4750,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("{lc:.0}–{hc:.0} Hz · {fc:.0} Hz"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(4.0);
@@ -4751,7 +4776,7 @@ fn show_native_effect_editor(
             draw_fx_viz_box(ui, inner_w, 82.0, |p, plot| {
                 p.line_segment(
                     [Pos2::new(plot.left(), plot.bottom()), Pos2::new(plot.right(), plot.top())],
-                    Stroke::new(1.0_f32, theme::BORDER_STRONG),
+                    Stroke::new(1.0_f32, colors().edge),
                 );
                 let ceil_norm = ((cl + 24.0) / 24.0).clamp(0.12, 0.94);
                 draw_fx_curve(p, plot, 32, |tx| tx.min(ceil_norm));
@@ -4761,7 +4786,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_BOTTOM,
                     format!("Ceiling {cl:.1} dB{mode_tag}"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4787,18 +4812,18 @@ fn show_native_effect_editor(
                     Pos2::new(plot.left() + 6.0, plot.center().y - 6.0),
                     Pos2::new(plot.right() - 6.0, plot.center().y + 6.0),
                 );
-                p.rect_filled(bar, egui::CornerRadius::same(4), theme::BORDER_SUBTLE);
+                p.rect_filled(bar, egui::CornerRadius::same(4), colors().line);
                 p.rect_filled(
                     Rect::from_min_size(bar.min, Vec2::new(bar.width() * norm, bar.height())),
                     egui::CornerRadius::same(4),
-                    ACCENT_BLUE,
+                    colors().accent,
                 );
                 p.text(
                     Pos2::new(plot.center().x, plot.top() + 8.0),
                     Align2::CENTER_TOP,
                     format!("{db:+.1} dB"),
                     theme::font_mono(11.0),
-                    theme::TEXT_PRIMARY,
+                    colors().text,
                 );
             });
             ui.add_space(6.0);
@@ -4822,14 +4847,14 @@ fn show_native_effect_editor(
                         Pos2::new(c.x - hw, c.y),
                     ],
                     Color32::from_rgba_unmultiplied(22, 132, 230, 32),
-                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, colors().accent),
                 ));
                 p.text(
                     Pos2::new(plot.left() + 2.0, plot.bottom() - 2.0),
                     Align2::LEFT_BOTTOM,
                     format!("Width {:.0}%", w * 100.0),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4867,7 +4892,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("HPF {lc:.0}Hz · Body {bdb:+.1}dB"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(6.0);
@@ -4928,7 +4953,7 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("{} · +{gd:.1}dB · Dark {:.0}%", cab.label(), dark * 100.0),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(4.0);
@@ -4986,13 +5011,13 @@ fn show_native_effect_editor(
                     Align2::LEFT_TOP,
                     format!("Floor {nf:.0}dB · -{rd:.0}dB · Hum {hum:.0}Hz"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(theme::text_regular("Hum:", 10.5, theme::TEXT_MUTED));
+                ui.label(theme::text_regular("Hum:", 10.5, colors().muted));
                 for (h, lbl) in [(0.0f32, "Off"), (50.0, "50Hz"), (60.0, "60Hz")] {
                     if theme::active_pill_button(ui, lbl, (*hum_hz - h).abs() < 0.1, 20.0).clicked()
                     {
@@ -5030,28 +5055,28 @@ fn show_native_effect_editor(
                 let dest_x = plot.left() + plot.width() * shift_t;
                 p.line_segment(
                     [Pos2::new(orig_x, plot.bottom()), Pos2::new(orig_x, plot.top() + 12.0)],
-                    Stroke::new(2.0_f32, theme::BORDER_STRONG),
+                    Stroke::new(2.0_f32, colors().edge),
                 );
                 p.line_segment(
                     [Pos2::new(orig_x, plot.center().y), Pos2::new(dest_x, plot.center().y)],
-                    Stroke::new(1.5_f32, ACCENT_BLUE),
+                    Stroke::new(1.5_f32, colors().accent),
                 );
                 p.line_segment(
                     [Pos2::new(dest_x, plot.bottom()), Pos2::new(dest_x, plot.top() + 8.0)],
-                    Stroke::new(3.0_f32, ACCENT_BLUE),
+                    Stroke::new(3.0_f32, colors().accent),
                 );
                 p.text(
                     Pos2::new(plot.left() + 2.0, plot.top() + 2.0),
                     Align2::LEFT_TOP,
                     format!("{st:+.1} st · {cn:+.0} c"),
                     theme::font_mono(9.5),
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 );
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(theme::text_regular("Mode:", 10.5, theme::TEXT_MUTED));
+                ui.label(theme::text_regular("Mode:", 10.5, colors().muted));
                 for q in [PitchQuality::Quick, PitchQuality::Live, PitchQuality::Detail] {
                     if theme::active_pill_button(ui, &format!("{q:?}"), *quality == q, 20.0).clicked()
                     {
@@ -5090,7 +5115,7 @@ fn next_generator_seed(seed: u64) -> u64 {
 
 fn generator_settings(ui: &mut egui::Ui, enabled: bool, controls: impl FnOnce(&mut egui::Ui)) {
     theme::inner_card_frame()
-        .fill(theme::SURFACE_SUBTLE)
+        .fill(colors().side)
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -5108,7 +5133,7 @@ fn generator_field(ui: &mut egui::Ui, label: &str, width: f32, control: impl FnO
     ui.allocate_ui_with_layout(Vec2::new(width, 0.0), egui::Layout::top_down(Align::Min), |ui| {
         ui.set_min_width(width);
         ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(theme::text_semibold(label, 11.5, theme::TEXT_SECONDARY));
+        ui.label(theme::text_semibold(label, 11.5, colors().secondary));
         control(ui);
     });
 }
@@ -5124,7 +5149,7 @@ fn generator_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, help: &str)
         }
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.spacing_mut().slider_width = 88.0;
-        ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_STRONG;
+        ui.visuals_mut().widgets.inactive.bg_fill = colors().edge;
         ui.add(egui::Slider::new(value, 0.0..=1.0).max_decimals(2).trailing_fill(true))
             .on_hover_text(help);
     });
@@ -5249,7 +5274,7 @@ fn show_harmony_tab(
         ui.label(theme::text_bold(
             format!("{} Harmony Generator", phosphor::regular::MUSIC_NOTES),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         if ui_state.harmony_pending {
             ui.spinner();
@@ -5281,7 +5306,7 @@ fn show_harmony_tab(
                 ui.label(theme::text_regular(
                     &ui_state.harmony_message,
                     11.5,
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 ));
             }
             generator_settings(ui, !busy, |ui| {
@@ -5459,7 +5484,7 @@ fn show_harmony_tab(
                     ui.label(theme::text_regular(
                         "Preview candidates are stale after source, chord, or control edits. Click 'Generate Harmony' to refresh.",
                         11.5,
-                        ACCENT_AMBER,
+                        colors().amber,
                     ));
                     ui.add_space(4.0);
                 }
@@ -5487,9 +5512,9 @@ fn show_harmony_tab(
                                     cand.score * 100.0
                                 ),
                                 12.0,
-                                theme::TEXT_PRIMARY,
+                                colors().text,
                             ));
-                            ui.label(theme::text_mono(chords_summary, 11.5, ACCENT_BLUE));
+                            ui.label(theme::text_mono(chords_summary, 11.5, colors().accent));
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 if theme::primary_button(ui, "Apply", 24.0).clicked() {
                                     actions.push(UiAction::ApplyHarmony { candidate: idx });
@@ -5551,22 +5576,22 @@ fn show_harmony_candidate_details(
         ui.label(theme::text_regular(
             "Preview edits apply on 'Apply'",
             11.0,
-            theme::TEXT_MUTED,
+            colors().muted,
         ));
     });
 
     for exp in &cand.explanations {
-        ui.label(theme::text_regular(format!("• {exp}"), 11.0, theme::TEXT_MUTED));
+        ui.label(theme::text_regular(format!("• {exp}"), 11.0, colors().muted));
     }
 
     if !cand.compatibility.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label(theme::text_semibold("Layer fit:", 11.0, theme::TEXT_MUTED));
+            ui.label(theme::text_semibold("Layer fit:", 11.0, colors().muted));
             for layer in &cand.compatibility {
                 ui.label(theme::text_regular(
                     format!("{} ({}) {:.0}% [{}n]", layer.name, layer.role, layer.score * 100.0, layer.notes),
                     11.0,
-                    ACCENT_BLUE,
+                    colors().accent,
                 ));
             }
         });
@@ -5580,7 +5605,7 @@ fn show_harmony_candidate_details(
             ui.label(theme::text_semibold(
                 format!("{roman} · {}", event.name),
                 11.5,
-                if event.locked { ACCENT_AMBER } else { ACCENT_BLUE },
+                if event.locked { colors().amber } else { colors().accent },
             ));
             ui.label(theme::text_regular(
                 format!(
@@ -5590,7 +5615,7 @@ fn show_harmony_candidate_details(
                     if event.locked { " [LOCKED]" } else { "" }
                 ),
                 11.0,
-                theme::TEXT_MUTED,
+                colors().muted,
             ));
             if let Some(ch) = event.chord.as_ref() {
                 let mut root = ch.root % 12;
@@ -5626,8 +5651,8 @@ fn show_harmony_candidate_details(
                         Err(err) => *message_out = err,
                     }
                 }
-                ui.label(theme::text_mono(voicing, 10.5, theme::TEXT_PRIMARY));
-                ui.label(theme::text_regular(explanation, 10.5, theme::TEXT_MUTED));
+                ui.label(theme::text_mono(voicing, 10.5, colors().text));
+                ui.label(theme::text_regular(explanation, 10.5, colors().muted));
             }
         });
     }
@@ -5689,7 +5714,7 @@ fn show_bass_tab(
         ui.label(theme::text_bold(
             format!("{} Bass Generator", phosphor::regular::GUITAR),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         if ui_state.bass_pending {
             ui.spinner();
@@ -5717,7 +5742,7 @@ fn show_bass_tab(
                 ui.label(theme::text_regular(
                     &ui_state.bass_message,
                     11.5,
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 ));
             }
             generator_settings(ui, !busy, |ui| {
@@ -5833,7 +5858,7 @@ fn show_bass_tab(
                             draw_bass_contour_preview(ui, notes, len);
                         }
                         Err(err) => {
-                            ui.label(theme::text_regular(err, 11.0, ACCENT_AMBER));
+                            ui.label(theme::text_regular(err, 11.0, colors().amber));
                         }
                     }
                 }
@@ -5903,7 +5928,7 @@ fn show_bass_tab(
                                     cand.playability * 100.0
                                 ),
                                 12.0,
-                                theme::TEXT_PRIMARY,
+                                colors().text,
                             ));
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 if theme::primary_button(ui, "Apply", 24.0).clicked() {
@@ -5920,7 +5945,7 @@ fn show_bass_tab(
                             });
                         });
                         for exp in &cand.explanations {
-                            ui.label(theme::text_regular(format!("• {exp}"), 11.0, theme::TEXT_MUTED));
+                            ui.label(theme::text_regular(format!("• {exp}"), 11.0, colors().muted));
                         }
                     });
                     ui.add_space(4.0);
@@ -5932,14 +5957,14 @@ fn show_bass_tab(
 fn draw_bass_contour_preview(ui: &mut egui::Ui, notes: &[Note], length_beats: f64) {
     let w = ui.available_width().max(180.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 42.0), Sense::hover());
-    ui.painter().rect_filled(rect, 6.0, theme::SURFACE_SUBTLE);
+    ui.painter().rect_filled(rect, 6.0, colors().side);
     if notes.is_empty() {
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
             "No reference notes inside range",
             egui::FontId::proportional(11.0),
-            theme::TEXT_MUTED,
+            colors().muted,
         );
         return;
     }
@@ -5956,7 +5981,7 @@ fn draw_bass_contour_preview(ui: &mut egui::Ui, notes: &[Note], length_beats: f6
     for pair in notes.windows(2) {
         ui.painter().line_segment(
             [point(&pair[0]), point(&pair[1])],
-            Stroke::new(1.0_f32, ACCENT_PURPLE.gamma_multiply(0.35)),
+            Stroke::new(1.0_f32, colors().purple.gamma_multiply(0.35)),
         );
     }
     for n in notes {
@@ -5965,8 +5990,8 @@ fn draw_bass_contour_preview(ui: &mut egui::Ui, notes: &[Note], length_beats: f6
             (a.x + (n.length_beats as f32 / len) * body.width()).min(body.right()),
             a.y,
         );
-        ui.painter().line_segment([a, b], Stroke::new(2.5_f32, ACCENT_PURPLE));
-        ui.painter().circle_filled(a, 2.5_f32, ACCENT_BLUE);
+        ui.painter().line_segment([a, b], Stroke::new(2.5_f32, colors().purple));
+        ui.painter().circle_filled(a, 2.5_f32, colors().accent);
     }
 }
 
@@ -6019,7 +6044,7 @@ fn show_song_tab(
         ui.label(theme::text_bold(
             format!("{} Song Structure & Accompaniment", phosphor::regular::LIST),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         if theme::outline_button(ui, "+ Add Section", 26.0).clicked() {
             ui_state.checkpoint();
@@ -6060,9 +6085,9 @@ fn show_song_tab(
             }
         }
         if !ui_state.song_message.is_empty() {
-            ui.label(theme::text_regular(&ui_state.song_message, 11.5, theme::TEXT_MUTED));
+            ui.label(theme::text_regular(&ui_state.song_message, 11.5, colors().muted));
         } else if !ui_state.accompaniment_message.is_empty() {
-            ui.label(theme::text_regular(&ui_state.accompaniment_message, 11.5, theme::TEXT_MUTED));
+            ui.label(theme::text_regular(&ui_state.accompaniment_message, 11.5, colors().muted));
         }
     });
 
@@ -6104,24 +6129,24 @@ fn show_song_tab(
                 let mut changed = false;
                 theme::inner_card_frame().show(&mut cols[1], |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(theme::text_semibold("Name:", 11.5, theme::TEXT_MUTED));
+                        ui.label(theme::text_semibold("Name:", 11.5, colors().muted));
                         changed |= ui
                             .add_sized(Vec2::new(140.0, 24.0), egui::TextEdit::singleline(&mut sec.name))
                             .changed();
                         changed |= ui.checkbox(&mut sec.locked, "Lock").changed();
                     });
                     ui.add_enabled_ui(!ui_state.project.sections[idx].locked, |ui| ui.horizontal_wrapped(|ui| {
-                        ui.label(theme::text_semibold("Start:", 11.5, theme::TEXT_MUTED));
+                        ui.label(theme::text_semibold("Start:", 11.5, colors().muted));
                         changed |= ui
                             .add(egui::DragValue::new(&mut sec.start_beat).speed(1.0).range(0.0..=512.0))
                             .changed();
-                        ui.label(theme::text_semibold("Length:", 11.5, theme::TEXT_MUTED));
+                        ui.label(theme::text_semibold("Length:", 11.5, colors().muted));
                         changed |= ui
                             .add(egui::DragValue::new(&mut sec.length_beats).speed(1.0).range(4.0..=256.0))
                             .changed();
                     }));
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(theme::text_semibold("Energy:", 11.5, theme::TEXT_MUTED));
+                        ui.label(theme::text_semibold("Energy:", 11.5, colors().muted));
                         changed |= ui
                             .add(egui::Slider::new(&mut sec.design.energy, 0.0..=1.0).max_decimals(2))
                             .changed();
@@ -6163,24 +6188,24 @@ fn show_song_tab(
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                            ui.label(theme::text_semibold("Tension:", 10.5, theme::TEXT_MUTED));
+                            ui.label(theme::text_semibold("Tension:", 10.5, colors().muted));
                             changed |= ui
                                 .add(egui::Slider::new(&mut sec.design.tension, 0.0..=1.0).max_decimals(2))
                                 .changed();
-                            ui.label(theme::text_semibold("Complexity:", 10.5, theme::TEXT_MUTED));
+                            ui.label(theme::text_semibold("Complexity:", 10.5, colors().muted));
                             changed |= ui
                                 .add(egui::Slider::new(&mut sec.design.complexity, 0.0..=1.0).max_decimals(2))
                                 .changed();
                             ui.end_row();
 
-                            ui.label(theme::text_semibold("Familiarity:", 10.5, theme::TEXT_MUTED));
+                            ui.label(theme::text_semibold("Familiarity:", 10.5, colors().muted));
                             changed |= ui
                                 .add(
                                     egui::Slider::new(&mut sec.design.harmonic_familiarity, 0.0..=1.0)
                                         .max_decimals(2),
                                 )
                                 .changed();
-                            ui.label(theme::text_semibold("Bass Act.:", 10.5, theme::TEXT_MUTED));
+                            ui.label(theme::text_semibold("Bass Act.:", 10.5, colors().muted));
                             changed |= ui
                                 .add(
                                     egui::Slider::new(&mut sec.design.bass_activity, 0.0..=1.0)
@@ -6189,14 +6214,14 @@ fn show_song_tab(
                                 .changed();
                             ui.end_row();
 
-                            ui.label(theme::text_semibold("Drum Act.:", 10.5, theme::TEXT_MUTED));
+                            ui.label(theme::text_semibold("Drum Act.:", 10.5, colors().muted));
                             changed |= ui
                                 .add(
                                     egui::Slider::new(&mut sec.design.drum_activity, 0.0..=1.0)
                                         .max_decimals(2),
                                 )
                                 .changed();
-                            ui.label(theme::text_semibold("Seed:", 10.5, theme::TEXT_MUTED));
+                            ui.label(theme::text_semibold("Seed:", 10.5, colors().muted));
                             changed |= ui
                                 .add(egui::DragValue::new(&mut sec.design.seed).speed(1))
                                 .changed();
@@ -6231,7 +6256,7 @@ fn show_song_structure_curve_editor(
     });
 
     ui.horizontal(|ui| {
-        ui.label(theme::text_semibold("Structure Curves:", 11.0, theme::TEXT_MUTED));
+        ui.label(theme::text_semibold("Structure Curves:", 11.0, colors().muted));
         if theme::active_pill_button(ui, "Energy", !ui_state.song_curve_edit_tension, 20.0).clicked()
         {
             ui_state.song_curve_edit_tension = false;
@@ -6243,7 +6268,7 @@ fn show_song_structure_curve_editor(
         ui.label(theme::text_regular(
             "Drag handles or click section bands to sculpt arc",
             10.5,
-            theme::TEXT_MUTED,
+            colors().muted,
         ));
     });
     ui.add_space(3.0);
@@ -6251,11 +6276,11 @@ fn show_song_structure_curve_editor(
     let w = ui.available_width().max(120.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 84.0), Sense::click_and_drag());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 6.0, theme::SURFACE_WHITE);
+    p.rect_filled(rect, 6.0, colors().panel);
     p.rect_stroke(
         rect,
         6.0,
-        Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+        Stroke::new(1.0_f32, colors().line),
         StrokeKind::Inside,
     );
 
@@ -6291,7 +6316,7 @@ fn show_song_structure_curve_editor(
     let mid_line_y = y_for(0.5);
     p.line_segment(
         [Pos2::new(plot.left(), mid_line_y), Pos2::new(plot.right(), mid_line_y)],
-        Stroke::new(0.8_f32, theme::BORDER_SUBTLE),
+        Stroke::new(0.8_f32, colors().line),
     );
 
     for (pos_i, &idx) in order.iter().enumerate() {
@@ -6304,15 +6329,15 @@ fn show_song_structure_curve_editor(
             p.rect_filled(
                 band_rect,
                 0.0,
-                Color32::from_rgba_unmultiplied(ACCENT_BLUE.r(), ACCENT_BLUE.g(), ACCENT_BLUE.b(), 18),
+                Color32::from_rgba_unmultiplied(colors().accent.r(), colors().accent.g(), colors().accent.b(), 18),
             );
         } else if pos_i % 2 == 1 {
-            p.rect_filled(band_rect, 0.0, theme::SURFACE_SUBTLE);
+            p.rect_filled(band_rect, 0.0, colors().side);
         }
         if pos_i > 0 {
             p.line_segment(
                 [Pos2::new(x0, rect.top() + 2.0), Pos2::new(x0, rect.bottom() - 2.0)],
-                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
             );
         }
         let energy_y = y_for(sec.design.energy);
@@ -6320,7 +6345,7 @@ fn show_song_structure_curve_editor(
         p.rect_filled(
             Rect::from_min_max(Pos2::new(x0 + 1.0, energy_y), Pos2::new(x1 - 1.0, plot.bottom())),
             0.0,
-            Color32::from_rgba_unmultiplied(ACCENT_BLUE.r(), ACCENT_BLUE.g(), ACCENT_BLUE.b(), 26),
+            Color32::from_rgba_unmultiplied(colors().accent.r(), colors().accent.g(), colors().accent.b(), 26),
         );
         if x1 - x0 >= 30.0 {
             p.text(
@@ -6328,7 +6353,7 @@ fn show_song_structure_curve_editor(
                 Align2::LEFT_TOP,
                 &sec.name,
                 theme::font_semibold(10.0),
-                if selected { ACCENT_BLUE } else { theme::TEXT_MUTED },
+                if selected { colors().accent } else { colors().muted },
             );
         }
         nodes.push(NodeGeom {
@@ -6345,20 +6370,20 @@ fn show_song_structure_curve_editor(
     if nodes.len() >= 2 {
         let energy_pts: Vec<Pos2> = nodes.iter().map(|n| Pos2::new(n.mid_x, n.energy_y)).collect();
         let tension_pts: Vec<Pos2> = nodes.iter().map(|n| Pos2::new(n.mid_x, n.tension_y)).collect();
-        p.add(egui::Shape::line(energy_pts, Stroke::new(2.0_f32, ACCENT_BLUE)));
-        p.add(egui::Shape::line(tension_pts, Stroke::new(1.8_f32, ACCENT_PURPLE)));
+        p.add(egui::Shape::line(energy_pts, Stroke::new(2.0_f32, colors().accent)));
+        p.add(egui::Shape::line(tension_pts, Stroke::new(1.8_f32, colors().purple)));
     }
     for n in &nodes {
         let selected = ui_state.selected_section == Some(n.id);
         let e_r = if !ui_state.song_curve_edit_tension { 5.2 } else { 4.0 };
         let t_r = if ui_state.song_curve_edit_tension { 5.2 } else { 4.0 };
-        p.circle_filled(Pos2::new(n.mid_x, n.tension_y), t_r, ACCENT_PURPLE);
+        p.circle_filled(Pos2::new(n.mid_x, n.tension_y), t_r, colors().purple);
         p.circle_stroke(
             Pos2::new(n.mid_x, n.tension_y),
             t_r,
             Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, Color32::WHITE),
         );
-        p.circle_filled(Pos2::new(n.mid_x, n.energy_y), e_r, ACCENT_BLUE);
+        p.circle_filled(Pos2::new(n.mid_x, n.energy_y), e_r, colors().accent);
         p.circle_stroke(
             Pos2::new(n.mid_x, n.energy_y),
             e_r,
@@ -6471,7 +6496,7 @@ fn show_rhythm_tab(
         ui.label(theme::text_bold(
             format!("{} Rhythm & Drum Capture", phosphor::regular::METRONOME),
             13.0,
-            theme::TEXT_PRIMARY,
+            colors().text,
         ));
         if ui_state.rhythm_pending || ui_state.rhythm_preview_verifying {
             ui.spinner();
@@ -6502,7 +6527,7 @@ fn show_rhythm_tab(
                 ui.label(theme::text_regular(
                     &ui_state.rhythm_message_text,
                     11.5,
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 ));
             } else if cfg.source.is_none() {
                 let hint = if idea_sources.is_empty() {
@@ -6510,7 +6535,7 @@ fn show_rhythm_tab(
                 } else {
                     "Choose an Idea audio take to enable beat analysis and rhythm generation."
                 };
-                ui.label(theme::text_regular(hint, 11.5, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(hint, 11.5, colors().muted));
             }
             generator_settings(ui, !busy, |ui| {
                 generator_row(ui, |ui| {
@@ -6622,7 +6647,7 @@ fn show_rhythm_tab(
                         }
                         show_seed_control(ui, &mut cfg.seed);
                     });
-                    ui.label(theme::text_semibold("Sound calibration", 11.5, theme::TEXT_SECONDARY));
+                    ui.label(theme::text_semibold("Sound calibration", 11.5, colors().secondary));
                     ui.horizontal_wrapped(|ui| {
                         for &dc in DrumClass::ALL {
                             let count = ui_state
@@ -6663,7 +6688,7 @@ fn show_rhythm_tab(
                     ui.label(theme::text_regular(
                         "Choose a different MIDI note for each drum under Advanced.",
                         11.5,
-                        ACCENT_AMBER,
+                        colors().amber,
                     ));
                 }
             });
@@ -6692,7 +6717,7 @@ fn show_rhythm_tab(
                             ui.label(theme::text_bold(
                                 format!("Rhythm #{} — {} ({} hits)", idx + 1, cand.name, cand.notes.len()),
                                 12.0,
-                                theme::TEXT_PRIMARY,
+                                colors().text,
                             ));
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 if theme::primary_button(ui, "Apply", 24.0).clicked() {
@@ -6709,7 +6734,7 @@ fn show_rhythm_tab(
                             });
                         });
                         for exp in &cand.explanations {
-                            ui.label(theme::text_regular(format!("• {exp}"), 11.0, theme::TEXT_MUTED));
+                            ui.label(theme::text_regular(format!("• {exp}"), 11.0, colors().muted));
                         }
                     });
                     ui.add_space(4.0);
@@ -6734,10 +6759,10 @@ fn rhythm_span_section_locked(
 
 fn drum_class_color(class: DrumClass) -> Color32 {
     match class {
-        DrumClass::Kick => ACCENT_BLUE,
-        DrumClass::Snare => ACCENT_AMBER,
-        DrumClass::Hat => ACCENT_CYAN,
-        DrumClass::Unknown => theme::TEXT_MUTED,
+        DrumClass::Kick => colors().accent,
+        DrumClass::Snare => colors().amber,
+        DrumClass::Hat => colors().cyan,
+        DrumClass::Unknown => colors().muted,
     }
 }
 
@@ -6764,7 +6789,7 @@ fn show_rhythm_analysis_editor(
         ui.label(theme::text_regular(
             "Click 'Analyze Beats' to detect drum onsets, rapid bursts, and hit classes for this take.",
             11.5,
-            theme::TEXT_MUTED,
+            colors().muted,
         ));
         return;
     };
@@ -6777,7 +6802,7 @@ fn show_rhythm_analysis_editor(
         ui.label(theme::text_regular(
             "Stale beat analysis: source, tempo, role, or calibration changed. Click 'Analyze Beats' to refresh before editing.",
             11.5,
-            ACCENT_AMBER,
+            colors().amber,
         ));
     }
 
@@ -6795,8 +6820,8 @@ fn show_rhythm_analysis_editor(
         let peaks = widgets::clip_waveform_peaks(&clip, ui_state.project.bpm, duration);
         let w = ui.available_width().max(200.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
-        ui.painter().rect_filled(rect, 6.0, theme::SURFACE_SUBTLE);
-        widgets::draw_waveform_peaks_preview(ui.painter(), rect.shrink(4.0), peaks, ACCENT_BLUE);
+        ui.painter().rect_filled(rect, 6.0, colors().side);
+        widgets::draw_waveform_peaks_preview(ui.painter(), rect.shrink(4.0), peaks, colors().accent);
         let len = clip.length_beats.max(1e-6);
         for hit in &analysis.raw_hits {
             let x = rect.left() + (hit.start_beat / len).clamp(0.0, 1.0) as f32 * rect.width();
@@ -6869,7 +6894,7 @@ fn show_rhythm_analysis_editor(
 
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(theme::text_semibold("Onset Hit:", 11.0, ACCENT_BLUE));
+            ui.label(theme::text_semibold("Onset Hit:", 11.0, colors().accent));
             egui::ComboBox::from_id_salt(("rhy_hit_pick", source_id))
                 .width(155.0)
                 .selected_text(format!("#{} · {} · {:.2}b", raw.index + 1, class.name(), beat))
@@ -6951,7 +6976,7 @@ fn show_rhythm_analysis_editor(
     // Rapid kick bursts
     if !current.raw_bursts.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label(theme::text_semibold("Rapid Bursts:", 11.0, ACCENT_BLUE));
+            ui.label(theme::text_semibold("Rapid Bursts:", 11.0, colors().accent));
             for burst in &current.raw_bursts {
                 let mut cnt = current
                     .burst_corrections
@@ -6969,7 +6994,7 @@ fn show_rhythm_analysis_editor(
                     ui.label(theme::text_regular(
                         format!("{:.1}–{:.1}b:", burst.start_beat, burst.end_beat),
                         11.0,
-                        theme::TEXT_MUTED,
+                        colors().muted,
                     ));
                     ui.add(egui::DragValue::new(&mut cnt).range(1..=32).suffix("x"));
                 });
@@ -7052,7 +7077,7 @@ fn show_rhythm_analysis_editor(
                             lock.end_beat
                         ),
                         11.0,
-                        ACCENT_AMBER,
+                        colors().amber,
                     ));
                     if theme::outline_button(ui, "Unlock", 20.0).clicked() {
                         let mut candidate = current.clone();

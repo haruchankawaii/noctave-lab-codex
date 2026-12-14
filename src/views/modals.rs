@@ -6,7 +6,7 @@ use crate::chord_map::{
 use crate::harmony::{ChordData, TonalMode, pitch_class_name};
 use crate::model::{Clip, ClipContent, HarmonyEvent, Note, TrackKind};
 use crate::phosphor;
-use crate::theme::{self, ACCENT_AMBER, ACCENT_BLUE, ACCENT_GREEN};
+use crate::theme::{self, colors};
 use crate::tuner::{self, TunerPreset, TunerSource, TunerState};
 use crate::ui::{
     AssistantModal, AudioView, DawUi, UiAction, UiSeparationStatus, UiTranscriptionStatus,
@@ -69,7 +69,7 @@ fn show_audio_settings_modal(
         .show(ctx, |ui| {
             // Backend selection
             ui.horizontal(|ui| {
-                ui.label(theme::text_semibold("Audio Backend:", 12.0, theme::TEXT_PRIMARY));
+                ui.label(theme::text_semibold("Audio Backend:", 12.0, colors().text));
                 for (b, lbl) in [
                     (AudioBackend::System, "Windows / System"),
                     (AudioBackend::Asio, "ASIO Pro"),
@@ -92,7 +92,7 @@ fn show_audio_settings_modal(
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label(theme::text_regular("Input Device:", 12.0, theme::TEXT_SECONDARY));
+                    ui.label(theme::text_regular("Input Device:", 12.0, colors().secondary));
                     let in_label = ui_state
                         .audio_draft
                         .input_device
@@ -122,7 +122,7 @@ fn show_audio_settings_modal(
                         });
                     ui.end_row();
 
-                    ui.label(theme::text_regular("Output Device:", 12.0, theme::TEXT_SECONDARY));
+                    ui.label(theme::text_regular("Output Device:", 12.0, colors().secondary));
                     let out_label = ui_state
                         .audio_draft
                         .output_device
@@ -152,7 +152,7 @@ fn show_audio_settings_modal(
                         });
                     ui.end_row();
 
-                    ui.label(theme::text_regular("Sample Rate:", 12.0, theme::TEXT_SECONDARY));
+                    ui.label(theme::text_regular("Sample Rate:", 12.0, colors().secondary));
                     egui::ComboBox::from_id_salt("audio_sr_cb")
                         .width(140.0)
                         .selected_text(format!("{} Hz", ui_state.audio_draft.sample_rate))
@@ -173,7 +173,7 @@ fn show_audio_settings_modal(
                         });
                     ui.end_row();
 
-                    ui.label(theme::text_regular("Buffer Size:", 12.0, theme::TEXT_SECONDARY));
+                    ui.label(theme::text_regular("Buffer Size:", 12.0, colors().secondary));
                     egui::ComboBox::from_id_salt("audio_buf_cb")
                         .width(140.0)
                         .selected_text(format!("{} samples", ui_state.audio_draft.buffer_size))
@@ -192,7 +192,7 @@ fn show_audio_settings_modal(
                         });
                     ui.end_row();
 
-                    ui.label(theme::text_regular("Playback Safety Buffer:", 12.0, theme::TEXT_SECONDARY));
+                    ui.label(theme::text_regular("Playback Safety Buffer:", 12.0, colors().secondary));
                     let pb_label = |periods: u32| -> &'static str {
                         match periods {
                             0 => "Auto (Driver Default)",
@@ -221,7 +221,7 @@ fn show_audio_settings_modal(
                         });
                     ui.end_row();
 
-                    ui.label(theme::text_regular("MIDI Input:", 12.0, theme::TEXT_SECONDARY));
+                    ui.label(theme::text_regular("MIDI Input:", 12.0, colors().secondary));
                     let midi_lbl = audio
                         .midi_selected
                         .and_then(|i| audio.midi_inputs.get(i))
@@ -257,7 +257,7 @@ fn show_audio_settings_modal(
             let mut proc = audio.input_processing;
             let mut proc_changed = false;
             ui.horizontal(|ui| {
-                ui.label(theme::text_regular("Input Processing:", 11.5, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular("Input Processing:", 11.5, colors().secondary));
                 for (mode, lbl) in [
                     (InputMode::Raw, "Raw"),
                     (InputMode::NoiseIsolated, "Noise Isolated"),
@@ -285,7 +285,7 @@ fn show_audio_settings_modal(
             let mut offset = audio.recording_offset_ms;
             let max_off = crate::recording_timing::MAX_OFFSET_MS;
             ui.horizontal(|ui| {
-                ui.label(theme::text_regular("Record Compensation Offset (ms):", 11.5, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular("Record Compensation Offset (ms):", 11.5, colors().secondary));
                 ui.add_enabled_ui(!audio.recording, |ui| {
                     if ui
                         .add(egui::DragValue::new(&mut offset).speed(0.5).range(-max_off..=max_off))
@@ -298,7 +298,7 @@ fn show_audio_settings_modal(
                     }
                 });
                 if audio.recording {
-                    ui.label(theme::text_regular("(Locked while recording)", 10.5, ACCENT_AMBER));
+                    ui.label(theme::text_regular("(Locked while recording)", 10.5, colors().amber));
                 }
                 ui.label(theme::text_mono(
                     format!(
@@ -306,7 +306,7 @@ fn show_audio_settings_modal(
                         audio.estimated_monitor_latency_ms, audio.underruns
                     ),
                     11.0,
-                    theme::TEXT_MUTED,
+                    colors().muted,
                 ));
             });
 
@@ -315,14 +315,14 @@ fn show_audio_settings_modal(
                 ui.label(theme::text_regular(
                     "Loopback Calibration:",
                     11.5,
-                    theme::TEXT_SECONDARY,
+                    colors().secondary,
                 ));
                 if audio.loopback_running {
                     ui.add(egui::Spinner::new().size(14.0));
                     ui.label(theme::text_regular(
                         "Measuring round-trip latency...",
                         11.5,
-                        theme::ACCENT_BLUE,
+                        colors().accent,
                     ));
                     if theme::outline_button(ui, "Cancel Test", 22.0).clicked() {
                         actions.push(UiAction::CancelLoopbackTest);
@@ -363,21 +363,21 @@ fn show_audio_settings_modal(
                                     m.snr_db,
                                 ),
                                 10.5,
-                                theme::ACCENT_GREEN,
+                                colors().green,
                             ));
                         }
                         Some(Err(err)) => {
                             ui.label(theme::text_regular(
                                 format!("Loopback failed: {err}"),
                                 10.5,
-                                theme::PLAYHEAD_RED,
+                                colors().danger,
                             ));
                         }
                         None => {
                             ui.label(theme::text_regular(
                                 "Connect output to input (cable or hardware loopback) to measure.",
                                 10.5,
-                                theme::TEXT_MUTED,
+                                colors().muted,
                             ));
                         }
                     }
@@ -402,7 +402,7 @@ fn show_audio_settings_modal(
                     });
                 }
                 if let Some(err) = &audio.audio_error {
-                    ui.label(theme::text_semibold(err, 11.5, theme::PLAYHEAD_RED));
+                    ui.label(theme::text_semibold(err, 11.5, colors().danger));
                 }
             });
         });
@@ -537,14 +537,14 @@ fn show_tuner_modal(
                 changed |= ui.checkbox(&mut settings.enabled, "Enable Tuner").changed();
             });
             ui.horizontal(|ui| {
-                ui.label(theme::text_regular("Source:", 11.5, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular("Source:", 11.5, colors().secondary));
                 for (src, lbl) in [(TunerSource::Input1, "Input 1"), (TunerSource::Input2, "Input 2")] {
                     if theme::active_pill_button(ui, lbl, settings.source == src, 24.0).clicked() {
                         settings.source = src;
                         changed = true;
                     }
                 }
-                ui.label(theme::text_regular("A4:", 11.5, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular("A4:", 11.5, colors().secondary));
                 changed |= ui
                     .add(egui::DragValue::new(&mut settings.reference_hz).speed(0.5).range(400.0..=480.0).suffix(" Hz"))
                     .changed();
@@ -610,23 +610,23 @@ fn show_tuner_modal(
                 ui.label(theme::text_bold(
                     note_lbl,
                     36.0,
-                    if in_tune { ACCENT_GREEN } else { theme::TEXT_PRIMARY },
+                    if in_tune { colors().green } else { colors().text },
                 ));
-                ui.label(theme::text_mono(freq_lbl, 12.0, theme::TEXT_MUTED));
+                ui.label(theme::text_mono(freq_lbl, 12.0, colors().muted));
             });
 
             // Cents meter bar
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::hover());
             let p = ui.painter();
-            p.rect_filled(rect, 6.0, theme::SURFACE_MUTED);
+            p.rect_filled(rect, 6.0, colors().raised);
             p.line_segment(
                 [Pos2::new(rect.center().x, rect.top()), Pos2::new(rect.center().x, rect.bottom())],
-                Stroke::new(2.0_f32, ACCENT_GREEN),
+                Stroke::new(2.0_f32, colors().green),
             );
             if let Some(target) = target {
                 let norm = (target.cents as f32 / 50.0).clamp(-1.0, 1.0);
                 let x = rect.center().x + norm * (rect.width() * 0.45);
-                let col = if in_tune { ACCENT_GREEN } else { ACCENT_AMBER };
+                let col = if in_tune { colors().green } else { colors().amber };
                 p.circle_filled(Pos2::new(x, rect.center().y), 6.0, col);
             }
         });
@@ -650,7 +650,7 @@ fn show_chord_map_modal(
         .show(ctx, |ui| {
             // Controls row
             ui.horizontal_wrapped(|ui| {
-                ui.label(theme::text_semibold("Root Note:", 11.5, theme::TEXT_PRIMARY));
+                ui.label(theme::text_semibold("Root Note:", 11.5, colors().text));
                 egui::ComboBox::from_id_salt("cmap_root_cb")
                     .width(64.0)
                     .selected_text(pitch_class_name(ui_state.chord_map.root_pc))
@@ -703,7 +703,7 @@ fn show_chord_map_modal(
             ui.label(theme::text_semibold(
                 "Click chords to add to progression:",
                 11.5,
-                theme::TEXT_MUTED,
+                colors().muted,
             ));
             ui.add_space(4.0);
 
@@ -748,7 +748,7 @@ fn show_chord_map_modal(
                     }
                 ),
                 12.0,
-                ACCENT_BLUE,
+                colors().accent,
             ));
 
             ui.add_space(6.0);
@@ -903,7 +903,7 @@ fn show_separation_modal(
                     actions.push(UiAction::ImportSeparationResults);
                 }
                 if let Some(name) = &audio.separation.chosen_file_name {
-                    ui.label(theme::text_semibold(name, 12.0, ACCENT_BLUE));
+                    ui.label(theme::text_semibold(name, 12.0, colors().accent));
                 } else if let Some(cid) = ui_state.separation_dialog.source_clip {
                     let cname = ui_state
                         .project
@@ -913,12 +913,12 @@ fn show_separation_modal(
                         .find(|c| c.id == cid)
                         .map(|c| c.name.as_str())
                         .unwrap_or("Selected Clip");
-                    ui.label(theme::text_semibold(cname, 12.0, ACCENT_BLUE));
+                    ui.label(theme::text_semibold(cname, 12.0, colors().accent));
                 }
             });
 
             ui.add_space(8.0);
-            ui.label(theme::text_semibold("Extracted stems:", 11.5, theme::TEXT_PRIMARY));
+            ui.label(theme::text_semibold("Extracted stems:", 11.5, colors().text));
             ui.horizontal_wrapped(|ui| {
                 for (name, checked) in &mut ui_state.separation_dialog.stems {
                     ui.checkbox(checked, name.as_str());
@@ -935,13 +935,13 @@ fn show_separation_modal(
             if busy {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(theme::text_regular(&audio.separation.phase, 12.0, theme::TEXT_PRIMARY));
+                    ui.label(theme::text_regular(&audio.separation.phase, 12.0, colors().text));
                 });
                 if let Some(p) = audio.separation.progress {
                     ui.add(egui::ProgressBar::new(p).show_percentage());
                 }
             } else if !audio.separation.message.is_empty() {
-                ui.label(theme::text_regular(&audio.separation.message, 12.0, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular(&audio.separation.message, 12.0, colors().secondary));
             }
 
             ui.add_space(10.0);
@@ -1001,13 +1001,13 @@ fn show_transcription_modal(
                     actions.push(UiAction::ChooseTranscriptionAudio);
                 }
                 if let Some(name) = &audio.transcription.chosen_file_name {
-                    ui.label(theme::text_semibold(name, 12.0, ACCENT_BLUE));
+                    ui.label(theme::text_semibold(name, 12.0, colors().accent));
                 }
             });
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(theme::text_regular("Instrument Model:", 12.0, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular("Instrument Model:", 12.0, colors().secondary));
                 for role in crate::transcription::ROLES {
                     if theme::active_pill_button(
                         ui,
@@ -1026,19 +1026,19 @@ fn show_transcription_modal(
             if busy {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(theme::text_regular(&audio.transcription.phase, 12.0, theme::TEXT_PRIMARY));
+                    ui.label(theme::text_regular(&audio.transcription.phase, 12.0, colors().text));
                 });
                 if let Some(p) = audio.transcription.progress {
                     ui.add(egui::ProgressBar::new(p).show_percentage());
                 }
             } else if !audio.transcription.message.is_empty() {
-                ui.label(theme::text_regular(&audio.transcription.message, 12.0, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular(&audio.transcription.message, 12.0, colors().secondary));
             }
             if audio.transcription.note_count > 0 {
                 ui.label(theme::text_semibold(
                     format!("Detected {} MIDI notes", audio.transcription.note_count),
                     12.0,
-                    ACCENT_GREEN,
+                    colors().green,
                 ));
             }
 
@@ -1089,17 +1089,17 @@ fn show_cache_modal(
                     audio.cache_status.file_count, mb
                 ),
                 12.5,
-                theme::TEXT_PRIMARY,
+                colors().text,
             ));
             if !audio.cache_status.status.is_empty() {
-                ui.label(theme::text_regular(&audio.cache_status.status, 11.5, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(&audio.cache_status.status, 11.5, colors().muted));
             }
             ui.add_space(6.0);
             let mut cs = ui_state.project.cache_settings.clone();
             let mut changed = false;
             changed |= ui.checkbox(&mut cs.enabled, "Auto-Freeze Heavy VST Tracks on Idle").changed();
             ui.horizontal(|ui| {
-                ui.label(theme::text_regular("Mode:", 11.5, theme::TEXT_SECONDARY));
+                ui.label(theme::text_regular("Mode:", 11.5, colors().secondary));
                 for st in CacheStorage::ALL {
                     if theme::active_pill_button(ui, st.name(), cs.storage == st, 24.0).clicked() {
                         cs.storage = st;
@@ -1111,7 +1111,7 @@ fn show_cache_modal(
                 ui.label(theme::text_regular(
                     "Granularity:",
                     11.5,
-                    theme::TEXT_SECONDARY,
+                    colors().secondary,
                 ));
                 for gr in CacheGranularity::ALL {
                     if theme::active_pill_button(ui, gr.name(), cs.granularity == gr, 24.0)
@@ -1145,7 +1145,7 @@ fn show_cache_modal(
                     ui.label(theme::text_regular(
                         format!("{name}: {st}{summary}"),
                         11.5,
-                        theme::TEXT_PRIMARY,
+                        colors().text,
                     ));
                     if theme::outline_button(ui, "Re-freeze", 22.0).clicked() {
                         actions.push(UiAction::RetryAutoFreeze { track: *tid });
@@ -1191,8 +1191,8 @@ fn show_help_modal(ui_state: &mut DawUi, ctx: &egui::Context) {
                 .spacing([16.0, 6.0])
                 .show(ui, |ui| {
                     for (k, desc) in shortcuts {
-                        ui.label(theme::text_mono(k, 11.5, ACCENT_BLUE));
-                        ui.label(theme::text_regular(desc, 12.0, theme::TEXT_PRIMARY));
+                        ui.label(theme::text_mono(k, 11.5, colors().accent));
+                        ui.label(theme::text_regular(desc, 12.0, colors().text));
                         ui.end_row();
                     }
                 });

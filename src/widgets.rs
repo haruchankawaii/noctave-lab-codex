@@ -7,25 +7,23 @@ use eframe::egui::{
     StrokeKind, Ui, Vec2,
 };
 
-use crate::theme::{
-    self, ACCENT_BLUE, ACCENT_BLUE_BORDER, ACCENT_BLUE_TINT, ACCENT_CYAN, ACCENT_PURPLE,
-    BORDER_STRONG, BORDER_SUBTLE, SURFACE_SUBTLE, SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{self, colors};
 
 pub fn draw_brand_logo(painter: &Painter, rect: Rect) {
+    // Scope the GPU handle to this egui context, including secondary windows.
     let ctx = painter.ctx();
-    let id = Id::new("noctave_lab_app_icon");
-    let texture = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+    let key = Id::new("noctave_symbol");
+    let texture = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
         let icon = crate::branding::icon();
-        let image = egui::ColorImage::from_rgba_unmultiplied(
-            [icon.width as usize, icon.height as usize], &icon.rgba,
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
         );
-        let texture = ctx.load_texture(crate::branding::NAME, image, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
-        texture
+        let handle = ctx.load_texture("Noctave Lab", pixels, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|d| d.insert_temp(key, handle.clone()));
+        handle
     });
-    painter.image(texture.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    painter.image(texture.id(), rect.expand(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)), Color32::WHITE);
 }
 
 pub fn draw_arc(
@@ -126,24 +124,24 @@ pub fn draw_interactive_param_card(
     }
     let p = ui.painter();
     let bg = if pending {
-        Color32::from_rgb(240, 247, 255)
+        colors().soft
     } else if resp.hovered() && !read_only {
-        SURFACE_WHITE
+        colors().panel
     } else {
-        SURFACE_SUBTLE
+        colors().side
     };
     let border = if resp.dragged() || resp.has_focus() {
-        ACCENT_BLUE
+        colors().accent
     } else if resp.hovered() && !read_only {
-        BORDER_STRONG
+        colors().edge
     } else {
-        BORDER_SUBTLE
+        colors().line
     };
 
-    p.rect_filled(rect, CornerRadius::same(8), bg);
+    p.rect_filled(rect, CornerRadius::same(5), bg);
     p.rect_stroke(
         rect,
-        CornerRadius::same(8),
+        CornerRadius::same(5),
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
@@ -157,7 +155,7 @@ pub fn draw_interactive_param_card(
         Align2::LEFT_CENTER,
         name,
         theme::font_semibold(11.0),
-        if read_only { TEXT_MUTED } else { TEXT_SECONDARY },
+        if read_only { colors().muted } else { colors().secondary },
     );
     p.text(
         Pos2::new(rect.right() - 10.0, rect.top() + 13.0),
@@ -172,7 +170,7 @@ pub fn draw_interactive_param_card(
         } else {
             theme::font_regular(11.0)
         },
-        TEXT_MUTED,
+        colors().muted,
     );
 
     let display_progress = updated.unwrap_or(progress).clamp(0.0, 1.0);
@@ -185,14 +183,14 @@ pub fn draw_interactive_param_card(
         Align2::LEFT_CENTER,
         value,
         theme::font_mono(10.5),
-        TEXT_PRIMARY,
+        colors().text,
     );
 
-    p.rect_filled(bar_rect, CornerRadius::same(2), BORDER_SUBTLE);
+    p.rect_filled(bar_rect, CornerRadius::same(2), colors().line);
     if display_progress > 0.01 {
         let fill_w = (bar_rect.width() * display_progress).max(4.0);
         let fill_rect = Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
-        p.rect_filled(fill_rect, CornerRadius::same(2), ACCENT_BLUE);
+        p.rect_filled(fill_rect, CornerRadius::same(2), colors().accent);
     }
     if !read_only {
         let mut normalized = display_progress;
@@ -309,7 +307,7 @@ fn draw_interactive_knob(
         Align2::CENTER_CENTER,
         label,
         theme::font_regular(10.5),
-        TEXT_MUTED,
+        colors().muted,
     );
 
     let center = Pos2::new(rect.center().x, rect.top() + 20.0 + knob_radius);
@@ -323,7 +321,7 @@ fn draw_interactive_knob(
         knob_radius + 3.0,
         start_a,
         start_a + sweep,
-        Stroke::new(2.2_f32, BORDER_SUBTLE),
+        Stroke::new(2.2_f32, colors().line),
         24,
     );
     if val > 0.01 {
@@ -333,21 +331,21 @@ fn draw_interactive_knob(
             knob_radius + 3.0,
             start_a,
             active_end,
-            Stroke::new(2.4_f32, ACCENT_BLUE),
+            Stroke::new(2.4_f32, colors().accent),
             24,
         );
     }
 
-    p.circle_filled(center, knob_radius - 1.5, SURFACE_WHITE);
+    p.circle_filled(center, knob_radius - 1.5, colors().panel);
     p.circle_stroke(
         center,
         knob_radius - 1.5,
         Stroke::new(
             1.1_f32,
             if resp.hovered() || resp.dragged() {
-                ACCENT_BLUE
+                colors().accent
             } else {
-                BORDER_STRONG
+                colors().edge
             },
         ),
     );
@@ -361,7 +359,7 @@ fn draw_interactive_knob(
         center.x + (knob_radius - 3.5) * angle.cos(),
         center.y + (knob_radius - 3.5) * angle.sin(),
     );
-    p.line_segment([p0, p1], Stroke::new(1.8_f32, TEXT_PRIMARY));
+    p.line_segment([p0, p1], Stroke::new(1.8_f32, colors().text));
 
     let pill_w = (col_width - 2.0).clamp(42.0, 68.0);
     let pill_rect = Rect::from_center_size(
@@ -525,11 +523,11 @@ pub fn draw_interactive_eq_graph(
     }
 
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
+    p.rect_filled(rect, CornerRadius::same(5), colors().side);
     p.rect_stroke(
         rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        CornerRadius::same(5),
+        Stroke::new(1.0_f32, colors().line),
         StrokeKind::Inside,
     );
 
@@ -537,14 +535,14 @@ pub fn draw_interactive_eq_graph(
         let x = freq_to_x(f);
         p.line_segment(
             [Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())],
-            Stroke::new(0.8_f32, Color32::from_rgb(235, 240, 246)),
+            Stroke::new(0.8_f32, colors().line),
         );
     }
 
     let mid_y = plot.center().y;
     p.line_segment(
         [Pos2::new(plot.left(), mid_y), Pos2::new(plot.right(), mid_y)],
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, colors().line),
     );
 
     let samples = 64;
@@ -569,7 +567,7 @@ pub fn draw_interactive_eq_graph(
         ];
         p.add(Shape::convex_polygon(poly, fill_color, Stroke::NONE));
     }
-    p.add(Shape::line(curve_pts, Stroke::new(2.0_f32, ACCENT_BLUE)));
+    p.add(Shape::line(curve_pts, Stroke::new(2.0_f32, colors().accent)));
 
     for (i, b) in bands.iter().enumerate() {
         let bx = freq_to_x(b.frequency_hz);
@@ -581,12 +579,12 @@ pub fn draw_interactive_eq_graph(
         let pos = Pos2::new(bx, by);
         if i == *active_band {
             p.circle_filled(pos, 7.0, Color32::from_rgba_unmultiplied(22, 132, 230, 42));
-            p.circle_filled(pos, 4.0, ACCENT_BLUE);
+            p.circle_filled(pos, 4.0, colors().accent);
         } else if b.enabled {
-            p.circle_filled(pos, 3.4, SURFACE_WHITE);
-            p.circle_stroke(pos, 3.4, Stroke::new(1.5_f32, ACCENT_BLUE));
+            p.circle_filled(pos, 3.4, colors().panel);
+            p.circle_stroke(pos, 3.4, Stroke::new(1.5_f32, colors().accent));
         } else {
-            p.circle_filled(pos, 2.8, TEXT_FAINT);
+            p.circle_filled(pos, 2.8, colors().faint);
         }
     }
     changed
@@ -604,11 +602,11 @@ pub fn draw_reverb_waveform_params(
     let (rect, _resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let p = ui.painter();
 
-    p.rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
+    p.rect_filled(rect, CornerRadius::same(5), colors().side);
     p.rect_stroke(
         rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        CornerRadius::same(5),
+        Stroke::new(1.0_f32, colors().line),
         StrokeKind::Inside,
     );
 
@@ -632,9 +630,9 @@ pub fn draw_reverb_waveform_params(
         let half_h = (inner.height() * 0.46 * env * mod_wave * gain_scale).max(2.0);
         let x = inner.left() + i as f32 * step + step * 0.45;
         let color = if t < gap_frac + 0.35 {
-            Color32::from_rgb(56, 138, 214)
+            colors().accent
         } else {
-            Color32::from_rgb(132, 178, 224)
+            colors().outline
         };
         p.line_segment(
             [Pos2::new(x, cy - half_h), Pos2::new(x, cy + half_h)],
@@ -654,18 +652,18 @@ pub fn draw_compressor_graph_params(
     let (rect, _resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let p = ui.painter();
 
-    p.rect_filled(rect, CornerRadius::same(8), SURFACE_SUBTLE);
+    p.rect_filled(rect, CornerRadius::same(5), colors().side);
     p.rect_stroke(
         rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        CornerRadius::same(5),
+        Stroke::new(1.0_f32, colors().line),
         StrokeKind::Inside,
     );
 
     let plot = rect.shrink2(Vec2::new(10.0, 10.0));
     let start_pt = Pos2::new(plot.left(), plot.bottom());
     let tr = Pos2::new(plot.right(), plot.top());
-    p.line_segment([start_pt, tr], Stroke::new(1.0_f32, BORDER_SUBTLE));
+    p.line_segment([start_pt, tr], Stroke::new(1.0_f32, colors().line));
 
     let thresh_norm = ((threshold_db + 48.0) / 48.0).clamp(0.12, 0.88);
     let ratio_clamped = ratio.clamp(1.0, 20.0);
@@ -709,15 +707,15 @@ pub fn draw_compressor_graph_params(
         Stroke::NONE,
     ));
 
-    p.add(Shape::line(vec![p0, knee_pt, end_pt], Stroke::new(2.0_f32, ACCENT_BLUE)));
-    p.circle_filled(knee_pt, 3.2, ACCENT_BLUE);
+    p.add(Shape::line(vec![p0, knee_pt, end_pt], Stroke::new(2.0_f32, colors().accent)));
+    p.circle_filled(knee_pt, 3.2, colors().accent);
 
     p.text(
         Pos2::new(plot.left() + 4.0, plot.bottom() - 2.0),
         Align2::LEFT_BOTTOM,
         format!("{:.0} dB · {:.1}:1", threshold_db, ratio),
         theme::font_mono(9.5),
-        TEXT_PRIMARY,
+        colors().text,
     );
 }
 
@@ -740,35 +738,30 @@ pub fn draw_clip_card(
     active: bool,
     is_idea: bool,
 ) {
-    let (title, content, locked) = (&clip.name, &clip.content, clip.locked);
-    let base_tint = if is_idea {
-        Color32::from_rgb(237, 233, 254)
-    } else if matches!(content, ClipContent::Audio { .. }) {
-        Color32::from_rgb(224, 242, 254)
-    } else {
-        ACCENT_BLUE_TINT
-    };
-    let bg = if active {
-        base_tint
-    } else {
-        base_tint.gamma_multiply(0.92)
-    };
+    let content = &clip.content;
     let accent = if is_idea {
-        ACCENT_PURPLE
+        colors().purple
     } else if matches!(content, ClipContent::Audio { .. }) {
-        ACCENT_CYAN
+        colors().cyan
     } else {
-        ACCENT_BLUE
+        colors().accent
     };
-    let border = if active { accent } else { ACCENT_BLUE_BORDER };
+    draw_track_clip(painter, rect, clip, bpm, timeline, active, accent);
+}
 
-    painter.rect_filled(rect, CornerRadius::same(6), bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(6),
-        Stroke::new(if active { 1.5_f32 } else { 1.1_f32 }, border),
-        StrokeKind::Inside,
-    );
+pub(crate) fn draw_track_clip(
+    painter: &Painter, rect: Rect, clip: &crate::model::Clip, bpm: f64,
+    timeline: &TempoTimeline, active: bool, accent: Color32,
+) {
+    let (title, content, locked) = (&clip.name, &clip.content, clip.locked);
+    let bg = egui::Rgba::from(colors().canvas);
+    let tinted = egui::lerp(bg..=egui::Rgba::from(accent), if active { 0.19 } else { 0.08 });
+    let bg = Color32::from(tinted);
+    painter.rect_filled(rect, 3, bg);
+    painter.hline((rect.left()+1.0)..=(rect.right()-1.0),rect.top()+0.8,Stroke::new(1.5_f32, accent));
+    if active {
+        painter.rect_stroke(rect, 3, Stroke::new(1.5_f32, accent), StrokeKind::Inside);
+    }
 
     let visible = rect.intersect(painter.clip_rect());
     let title_clip = Rect::from_min_max(
@@ -776,17 +769,18 @@ pub fn draw_clip_card(
         Pos2::new(visible.right() - 5.0, (rect.top() + 15.0).min(rect.bottom())),
     );
     let title_label = if locked {
-        format!("🔒 {title}")
+        format!("{} {title}", egui_phosphor::regular::LOCK_SIMPLE)
     } else {
         title.to_string()
     };
-    if title_clip.is_positive() {
-        painter.with_clip_rect(title_clip).text(
+    if title_clip.width() >= 14.0 && title_clip.is_positive() {
+        theme::cell_label(
+            &painter.with_clip_rect(title_clip),
             Pos2::new(visible.left() + 7.0, rect.top() + 8.0),
-            Align2::LEFT_CENTER,
-            title_label,
-            theme::font_semibold(9.5),
-            TEXT_PRIMARY,
+            title_clip.right(),
+            &title_label,
+            theme::font_semibold(10.5),
+            accent,
         );
     }
 

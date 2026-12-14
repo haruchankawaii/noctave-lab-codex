@@ -6,24 +6,58 @@ pub mod library;
 pub mod mixing;
 pub mod modals;
 pub mod top_bar;
+mod studio;
+mod browser;
 mod tempo_detect;
 
 use crate::effects::{AudioEffect, EffectKind};
 use crate::model::{AudioInputSource, TrackKind};
 use crate::routing::MixerNode;
-use crate::theme;
+use crate::theme::{self, colors};
 use crate::ui::{AudioView, BottomTab, DawUi, UiAction, UiPlugin, WorkspaceTab};
 use eframe::egui::{self, Color32, Stroke};
 use uuid::Uuid;
 
 pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec<UiAction> {
+    // Cover the native clear color between docked panels, including fractional DPI seams.
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.content_rect(), 0, colors().line);
     ui_state.reconcile_string_midi_focus();
     let mut actions = Vec::new();
 
-    handle_shortcuts(ui_state, ctx, audio, &mut actions);
+    #[cfg(feature = "ui-screenshot")]
+    if std::env::var_os("DAW_SCREENSHOT_OFFLINE").is_some() {
+        match std::env::var("DAW_SCREENSHOT_VIEW").as_deref() {
+            Ok("studio-library") => library::set_expanded(ctx, true),
+            Ok("studio-light") if !theme::is_light() => theme::toggle_theme(ctx),
+            Ok("studio-mixer") => {
+                ui_state.workspace = WorkspaceTab::Mixing;
+                ui_state.show_inspector = false;
+                ui_state.show_bottom_dock = false;
+                ui_state.show_library = false;
+            }
+            Ok("studio-chorus") => {
+                ui_state.pixels_per_beat = 12.0;
+                ui_state.timeline_scroll_beats = 120.0;
+            }
+            _ => {}
+        }
+    }
+    if library::expanded(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.wants_keyboard_input() {
+        library::set_expanded(ctx, false);
+    } else {
+        handle_shortcuts(ui_state, ctx, audio, &mut actions);
+    }
 
-    // 1. Top transport & header bar (54px)
     top_bar::show(ui_state, ctx, audio, &mut actions);
+    studio::show(ui_state, ctx, audio, &mut actions);
+
+    if library::expanded(ctx) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(colors().canvas))
+            .show(ctx, |ui| browser::show(ui_state, ui, audio, &mut actions));
+        modals::show(ui_state, ctx, audio, &mut actions);
+        return actions;
+    }
 
     let sidebar_min = [if ui_state.show_library { 150.0 } else { 0.0 },
         if ui_state.show_inspector { 180.0 } else { 0.0 }];
@@ -33,7 +67,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
     ];
     let minimum = sidebar_min.iter().sum::<f32>();
     let extra = preferred.iter().sum::<f32>() - minimum;
-    let scale = ((ctx.content_rect().width() - 540.0 - minimum) / extra.max(1.0)).clamp(0.0, 1.0);
+    let scale = ((ctx.available_rect().width() - 540.0 - minimum) / extra.max(1.0)).clamp(0.0, 1.0);
     let panel_width = |index: usize| sidebar_min[index] + (preferred[index] - sidebar_min[index]) * scale;
 
     // 2. Left library browser
@@ -50,24 +84,24 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
     egui::CentralPanel::default()
         .frame(
             egui::Frame::NONE
-                .fill(theme::BG_CANVAS)
-                .inner_margin(egui::Margin::same(12)),
+                .fill(colors().canvas)
+                .inner_margin(egui::Margin::same(0)),
         )
         .show(ctx, |ui| {
             if let Some(err) = &audio.audio_error {
                 egui::Frame::NONE
-                    .fill(Color32::from_rgb(254, 242, 242))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::PLAYHEAD_RED))
-                    .corner_radius(egui::CornerRadius::same(8))
+                    .fill(colors().danger.gamma_multiply(0.14))
+                    .stroke(egui::Stroke::new(1.0_f32, colors().danger))
+                    .corner_radius(egui::CornerRadius::same(5))
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(theme::text_semibold(
                                 "Audio Engine:",
                                 11.5,
-                                theme::PLAYHEAD_RED,
+                                colors().danger,
                             ));
-                            ui.label(theme::text_regular(err, 11.5, theme::TEXT_PRIMARY));
+                            ui.label(theme::text_regular(err, 11.5, colors().text));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -84,16 +118,16 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
 
             if !ui_state.status_toast.is_empty() {
                 egui::Frame::NONE
-                    .fill(theme::ACCENT_BLUE_SOFT)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_BLUE_BORDER))
-                    .corner_radius(egui::CornerRadius::same(8))
+                    .fill(colors().soft)
+                    .stroke(egui::Stroke::new(1.0_f32, colors().outline))
+                    .corner_radius(egui::CornerRadius::same(5))
                     .inner_margin(egui::Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(theme::text_semibold(
                                 &ui_state.status_toast,
                                 11.5,
-                                theme::ACCENT_BLUE,
+                                colors().accent,
                             ));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -109,7 +143,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
             }
 
             let full_rect = ui.available_rect_before_wrap();
-            let splitter_h = 10.0_f32;
+            let splitter_h = 8.0_f32;
             let dock_id = egui::Id::new("workspace_bottom_dock_h");
 
             if ui_state.show_bottom_dock {
@@ -209,11 +243,11 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
                     grip_rect,
                     egui::CornerRadius::same(2),
                     if split_resp.dragged() {
-                        crate::theme::ACCENT_BLUE
+                        colors().accent
                     } else if split_resp.hovered() {
-                        crate::theme::TEXT_MUTED
+                        colors().muted
                     } else {
-                        crate::theme::BORDER_STRONG
+                        colors().edge
                     },
                 );
 
@@ -234,13 +268,13 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
                     if over_dock {
                         ui.painter().rect_filled(
                             dock_rect,
-                            egui::CornerRadius::same(10),
-                            theme::ACCENT_BLUE.gamma_multiply(0.06),
+                            egui::CornerRadius::same(5),
+                            colors().accent.gamma_multiply(0.06),
                         );
                         ui.painter().rect_stroke(
                             dock_rect,
-                            egui::CornerRadius::same(10),
-                            Stroke::new(2.0_f32, theme::ACCENT_BLUE),
+                            egui::CornerRadius::same(5),
+                            Stroke::new(2.0_f32, colors().accent),
                             egui::StrokeKind::Inside,
                         );
                         if !ctx.input(|i| i.pointer.primary_down()) {
@@ -1094,7 +1128,7 @@ pub fn remove_effect(
 pub fn hairline_sep(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(1.0, 20.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, 0.0, theme::BORDER_SUBTLE);
+        .rect_filled(rect, 0.0, colors().line);
 }
 
 fn guitar_di_inputs(ui: &mut egui::Ui, audio: &AudioView) -> Option<UiAction> {
@@ -1191,7 +1225,7 @@ pub fn consume_ctrl_wheel(ui: &egui::Ui, viewport: egui::Rect) -> Option<(egui::
 pub fn meter_bar(ui: &mut egui::Ui, peak: f32, width: f32, height: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(width, height), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, Color32::from_rgb(226, 232, 240));
+    p.rect_filled(rect, 3.0, colors().line);
     let frac = peak.clamp(0.0, 1.0);
     if frac > 0.005 {
         let fill = egui::Rect::from_min_max(
@@ -1199,18 +1233,18 @@ pub fn meter_bar(ui: &mut egui::Ui, peak: f32, width: f32, height: f32) {
             egui::Pos2::new(rect.left() + rect.width() * frac, rect.bottom()),
         );
         let color = if peak > 0.92 {
-            theme::PLAYHEAD_RED
+            colors().danger
         } else if peak > 0.72 {
-            theme::ACCENT_AMBER
+            colors().amber
         } else {
-            theme::ACCENT_GREEN
+            colors().green
         };
         p.rect_filled(fill, 3.0, color);
     }
     p.rect_stroke(
         rect,
         3.0,
-        Stroke::new(0.8_f32, theme::BORDER_SUBTLE),
+        Stroke::new(0.8_f32, colors().line),
         egui::StrokeKind::Inside,
     );
 }
@@ -1433,14 +1467,14 @@ fn draw_drag_card(
         (pos.y + 10.0).min(screen.bottom() - card_h - 6.0).max(screen.top()),
     );
     let badge_bg = if is_inst {
-        theme::ACCENT_BLUE_SOFT
+        colors().soft
     } else {
-        Color32::from_rgb(224, 242, 254)
+        colors().soft
     };
     let badge_fg = if is_inst {
-        theme::ACCENT_BLUE
+        colors().accent
     } else {
-        theme::ACCENT_CYAN
+        colors().cyan
     };
 
     let rect = egui::Rect::from_min_size(origin, egui::vec2(card_w, card_h));
@@ -1450,11 +1484,11 @@ fn draw_drag_card(
         egui::CornerRadius::same(9),
         Color32::from_rgba_unmultiplied(15, 23, 42, 28),
     );
-    p.rect_filled(rect, egui::CornerRadius::same(9), theme::SURFACE_WHITE);
+    p.rect_filled(rect, egui::CornerRadius::same(9), colors().panel);
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(9),
-        Stroke::new(1.5_f32, theme::ACCENT_BLUE),
+        Stroke::new(1.5_f32, colors().accent),
         egui::StrokeKind::Inside,
     );
     let badge_rect = egui::Rect::from_min_size(
@@ -1469,14 +1503,14 @@ fn draw_drag_card(
         egui::Align2::LEFT_TOP,
         title,
         theme::font_semibold(12.0),
-        theme::TEXT_PRIMARY,
+        colors().text,
     );
     p_clip.text(
         egui::Pos2::new(tx, rect.top() + 23.0),
         egui::Align2::LEFT_TOP,
         subtitle,
         theme::font_regular(10.0),
-        theme::ACCENT_BLUE,
+        colors().accent,
     );
 }
 
@@ -2526,6 +2560,58 @@ mod tests {
         click_button_at(ctx, ui, audio, pos, egui::PointerButton::Primary)
     }
 
+    #[test]
+    fn studio_theme_is_context_local_and_leaves_project_untouched() {
+        let ctx = egui::Context::default();
+        let other = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+        let before = serde_json::to_value(&ui.project).unwrap();
+        for (context, light) in [(&ctx, false), (&ctx, true), (&other, false), (&ctx, true)] {
+            let _ = context.run(egui::RawInput::default(), |c| {
+                let _ = ui.show(c, &audio);
+                assert_eq!(theme::is_light(), light);
+                assert_eq!(c.style().visuals.dark_mode, !light);
+                assert_ne!(colors().accent, colors().on_accent);
+            });
+            if !light && std::ptr::eq(context, &ctx) { theme::toggle_theme(&ctx); }
+        }
+        assert_eq!(before, serde_json::to_value(&ui.project).unwrap());
+    }
+
+    #[test]
+    fn studio_browser_loads_real_factory_preset_only_on_confirmation() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        let audio = AudioView::default();
+        let before = serde_json::to_value(&ui.project).unwrap();
+        let _ = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let rail = find_rendered_text(&frame, "Library").0.unwrap();
+        assert!(click_at(&ctx, &mut ui, &audio, rail).is_empty());
+        assert!(library::expanded(&ctx));
+        let _ = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let preset = crate::synth::SynthPreset::ALL[0];
+        let (name, character) = preset.name().split_once(" · ").unwrap();
+        let row = find_rendered_text(&frame, name).0.unwrap();
+        assert!(find_rendered_text(&frame, character).0.is_some());
+        assert!(click_at(&ctx, &mut ui, &audio, row).is_empty());
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let load = find_rendered_text(&frame, "Create MIDI track").0.unwrap();
+        let actions = click_at(&ctx, &mut ui, &audio, load);
+        assert!(matches!(actions.as_slice(), [UiAction::LoadNativeSynth {track:None,settings}] if *settings == preset.settings()));
+        assert!(!library::expanded(&ctx));
+        library::set_expanded(&ctx, true);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let recent = find_rendered_text(&frame, "Recently used").0.unwrap();
+        assert!(click_at(&ctx, &mut ui, &audio, recent).is_empty());
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        assert!(find_rendered_text(&frame, preset.name()).0.is_some());
+        assert!(find_rendered_text(&frame, crate::synth::SynthPreset::ALL[1].name()).0.is_none());
+        assert_eq!(before, serde_json::to_value(&ui.project).unwrap());
+    }
+
     fn piano_roll_fixture(
         notes: Vec<Note>,
         source_offset: f64,
@@ -2553,7 +2639,7 @@ mod tests {
     fn piano_roll_grid_origin(frame: &egui::FullOutput) -> egui::Pos2 {
         frame.shapes.iter().find_map(|shape| {
             if let egui::Shape::LineSegment { points, stroke } = &shape.shape
-                && stroke.color == theme::PLAYHEAD_RED
+                && stroke.color == colors().playhead
                 && (stroke.width - 1.5).abs() < 0.01
                 && points[1].y - points[0].y > 100.0
             {
@@ -2713,7 +2799,7 @@ mod tests {
                     && (rect.rect.width() == 44.0 || rect.rect.width() == 64.0)
                     && rect.rect.height() == 3.0
                     && rect.corner_radius == egui::CornerRadius::same(2)
-                    && [theme::BORDER_STRONG, theme::TEXT_MUTED, theme::ACCENT_BLUE].contains(&rect.fill)
+                    && [colors().edge, colors().muted, colors().accent].contains(&rect.fill)
                 {
                     Some(rect.rect.center())
                 } else {
@@ -2792,7 +2878,7 @@ mod tests {
             let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
             frame.shapes.iter().find_map(|shape| {
                 if let egui::Shape::LineSegment { points, stroke } = &shape.shape
-                    && stroke.color == crate::theme::PLAYHEAD_RED
+                    && stroke.color == colors().playhead
                     && (points[1].y - points[0].y) > 200.0
                 {
                     Some((points[0].x, shape.clip_rect.center().x))
@@ -2831,7 +2917,7 @@ mod tests {
             let (_, frame) = run_frame_events(&ctx, ui, &audio, vec![]);
             frame.shapes.iter().filter_map(|shape| {
                 if let egui::Shape::LineSegment { points, stroke } = &shape.shape
-                    && stroke.color == crate::theme::ACCENT_CYAN
+                    && stroke.color == colors().cyan
                     && stroke.width == 1.4
                 {
                     Some((points[1].y - points[0].y).abs())
@@ -2900,6 +2986,37 @@ mod tests {
         click_at(&ctx, &mut ui, &audio, hint);
         assert_eq!(ui.project.tracks.len(), 2);
         assert_eq!(ui.workspace, WorkspaceTab::Ideas);
+    }
+
+    #[test]
+    fn mixer_keeps_stereo_output_visible_in_large_sessions() {
+        let ctx = egui::Context::default();
+        let mut ui = DawUi::new();
+        ui.workspace = WorkspaceTab::Mixing;
+        ui.show_bottom_dock = false;
+        ui.show_inspector = false;
+        for _ in 0..20 {
+            ui.project.add_track(TrackKind::Midi);
+        }
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &AudioView::default(), vec![]);
+        let output = find_rendered_text(&frame, "Stereo output").0.unwrap();
+        assert!(output.x > 1240.0 && output.x < 1440.0);
+    }
+
+    #[test]
+    fn piano_roll_opens_low_clips_in_view_without_moving_notes() {
+        let note = Note { pitch: 42, start_beat: 0.0, length_beats: 1.0, velocity: 0.75, string_position: None };
+        let (ctx, mut ui, audio, id, _) = piano_roll_fixture(vec![note], 0.0);
+        let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
+        let origin = piano_roll_grid_origin(&frame);
+        let pitch = crate::ui::note_name(42);
+        assert!(frame.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(t) = &shape.shape {
+                t.galley.text() == pitch && t.pos.x > origin.x && t.pos.y >= origin.y
+                    && shape.clip_rect.contains(t.pos)
+            } else { false }
+        }));
+        assert_eq!(ui.project.find_clip(id).unwrap().effective_notes()[0].pitch, 42);
     }
 
     #[test]
@@ -3264,7 +3381,7 @@ mod tests {
         let spectrum = find_rendered_text(&auto_out, "Reference spectrum").0.unwrap();
         let bars = auto_out.shapes.iter().filter(|clipped| {
             let egui::Shape::Rect(shape) = &clipped.shape else { return false };
-            shape.fill == theme::ACCENT_BLUE
+            shape.fill == colors().accent
                 && shape.corner_radius == egui::CornerRadius::same(2)
                 && shape.rect.top() > spectrum.y
                 && (shape.rect.bottom() - spectrum.y) < 75.0

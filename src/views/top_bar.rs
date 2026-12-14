@@ -1,19 +1,12 @@
 use crate::export::{ExportFormat, RenderQuality};
 use crate::harmony::{pitch_class_name, TonalMode};
 use crate::phosphor::regular as icons;
-use crate::theme::{
-    self, ACCENT_BLUE, ACCENT_BLUE_BORDER, ACCENT_BLUE_HOVER, ACCENT_BLUE_SOFT, BORDER_STRONG,
-    BORDER_SUBTLE, PLAYHEAD_RED, SURFACE_MUTED, SURFACE_SUBTLE, SURFACE_WHITE, TEXT_FAINT,
-    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
-use crate::ui::{AssistantModal, AudioView, DawUi, UiAction, WorkspaceTab};
+use crate::theme::{self, colors};
+use crate::ui::{AssistantModal, AudioView, DawUi, UiAction};
 use crate::widgets;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
-
-const SKY_SOLID: Color32 = Color32::from_rgb(14, 165, 233);
-const SKY_SOLID_HOVER: Color32 = Color32::from_rgb(2, 132, 199);
 
 pub fn show(
     ui_state: &mut DawUi,
@@ -21,16 +14,17 @@ pub fn show(
     audio: &AudioView,
     actions: &mut Vec<UiAction>,
 ) {
-    let extra_status_width = if audio.count_in_beats_remaining > 0.0 { 90.0 } else { 0.0 }
+    let extra_status_width = if audio.export_pending { 22.0 } else { 0.0 }
+        + if audio.count_in_beats_remaining > 0.0 { 90.0 } else { 0.0 }
         + if audio.low_latency_recording_active { 86.0 } else { 0.0 };
-    let compact = ctx.content_rect().width() < 1_265.0 + extra_status_width;
-    egui::TopBottomPanel::top("top_bar")
-        .exact_height(if compact { 86.0 } else { 56.0 })
+    let compact = ctx.available_rect().width() < 1_225.0 + extra_status_width;
+    egui::TopBottomPanel::top("top_bar").show_separator_line(false)
+        .exact_height(if compact { 86.0 } else { 62.0 })
         .frame(
             egui::Frame::NONE
-                .fill(SURFACE_WHITE)
-                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                .inner_margin(Margin::symmetric(14, 0)),
+                .fill(colors().side)
+                .stroke(Stroke::new(1.0_f32, colors().line))
+                .inner_margin(Margin::symmetric(15, 0)),
         )
         .show(ctx, |ui| {
             let full = ui.available_rect_before_wrap();
@@ -61,10 +55,10 @@ pub fn show(
                     let sub_text = format!("{session_name} · {status_suffix}");
                     let sub_w = ui
                         .painter()
-                        .layout_no_wrap(sub_text.clone(), theme::font_regular(10.5), TEXT_MUTED)
+                        .layout_no_wrap(sub_text.clone(), theme::font_regular(10.5), colors().muted)
                         .size()
                         .x;
-                    let brand_w = sub_w.max(92.0).clamp(96.0, 156.0);
+                    let brand_w = sub_w.clamp(108.0, 174.0);
                     let (brand_rect, file_resp) =
                         ui.allocate_exact_size(Vec2::new(brand_w, 34.0), Sense::click());
                     let p_brand = ui.painter().with_clip_rect(brand_rect);
@@ -72,18 +66,18 @@ pub fn show(
                         Pos2::new(brand_rect.left(), brand_rect.center().y - 6.5),
                         Align2::LEFT_CENTER,
                         crate::branding::NAME,
-                        theme::font_bold(13.5),
-                        TEXT_PRIMARY,
+                        theme::font_bold(15.0),
+                        colors().text,
                     );
-                    p_brand.text(
-                        Pos2::new(brand_rect.left(), brand_rect.center().y + 8.0),
-                        Align2::LEFT_CENTER,
-                        sub_text,
-                        theme::font_regular(10.5),
-                        if file_resp.hovered() { ACCENT_BLUE } else { TEXT_MUTED },
-                    );
-                    let file_resp = file_resp
-                        .on_hover_text("Project menu (New, Open, Save, Import, VST3 Scan)");
+                    let status = format!(" · {status_suffix}");
+                    let baseline = brand_rect.center().y + 8.0;
+                    let status_w = p_brand.layout_no_wrap(status.clone(), theme::font_regular(10.5), colors().muted).size().x;
+                    let split = brand_rect.left() + sub_w.min(brand_w) - status_w;
+                    theme::cell_label(&p_brand, Pos2::new(brand_rect.left(), baseline), split, &session_name,
+                        theme::font_regular(10.5), if file_resp.hovered() { colors().accent } else { colors().muted });
+                    p_brand.text(Pos2::new(split, baseline), Align2::LEFT_CENTER, status,
+                        theme::font_regular(10.5), if ui_state.dirty { colors().amber } else { colors().muted });
+                    let file_resp = file_resp.on_hover_text(format!("{sub_text}\nProject menu (New, Open, Save, Import, VST3 Scan)"));
 
                     let file_id = ui.make_persistent_id("top_project_menu");
                     egui::Popup::menu(&file_resp).id(file_id).show(|ui| {
@@ -144,81 +138,20 @@ pub fn show(
 
                     ui.add_space(2.0);
 
-                    // Segmented Workspace Mode Switcher: Arrange | Ideas | Mixing (strict 32px height)
-                    let seg_specs = [
-                        (WorkspaceTab::Arrange, "Arrange"),
-                        (WorkspaceTab::Ideas, "Ideas"),
-                        (WorkspaceTab::Mixing, "Mixing"),
-                    ];
-                    let seg_widths: Vec<f32> = seg_specs
-                        .iter()
-                        .map(|(_, lbl)| {
-                            ui.painter()
-                                .layout_no_wrap(lbl.to_string(), theme::font_semibold(12.0), TEXT_PRIMARY)
-                                .size()
-                                .x
-                                + 20.0
-                        })
-                        .collect();
-                    let seg_total_w = seg_widths.iter().sum::<f32>() + 10.0;
-                    let (seg_shell_rect, _) =
-                        ui.allocate_exact_size(Vec2::new(seg_total_w, 32.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(seg_shell_rect, CornerRadius::same(10), SURFACE_SUBTLE);
-                    ui.painter().rect_stroke(
-                        seg_shell_rect,
-                        CornerRadius::same(10),
-                        Stroke::new(1.0_f32, BORDER_SUBTLE),
-                        StrokeKind::Inside,
-                    );
-                    let mut sx = seg_shell_rect.left() + 3.0;
-                    for ((tab, label), w) in seg_specs.into_iter().zip(seg_widths) {
-                        let btn_rect = Rect::from_min_size(
-                            Pos2::new(sx, seg_shell_rect.center().y - 13.0),
-                            Vec2::new(w, 26.0),
-                        );
-                        let resp = ui.interact(btn_rect, ui.id().with(("ws_seg", label)), Sense::click());
-                        let active = ui_state.workspace == tab;
-                        if active {
-                            ui.painter()
-                                .rect_filled(btn_rect, CornerRadius::same(7), SURFACE_WHITE);
-                            ui.painter().rect_stroke(
-                                btn_rect,
-                                CornerRadius::same(7),
-                                Stroke::new(1.0_f32, BORDER_SUBTLE),
-                                StrokeKind::Inside,
-                            );
-                        } else if resp.hovered() {
-                            ui.painter().rect_filled(
-                                btn_rect,
-                                CornerRadius::same(7),
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 160),
-                            );
-                        }
-                        ui.painter().text(
-                            btn_rect.center(),
-                            Align2::CENTER_CENTER,
-                            label,
-                            theme::font_semibold(12.0),
-                            if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
-                        );
-                        if resp.clicked() {
-                            ui_state.workspace = tab;
-                        }
-                        sx += w + 2.0;
-                    }
-
-                    ui.add_space(4.0);
-
-                    // ── CENTER: Uniform Transport Controls (Play/Pause, Stop, Record) + Readout Pills ──
-
+                    // Workspace selection lives in the left rail.
+                    // Reserve the complete right-hand toolbar before centering playback.
+                    let ideal = full.width() * 0.5 - 286.0;
+                    let right_limit = full.width() - 577.0 - extra_status_width
+                        - if compact { 0.0 } else { 391.0 };
+                    let start = ideal.min(right_limit);
+                    ui.add_space((start - (ui.cursor().left() - full.left())).max(4.0));
                 // Circular Play / Pause (32x32 vector)
                 let (play_rect, play_resp) =
                     ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
                 let play_bg = if play_resp.hovered() {
-                    ACCENT_BLUE_HOVER
+                    colors().hover
                 } else {
-                    ACCENT_BLUE
+                    colors().accent
                 };
                 let play_center = play_rect.center();
                 ui.painter().circle_filled(play_center, 16.0, play_bg);
@@ -226,7 +159,7 @@ pub fn show(
                     ui.painter().circle_stroke(
                         play_center,
                         15.25,
-                        Stroke::new(1.5_f32, ACCENT_BLUE_BORDER),
+                        Stroke::new(1.5_f32, colors().outline),
                     );
                 }
                 if audio.playing {
@@ -242,9 +175,9 @@ pub fn show(
                         Vec2::new(bar_w, bar_h),
                     );
                     ui.painter()
-                        .rect_filled(left_bar, CornerRadius::same(1), Color32::WHITE);
+                        .rect_filled(left_bar, CornerRadius::same(1), colors().on_accent);
                     ui.painter()
-                        .rect_filled(right_bar, CornerRadius::same(1), Color32::WHITE);
+                        .rect_filled(right_bar, CornerRadius::same(1), colors().on_accent);
                 } else {
                     let c = play_center + Vec2::new(1.2, 0.0);
                     let tri = vec![
@@ -254,8 +187,8 @@ pub fn show(
                     ];
                     ui.painter().add(egui::Shape::convex_polygon(
                         tri,
-                        Color32::WHITE,
-                        Stroke::new(1.0_f32, Color32::WHITE),
+                        colors().on_accent,
+                        Stroke::new(1.0_f32, colors().on_accent),
                     ));
                 }
                 if play_resp
@@ -272,31 +205,15 @@ pub fn show(
                 // Circular Stop (32x32 vector)
                 let (stop_rect, stop_resp) =
                     ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
-                let stop_bg = if stop_resp.hovered() {
-                    SURFACE_MUTED
-                } else {
-                    SURFACE_WHITE
-                };
-                let stop_border = if stop_resp.hovered() {
-                    BORDER_STRONG
-                } else {
-                    BORDER_SUBTLE
-                };
-                ui.painter()
-                    .circle_filled(stop_rect.center(), 16.0, stop_bg);
-                ui.painter().circle_stroke(
-                    stop_rect.center(),
-                    15.5,
-                    Stroke::new(1.0_f32, stop_border),
-                );
+                theme::tool_background(ui, stop_rect, &stop_resp, false);
                 let stop_sq = Rect::from_center_size(stop_rect.center(), Vec2::splat(9.5));
                 ui.painter().rect_filled(
                     stop_sq,
                     CornerRadius::same(2),
                     if stop_resp.hovered() {
-                        TEXT_PRIMARY
+                        colors().text
                     } else {
-                        TEXT_SECONDARY
+                        colors().secondary
                     },
                 );
                 if stop_resp.on_hover_text("Stop & Return to Start").clicked() {
@@ -310,55 +227,31 @@ pub fn show(
                 let (rec_rect, rec_resp) =
                     ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
                 let rec_active = audio.recording;
-                let rec_bg = if rec_active {
-                    PLAYHEAD_RED
-                } else if rec_resp.hovered() {
-                    Color32::from_rgb(254, 242, 242)
-                } else {
-                    SURFACE_WHITE
-                };
-                let rec_border = if rec_active {
-                    Color32::from_rgb(220, 38, 38)
-                } else if rec_resp.hovered() {
-                    Color32::from_rgb(252, 165, 165)
-                } else {
-                    BORDER_SUBTLE
-                };
                 let rec_center = rec_rect.center();
-                ui.painter().circle_filled(rec_center, 16.0, rec_bg);
-                ui.painter()
-                    .circle_stroke(rec_center, 15.5, Stroke::new(1.0_f32, rec_border));
+                if rec_active || rec_resp.hovered() {
+                    ui.painter().circle_filled(rec_center, 14.0,
+                        if rec_active { colors().danger } else { colors().danger.gamma_multiply(0.16) });
+                }
                 if rec_active {
                     ui.painter().circle_stroke(
                         rec_center,
                         8.2,
                         Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
                     );
-                    ui.painter().circle_filled(rec_center, 4.6, Color32::WHITE);
+                    ui.painter().circle_filled(rec_center, 4.6, colors().on_accent);
                 } else {
                     ui.painter().circle_filled(
                         rec_center,
                         8.2,
                         Color32::from_rgba_unmultiplied(239, 68, 68, 28),
                     );
-                    ui.painter().circle_filled(rec_center, 4.8, PLAYHEAD_RED);
+                    ui.painter().circle_filled(rec_center, 4.8, colors().danger);
                 }
                 if rec_resp
                     .on_hover_text("Record on Selected / Armed Track")
                     .clicked()
                 {
-                    if audio.recording {
-                        actions.push(UiAction::StopRecording);
-                    } else if let Some(track) = ui_state
-                        .selected_track
-                        .or_else(|| ui_state.project.tracks.iter().find(|t| t.armed).map(|t| t.id))
-                        .or_else(|| ui_state.project.tracks.first().map(|t| t.id))
-                    {
-                        if let Some(t) = ui_state.project.find_track_mut(track) {
-                            t.armed = true;
-                        }
-                        actions.push(UiAction::StartRecording { track });
-                    }
+                    record(ui_state, audio, actions);
                 }
 
                 // Playhead | BPM | Time Signature | Key Signature Pills (matching header style)
@@ -369,13 +262,13 @@ pub fn show(
                     let (ci_r, _) = ui.allocate_exact_size(Vec2::new(82.0, 24.0), Sense::hover());
                     ui.painter().rect_filled(
                         ci_r,
-                        CornerRadius::same(12),
-                        Color32::from_rgb(254, 243, 199),
+                        CornerRadius::same(6),
+                        colors().amber.gamma_multiply(0.15),
                     );
                     ui.painter().rect_stroke(
                         ci_r,
-                        CornerRadius::same(12),
-                        Stroke::new(1.0_f32, theme::ACCENT_AMBER),
+                        CornerRadius::same(6),
+                        Stroke::new(1.0_f32, colors().amber),
                         StrokeKind::Inside,
                     );
                     ui.painter().text(
@@ -383,7 +276,7 @@ pub fn show(
                         Align2::CENTER_CENTER,
                         format!("COUNT-IN {:.0}", audio.count_in_beats_remaining.ceil()),
                         theme::font_semibold(10.0),
-                        theme::ACCENT_AMBER,
+                        colors().amber,
                     );
                 }
 
@@ -391,11 +284,11 @@ pub fn show(
                     let ll_txt = format!("LL REC ({})", audio.low_latency_bypassed_effects.len());
                     let (ll_r, ll_resp) =
                         ui.allocate_exact_size(Vec2::new(78.0, 24.0), Sense::hover());
-                    ui.painter().rect_filled(ll_r, CornerRadius::same(12), ACCENT_BLUE_SOFT);
+                    ui.painter().rect_filled(ll_r, CornerRadius::same(6), colors().soft);
                     ui.painter().rect_stroke(
                         ll_r,
-                        CornerRadius::same(12),
-                        Stroke::new(1.0_f32, ACCENT_BLUE),
+                        CornerRadius::same(6),
+                        Stroke::new(1.0_f32, colors().accent),
                         StrokeKind::Inside,
                     );
                     ui.painter().text(
@@ -403,7 +296,7 @@ pub fn show(
                         Align2::CENTER_CENTER,
                         &ll_txt,
                         theme::font_semibold(10.0),
-                        ACCENT_BLUE,
+                        colors().accent,
                     );
                     ll_resp.on_hover_text(
                         "Auto low-latency recording active — high-latency effects temporarily bypassed",
@@ -531,7 +424,7 @@ pub fn show(
                     } else {
                         format!("{} Export", icons::EXPORT)
                     };
-                    let export_resp = sky_export_button(ui, &export_label, 86.0, 32.0)
+                    let export_resp = export_button(ui, &export_label, if audio.export_pending { 108.0 } else { 86.0 }, 32.0)
                         .on_hover_text("Export Master Mix, Stems, MIDI, or Project");
                     let export_id = ui.make_persistent_id("top_export_menu");
                     egui::Popup::menu(&export_resp).id(export_id).show(|ui| {
@@ -586,7 +479,7 @@ pub fn show(
                             ui.close();
                         }
                         ui.separator();
-                        ui.label(theme::text_semibold("Bundle Audio Format", 11.0, TEXT_MUTED));
+                        ui.label(theme::text_semibold("Bundle Audio Format", 11.0, colors().muted));
                         for fmt in [ExportFormat::Wav, ExportFormat::Flac] {
                             if ui
                                 .selectable_label(ui_state.export_format_setting == fmt, fmt.label())
@@ -597,7 +490,7 @@ pub fn show(
                             }
                         }
                         ui.separator();
-                        ui.label(theme::text_semibold("Render Quality", 11.0, TEXT_MUTED));
+                        ui.label(theme::text_semibold("Render Quality", 11.0, colors().muted));
                         for q in [RenderQuality::Draft, RenderQuality::HighQuality] {
                             if ui
                                 .selectable_label(ui_state.export_quality_setting == q, q.label())
@@ -667,7 +560,12 @@ pub fn show(
                     )
                     .clicked()
                     {
-                        ui_state.show_library = !ui_state.show_library;
+                        if super::library::expanded(ctx) {
+                            super::library::set_expanded(ctx, false);
+                            ui_state.show_library = true;
+                        } else {
+                            ui_state.show_library = !ui_state.show_library;
+                        }
                     }
 
                     // Redo & Undo
@@ -701,13 +599,13 @@ pub fn show(
                         actions.push(UiAction::ProjectChanged);
                     }
 
-                    // Magic Wand AI & Studio Tools Pill (42x30, ACCENT_BLUE_SOFT)
+                    // Magic Wand AI & Studio Tools Pill (42x30, colors().soft)
                     let tools_resp = magic_wand_pill(ui, ui_state.assistant_modal != AssistantModal::None)
                         .on_hover_text("AI Assistants & Studio Tools");
                     let tools_id = ui.make_persistent_id("top_ai_tools_menu");
                     egui::Popup::menu(&tools_resp).id(tools_id).show(|ui| {
                         ui.set_min_width(210.0);
-                        ui.label(theme::text_semibold("COMPOSING GENERATORS", 10.0, TEXT_FAINT));
+                        ui.label(theme::text_semibold("COMPOSING GENERATORS", 10.0, colors().faint));
                         if ui.button("Harmony Generator").clicked() {
                             ui_state.open_harmony();
                             ui.close();
@@ -729,7 +627,7 @@ pub fn show(
                             ui.close();
                         }
                         ui.separator();
-                        ui.label(theme::text_semibold("AI MIX & MASTER", 10.0, TEXT_FAINT));
+                        ui.label(theme::text_semibold("AI MIX & MASTER", 10.0, colors().faint));
                         if ui.button("Mix Assistant...").clicked() {
                             ui_state.assistant_modal = AssistantModal::Mix;
                             ui.close();
@@ -743,77 +641,10 @@ pub fn show(
                             ui.close();
                         }
                         ui.separator();
-                        ui.label(theme::text_semibold("AUDIO TOOLS", 10.0, TEXT_FAINT));
-                        let selected_audio = ui_state.selected_clip.filter(|id| {
-                            ui_state.project.find_clip(*id).is_some_and(|clip|
-                                matches!(clip.content, crate::model::ClipContent::Audio { .. }))
-                        });
-                        if ui
-                            .add_enabled(selected_audio.is_some() && !audio.recording, egui::Button::new("Detect Tempo & Downbeat…"))
-                            .on_disabled_hover_text("Select an audio clip and finish any active take.")
-                            .clicked()
-                            && let Some(clip) = selected_audio
-                        {
-                            actions.push(UiAction::DetectTempo { clip });
-                            ui.close();
-                        }
-                        if ui.button("AI Stem Separation...").clicked() {
-                            ui_state.separation_dialog.open = true;
-                            ui.close();
-                        }
-                        if ui.button("Audio → MIDI Transcription...").clicked() {
-                            ui_state.transcription_dialog.open = true;
-                            ui.close();
-                        }
-                        if ui.button("Guitar & Bass Tuner...").clicked() {
-                            ui_state.tuner_open = true;
-                            ui.close();
-                        }
+                        ui.label(theme::text_semibold("AUDIO TOOLS", 10.0, colors().faint));
+                        audio_tools(ui_state, ui, audio, actions);
                     });
 
-                    // CPU / RAM Status Pill (strict 30px height, shown when space allows without overlap)
-                    if tools_rect.width() > 495.0 {
-                        let cpu_str = audio
-                            .performance
-                            .cpu_percent
-                            .map(|c| format!("{c:.0}%"))
-                            .unwrap_or_else(|| "--%".to_string());
-                        let ram_str = audio
-                            .performance
-                            .ram_bytes
-                            .map(|b| format!("{} MB", b / (1024 * 1024)))
-                            .unwrap_or_else(|| "-- MB".to_string());
-                        let status_text = format!("{} CPU {cpu_str} · {ram_str}", icons::CPU);
-                        let pill_w = ui
-                            .painter()
-                            .layout_no_wrap(status_text.clone(), theme::font_mono(10.5), TEXT_SECONDARY)
-                            .size()
-                            .x
-                            + 16.0;
-                        let (perf_rect, perf_resp) =
-                            ui.allocate_exact_size(Vec2::new(pill_w, 30.0), Sense::click());
-                        ui.painter()
-                            .rect_filled(perf_rect, CornerRadius::same(8), SURFACE_SUBTLE);
-                        ui.painter().rect_stroke(
-                            perf_rect,
-                            CornerRadius::same(8),
-                            Stroke::new(1.0_f32, BORDER_SUBTLE),
-                            StrokeKind::Inside,
-                        );
-                        ui.painter().text(
-                            perf_rect.center(),
-                            Align2::CENTER_CENTER,
-                            status_text,
-                            theme::font_mono(10.5),
-                            TEXT_SECONDARY,
-                        );
-                        if perf_resp
-                            .on_hover_text("Click to open Cache Manager")
-                            .clicked()
-                        {
-                            ui_state.open_cache();
-                        }
-                    }
             });
         });
 }
@@ -827,42 +658,21 @@ fn header_readout_pill(
 ) -> egui::Response {
     let text_w = ui
         .painter()
-        .layout_no_wrap(text.to_string(), font.clone(), TEXT_PRIMARY)
+        .layout_no_wrap(text.to_string(), font.clone(), colors().text)
         .size()
         .x;
     let w = (text_w + 18.0).max(min_w);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(8),
-        if resp.hovered() {
-            SURFACE_MUTED
-        } else {
-            SURFACE_WHITE
-        },
-    );
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(
-            1.0_f32,
-            if resp.hovered() {
-                BORDER_STRONG
-            } else {
-                BORDER_SUBTLE
-            },
-        ),
-        StrokeKind::Inside,
-    );
+    theme::tool_background(ui, rect, &resp, false);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         text,
         font,
         if resp.hovered() {
-            ACCENT_BLUE
+            colors().accent
         } else {
-            TEXT_PRIMARY
+            colors().text
         },
     );
     resp.on_hover_text(tooltip)
@@ -906,7 +716,7 @@ fn draw_transport_pills(
         ui,
         &clock_str,
         76.0,
-        theme::font_mono(12.0),
+        theme::font_mono(15.0),
         "Playhead position (Click to return to start)",
     )
     .clicked()
@@ -920,28 +730,10 @@ fn draw_transport_pills(
     let bpm_drag_ck_id = ui.make_persistent_id("top_bpm_drag_ck");
     let (bpm_rect, _) = ui.allocate_exact_size(Vec2::new(76.0, pill_h), Sense::hover());
     let bpm_hovered = ui.rect_contains_pointer(bpm_rect);
-    ui.painter().rect_filled(
-        bpm_rect,
-        CornerRadius::same(8),
-        if bpm_hovered {
-            SURFACE_MUTED
-        } else {
-            SURFACE_WHITE
-        },
-    );
-    ui.painter().rect_stroke(
-        bpm_rect,
-        CornerRadius::same(8),
-        Stroke::new(
-            1.0_f32,
-            if bpm_hovered {
-                BORDER_STRONG
-            } else {
-                BORDER_SUBTLE
-            },
-        ),
-        StrokeKind::Inside,
-    );
+    if bpm_hovered {
+        ui.painter().rect_filled(bpm_rect, 4, colors().raised);
+    }
+    ui.painter().vline(bpm_rect.left()-2.0, bpm_rect.shrink(6.0).y_range(), Stroke::new(1.0_f32,colors().edge));
     let bpm_inner = bpm_rect.shrink2(Vec2::new(4.0, 2.0));
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -963,10 +755,10 @@ fn draw_transport_pills(
             v.widgets.hovered.bg_stroke = Stroke::NONE;
             v.widgets.active.bg_fill = Color32::TRANSPARENT;
             v.widgets.active.weak_bg_fill = Color32::TRANSPARENT;
-            v.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE_BORDER);
-            v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-            v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE);
-            v.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+            v.widgets.active.bg_stroke = Stroke::new(1.0_f32, colors().outline);
+            v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, colors().text);
+            v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, colors().accent);
+            v.widgets.active.fg_stroke = Stroke::new(1.0_f32, colors().text);
             let drag = ui
                 .add(
                     egui::DragValue::new(&mut bpm)
@@ -1017,7 +809,7 @@ fn draw_transport_pills(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(220.0);
-            ui.label(theme::text_semibold("Time Signature", 11.5, TEXT_PRIMARY));
+            ui.label(theme::text_semibold("Time Signature", 11.5, colors().text));
             ui.add_space(4.0);
 
             let mut draft = ui.data(|d| {
@@ -1052,7 +844,7 @@ fn draw_transport_pills(
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(theme::text_regular("Beats:", 11.0, TEXT_MUTED));
+                ui.label(theme::text_regular("Beats:", 11.0, colors().muted));
                 let mut num = ui_state.project.time_signature[0];
                 if ui
                     .add(egui::DragValue::new(&mut num).range(1..=32).speed(0.1))
@@ -1064,7 +856,7 @@ fn draw_transport_pills(
                         d.insert_temp(meter_draft_id, format!("{}/{}", sig[0], sig[1]));
                     });
                 }
-                ui.label(theme::text_regular("/", 12.0, TEXT_MUTED));
+                ui.label(theme::text_regular("/", 12.0, colors().muted));
                 let cur_den = ui_state.project.time_signature[1];
                 for den in [1u8, 2, 4, 8, 16] {
                     if ui
@@ -1081,7 +873,7 @@ fn draw_transport_pills(
             });
 
             ui.separator();
-            ui.label(theme::text_semibold("Presets", 10.5, TEXT_MUTED));
+            ui.label(theme::text_semibold("Presets", 10.5, colors().muted));
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(210.0);
                 for sig in [
@@ -1126,7 +918,7 @@ fn draw_transport_pills(
         .id(key_id)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            ui.label(theme::text_semibold("Root Note", 10.5, TEXT_MUTED));
+            ui.label(theme::text_semibold("Root Note", 10.5, colors().muted));
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(190.0);
                 for pc in 0..12u8 {
@@ -1144,7 +936,7 @@ fn draw_transport_pills(
                 }
             });
             ui.separator();
-            ui.label(theme::text_semibold("Scale / Mode", 10.5, TEXT_MUTED));
+            ui.label(theme::text_semibold("Scale / Mode", 10.5, colors().muted));
             for m in TonalMode::ALL {
                 let active = ui_state.project.harmony_generation.tonal_mode == *m;
                 if ui.selectable_label(active, m.name()).clicked() {
@@ -1207,31 +999,13 @@ fn meter_preset_preserves_locked_clips_and_song_positions() {
 
 fn small_icon_pill(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-    let bg = if active {
-        ACCENT_BLUE_SOFT
-    } else if resp.hovered() {
-        SURFACE_MUTED
-    } else {
-        SURFACE_WHITE
-    };
-    let border = if active {
-        ACCENT_BLUE_BORDER
-    } else {
-        BORDER_SUBTLE
-    };
-    let fg = if active { ACCENT_BLUE } else { TEXT_SECONDARY };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
+    let fg = if active { colors().accent } else if resp.hovered() { colors().text } else { colors().secondary };
+    theme::tool_background(ui, rect, &resp, active);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        theme::font_regular(14.0),
+        theme::font_regular(16.5),
         fg,
     );
     resp.on_hover_text(tooltip)
@@ -1239,49 +1013,38 @@ fn small_icon_pill(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -
 
 fn magic_wand_pill(ui: &mut egui::Ui, active: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(42.0, 30.0), Sense::click());
-    let bg = if active || resp.hovered() {
-        theme::ACCENT_BLUE_TINT
-    } else {
-        ACCENT_BLUE_SOFT
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, ACCENT_BLUE_BORDER),
-        StrokeKind::Inside,
-    );
+    theme::tool_background(ui, rect, &resp, active);
     ui.painter().text(
         Pos2::new(rect.left() + 14.0, rect.center().y),
         Align2::CENTER_CENTER,
         icons::MAGIC_WAND,
         theme::font_regular(14.0),
-        ACCENT_BLUE,
+        colors().accent,
     );
     ui.painter().text(
         Pos2::new(rect.right() - 10.0, rect.center().y),
         Align2::CENTER_CENTER,
         icons::CARET_DOWN,
         theme::font_regular(9.5),
-        ACCENT_BLUE,
+        colors().accent,
     );
     resp
 }
 
-fn sky_export_button(ui: &mut egui::Ui, label: &str, width: f32, height: f32) -> egui::Response {
+fn export_button(ui: &mut egui::Ui, label: &str, width: f32, height: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let bg = if resp.hovered() {
-        SKY_SOLID_HOVER
+        colors().soft
     } else {
-        SKY_SOLID
+        colors().raised
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+    ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
         theme::font_semibold(12.0),
-        Color32::WHITE,
+        colors().text,
     );
     resp
 }
@@ -1295,5 +1058,50 @@ fn snap_label(beats: f64) -> &'static str {
         "1/16"
     } else {
         "1/32"
+    }
+}
+
+
+pub(super) fn record(ui_state: &mut DawUi, audio: &AudioView, actions: &mut Vec<UiAction>) {
+    if audio.recording {
+        actions.push(UiAction::StopRecording);
+    } else if let Some(track) = ui_state
+        .selected_track
+        .or_else(|| ui_state.project.tracks.iter().find(|t| t.armed).map(|t| t.id))
+        .or_else(|| ui_state.project.tracks.first().map(|t| t.id))
+    {
+        if let Some(t) = ui_state.project.find_track_mut(track) {
+            t.armed = true;
+        }
+        actions.push(UiAction::StartRecording { track });
+    }
+}
+
+
+pub(super) fn audio_tools(ui_state: &mut DawUi, ui: &mut egui::Ui, audio: &AudioView, actions: &mut Vec<UiAction>) {
+    let selected_audio = ui_state.selected_clip.filter(|id| {
+        ui_state.project.find_clip(*id).is_some_and(|clip|
+            matches!(clip.content, crate::model::ClipContent::Audio { .. }))
+    });
+    if ui
+        .add_enabled(selected_audio.is_some() && !audio.recording, egui::Button::new("Detect Tempo & Downbeat…"))
+        .on_disabled_hover_text("Select an audio clip and finish any active take.")
+        .clicked()
+        && let Some(clip) = selected_audio
+    {
+        actions.push(UiAction::DetectTempo { clip });
+        ui.close();
+    }
+    if ui.button("AI Stem Separation...").clicked() {
+        ui_state.separation_dialog.open = true;
+        ui.close();
+    }
+    if ui.button("Audio → MIDI Transcription...").clicked() {
+        ui_state.transcription_dialog.open = true;
+        ui.close();
+    }
+    if ui.button("Guitar & Bass Tuner...").clicked() {
+        ui_state.tuner_open = true;
+        ui.close();
     }
 }

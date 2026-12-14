@@ -2,6 +2,7 @@ use crate::tempo::{MAX_BPM, MIN_BPM};
 use crate::tempo_detection::{TempoAnalysis, TempoGrid};
 use crate::ui::{AudioView, DawUi, TempoDetectPhase, UiAction};
 use crate::{theme, widgets};
+use crate::theme::colors;
 use eframe::egui::{self, Margin, Pos2, Sense, Stroke, Vec2};
 
 pub(super) fn show(
@@ -32,7 +33,7 @@ pub(super) fn show(
                 ui.label("The source clip was removed.");
                 return;
             };
-            ui.label(theme::text_bold(&clip.name, 13.0, theme::TEXT_PRIMARY));
+            ui.label(theme::text_bold(&clip.name, 13.0, colors().text));
             if draft.phase == TempoDetectPhase::Analyzing {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -63,7 +64,7 @@ pub(super) fn show(
                 ui.label(theme::text_regular(
                     "The pulse is unclear. Audition a tempo or use the length of an exact loop.",
                     11.5,
-                    theme::TEXT_SECONDARY,
+                    colors().secondary,
                 ));
             }
             ui.add_enabled_ui(editing, |ui| {
@@ -153,7 +154,7 @@ pub(super) fn show(
                     ui.label(theme::text_regular(
                         format!("Showing the first {:.0} s of the clip.", analysis.seconds),
                         11.0,
-                        theme::TEXT_MUTED,
+                        colors().muted,
                     ));
                 }
                 ui.separator();
@@ -201,12 +202,12 @@ pub(super) fn show(
             }
             let placement = draft.source.placement(project, draft.grid);
             if let Err(error) = &placement {
-                ui.label(theme::text_regular(error, 11.5, theme::ACCENT_AMBER));
+                ui.label(theme::text_regular(error, 11.5, colors().amber));
             } else if clip.locked {
                 ui.label(theme::text_regular(
                     "Unlock the clip to apply the alignment.",
                     11.5,
-                    theme::TEXT_SECONDARY,
+                    colors().secondary,
                 ));
             }
             ui.horizontal_wrapped(|ui| {
@@ -237,7 +238,7 @@ pub(super) fn show(
                 }
             });
             if !draft.message.is_empty() {
-                ui.label(theme::text_regular(&draft.message, 11.5, theme::TEXT_MUTED));
+                ui.label(theme::text_regular(&draft.message, 11.5, colors().muted));
             }
         });
     if close || !open {
@@ -264,7 +265,7 @@ fn draw_waveform(
     }
     response.on_hover_text("Click or drag to place the first downbeat.");
     let painter = ui.painter();
-    painter.rect_filled(rect, 7.0, theme::SURFACE_MUTED);
+    painter.rect_filled(rect, 7.0, colors().raised);
     let x_for = |seconds: f64| rect.left() + (seconds / analysis.seconds) as f32 * rect.width();
     let beat_seconds = 60.0 / grid.bpm * 4.0 / f64::from(meter[1].max(1));
     let pulses = f64::from(meter[0].max(1));
@@ -281,9 +282,9 @@ fn draw_waveform(
             let x = x_for(grid.downbeat_seconds + index as f64 * step);
             let major = meters_only || index.rem_euclid(pulses as i64) == 0;
             let color = if major {
-                theme::ACCENT_BLUE_BORDER
+                colors().outline
             } else {
-                theme::BORDER_STRONG
+                colors().edge
             };
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
@@ -291,10 +292,10 @@ fn draw_waveform(
             );
         }
     }
-    widgets::draw_waveform_peaks_preview(painter, rect, &analysis.peaks, theme::TEXT_SECONDARY);
+    widgets::draw_waveform_peaks_preview(painter, rect, &analysis.peaks, colors().secondary);
     let x = x_for(grid.downbeat_seconds);
     painter.line_segment(
         [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-        Stroke::new(2.0_f32, theme::ACCENT_BLUE),
+        Stroke::new(2.0_f32, colors().accent),
     );
 }

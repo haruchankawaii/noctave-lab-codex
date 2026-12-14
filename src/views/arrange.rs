@@ -1,10 +1,6 @@
 use crate::model::{Clip, SongSection, Track, TrackKind};
 use crate::phosphor::regular as icons;
-use crate::theme::{
-    self, ACCENT_AMBER, ACCENT_BLUE, ACCENT_BLUE_BORDER, ACCENT_BLUE_SOFT, ACCENT_CYAN,
-    ACCENT_PURPLE, BORDER_STRONG, BORDER_SUBTLE, PLAYHEAD_RED, SURFACE_MUTED, SURFACE_SUBTLE,
-    SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{self, colors};
 use crate::ui::{AudioView, BottomTab, DawUi, TimelineTool, UiAction, WorkspaceTab};
 use crate::widgets;
 use eframe::egui::{
@@ -93,13 +89,13 @@ pub fn show(
     let playhead_beat = audio.position_beats.max(0.0);
     let is_ideas = ui_state.workspace == WorkspaceTab::Ideas;
 
-    theme::main_card_frame()
+    theme::workspace_frame()
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             egui::Frame::NONE
-                .fill(SURFACE_SUBTLE)
-                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                .corner_radius(CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 })
+                .fill(colors().side)
+                .stroke(Stroke::new(1.0_f32, colors().line))
+                .corner_radius(CornerRadius::ZERO)
                 .inner_margin(Margin::symmetric(10, 5))
                 .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -108,9 +104,9 @@ pub fn show(
 
                     // Pointer / Pencil segmented switcher
                     egui::Frame::NONE
-                        .fill(SURFACE_WHITE)
-                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                        .corner_radius(CornerRadius::same(7))
+                        .fill(colors().panel)
+                        .stroke(Stroke::new(1.0_f32, colors().line))
+                        .corner_radius(CornerRadius::same(4))
                         .inner_margin(Margin::same(2))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -170,31 +166,15 @@ pub fn show(
                         }
                     });
 
-                    if !is_ideas && toolbar_pill(ui, "+ MIDI", false)
-                        .on_hover_text("Add new MIDI track")
-                        .clicked()
-                    {
-                        ui_state.checkpoint();
-                        let id = ui_state.project.add_track(TrackKind::Midi);
-                        ui_state.select_track(id);
-                        ui_state.project_changed();
-                        actions.push(UiAction::ProjectChanged);
-                    }
-                    if !is_ideas && toolbar_pill(ui, "+ Audio", false)
-                        .on_hover_text("Add new Audio track")
-                        .clicked()
-                    {
-                        ui_state.checkpoint();
-                        let id = ui_state.project.add_track(TrackKind::Audio);
-                        ui_state.select_track(id);
-                        ui_state.project_changed();
-                        actions.push(UiAction::ProjectChanged);
-                    }
-                    if toolbar_pill(ui, "+ Idea", false)
-                        .on_hover_text("Add new Idea scratchpad track")
-                        .clicked()
-                    {
-                        add_idea_track(ui_state, actions);
+                    if is_ideas {
+                        if toolbar_pill(ui, "+ Idea", false).on_hover_text("Add an idea track").clicked() {
+                            add_idea_track(ui_state, actions);
+                        }
+                    } else {
+                        let add = toolbar_pill(ui, &format!("{} Track  {}", icons::PLUS, icons::CARET_DOWN), false);
+                        egui::Popup::menu(&add).show(|ui| {
+                            add_track_menu_items(ui_state, ui, actions);
+                        });
                     }
                     let has_ideas = ui_state
                         .project
@@ -228,16 +208,16 @@ pub fn show(
                         {
                             ui_state.snap_enabled = !ui_state.snap_enabled;
                         }
-                        if toolbar_pill(ui, "+", false).on_hover_text("Zoom in").clicked() {
+                        if toolbar_pill(ui, icons::MAGNIFYING_GLASS_PLUS, false).on_hover_text("Zoom in").clicked() {
                             ppb = (ui_state.pixels_per_beat * 1.2).clamp(12.0, 160.0);
                             ui_state.pixels_per_beat = ppb;
                         }
                         ui.label(theme::text_mono(
                             format!("{:.0}px", ppb),
                             10.5,
-                            TEXT_MUTED,
+                            colors().muted,
                         ));
-                        if toolbar_pill(ui, "−", false).on_hover_text("Zoom out").clicked() {
+                        if toolbar_pill(ui, icons::MAGNIFYING_GLASS_MINUS, false).on_hover_text("Zoom out").clicked() {
                             ppb = (ui_state.pixels_per_beat / 1.2).clamp(12.0, 160.0);
                             ui_state.pixels_per_beat = ppb;
                         }
@@ -453,10 +433,10 @@ pub fn show(
             p.rect_filled(
                 Rect::from_min_max(grid_rect.min, Pos2::new(timeline_left, tracks_top)),
                 0.0,
-                SURFACE_SUBTLE,
+                colors().side,
             );
-            p.rect_filled(header_tl_rect, 0.0, SURFACE_WHITE);
-            p.rect_filled(tracks_viewport_rect, 0.0, SURFACE_WHITE);
+            p.rect_filled(header_tl_rect, 0.0, colors().panel);
+            p.rect_filled(tracks_viewport_rect, 0.0, colors().canvas);
 
             // Alternating bar shading + vertical bar/beat grid lines (Time signature aware)
             let first_bar = (scroll_b / bpb).floor().max(0.0) as usize;
@@ -473,7 +453,7 @@ pub fn show(
 
                 // Active bar highlight column
                 if bar == active_bar_idx {
-                    let act_col = Color32::from_rgba_unmultiplied(14, 165, 233, 20);
+                    let act_col = colors().accent.gamma_multiply(0.075);
                     p_hdr_tl.rect_filled(
                         Rect::from_min_max(Pos2::new(x0, ruler_top), Pos2::new(x1, tracks_top)),
                         0.0,
@@ -488,18 +468,18 @@ pub fn show(
                     p_tracks_tl.rect_filled(
                         Rect::from_min_max(Pos2::new(x0, tracks_top), Pos2::new(x1, tracks_bot)),
                         0.0,
-                        Color32::from_rgba_unmultiplied(248, 250, 252, 180),
+                        colors().side.gamma_multiply(0.55),
                     );
                 }
 
                 // Strong bar line
                 p_hdr_tl.line_segment(
                     [Pos2::new(x0, ruler_top), Pos2::new(x0, tracks_top)],
-                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    Stroke::new(1.0_f32, colors().line),
                 );
                 p_tracks_tl.line_segment(
                     [Pos2::new(x0, tracks_top), Pos2::new(x0, tracks_bot)],
-                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    Stroke::new(1.0_f32, colors().line),
                 );
                 // Bar number
                 p_hdr_tl.text(
@@ -508,9 +488,9 @@ pub fn show(
                     format!("{}", bar + 1),
                     theme::font_semibold(10.5),
                     if bar == active_bar_idx {
-                        ACCENT_BLUE
+                        colors().accent
                     } else {
-                        TEXT_MUTED
+                        colors().muted
                     },
                 );
 
@@ -522,11 +502,11 @@ pub fn show(
                             Pos2::new(bx, ruler_top + ruler_h - 6.0),
                             Pos2::new(bx, ruler_top + ruler_h),
                         ],
-                        Stroke::new(1.0_f32, BORDER_STRONG),
+                        Stroke::new(1.0_f32, colors().edge),
                     );
                     p_tracks_tl.line_segment(
                         [Pos2::new(bx, tracks_top), Pos2::new(bx, tracks_bot)],
-                        Stroke::new(1.0_f32, Color32::from_rgb(241, 245, 249)),
+                        Stroke::new(1.0_f32, colors().raised),
                     );
                 }
             }
@@ -540,7 +520,7 @@ pub fn show(
                         Pos2::new(lx0, ruler_top),
                         Pos2::new(lx1, ruler_top + 6.0),
                     );
-                    p_hdr_tl.rect_filled(lr, 0.0, ACCENT_BLUE);
+                    p_hdr_tl.rect_filled(lr, 0.0, colors().accent);
                 }
             }
 
@@ -550,14 +530,14 @@ pub fn show(
                 Align2::LEFT_CENTER,
                 if is_ideas { "IDEAS" } else { "TRACKS" },
                 theme::font_semibold(10.0),
-                TEXT_FAINT,
+                colors().faint,
             );
             p.text(
                 Pos2::new(timeline_left - 10.0, ruler_top + ruler_h * 0.5),
                 Align2::RIGHT_CENTER,
                 "BAR / BEAT",
                 theme::font_semibold(9.5),
-                TEXT_FAINT,
+                colors().faint,
             );
 
             // ── Drag states for timeline items & track height resize ──
@@ -627,14 +607,14 @@ pub fn show(
             // ── Song Sections Lane (Pinned) ──
             p.line_segment(
                 [Pos2::new(grid_rect.left(), sec_top), Pos2::new(timeline_right, sec_top)],
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
             );
             p.text(
                 Pos2::new(grid_rect.left() + 12.0, sec_top + sec_h * 0.5),
                 Align2::LEFT_CENTER,
                 "SECTIONS",
                 theme::font_semibold(10.0),
-                TEXT_MUTED,
+                colors().muted,
             );
             let add_sec_rect = Rect::from_min_size(
                 Pos2::new(timeline_left - 54.0, sec_top + 3.0),
@@ -645,15 +625,15 @@ pub fn show(
                 add_sec_rect,
                 CornerRadius::same(5),
                 if add_sec_resp.hovered() {
-                    ACCENT_BLUE_SOFT
+                    colors().soft
                 } else {
-                    SURFACE_WHITE
+                    colors().panel
                 },
             );
             p.rect_stroke(
                 add_sec_rect,
                 CornerRadius::same(5),
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
                 StrokeKind::Inside,
             );
             p.text(
@@ -661,7 +641,7 @@ pub fn show(
                 Align2::CENTER_CENTER,
                 "+ Sec",
                 theme::font_semibold(9.5),
-                ACCENT_BLUE,
+                colors().accent,
             );
             if add_sec_resp.clicked() {
                 add_new_section(ui_state, bpb * 4.0, None, actions);
@@ -699,15 +679,15 @@ pub fn show(
                     sr,
                     CornerRadius::same(5),
                     if selected {
-                        ACCENT_BLUE_SOFT
+                        colors().soft
                     } else {
-                        Color32::from_rgb(239, 246, 255)
+                        colors().soft
                     },
                 );
                 p_hdr_tl.rect_stroke(
                     sr,
                     CornerRadius::same(5),
-                    Stroke::new(1.0_f32, if selected { ACCENT_BLUE } else { ACCENT_BLUE_BORDER }),
+                    Stroke::new(1.0_f32, if selected { colors().accent } else { colors().outline }),
                     StrokeKind::Inside,
                 );
                 if !sec.locked && s_resp.hovered() && (near_left || near_right) {
@@ -715,7 +695,7 @@ pub fn show(
                     let ex = if near_left { sr.left() + 1.5 } else { sr.right() - 1.5 };
                     p_hdr_tl.line_segment(
                         [Pos2::new(ex, sr.top() + 3.0), Pos2::new(ex, sr.bottom() - 3.0)],
-                        Stroke::new(2.0_f32, ACCENT_BLUE),
+                        Stroke::new(2.0_f32, colors().accent),
                     );
                 }
                 p_hdr_tl.with_clip_rect(sr.shrink(3.0)).text(
@@ -723,7 +703,7 @@ pub fn show(
                     Align2::LEFT_CENTER,
                     &sec.name,
                     theme::font_semibold(10.5),
-                    if selected { ACCENT_BLUE } else { TEXT_PRIMARY },
+                    if selected { colors().accent } else { colors().text },
                 );
 
                 if s_resp.drag_started() && !sec.locked {
@@ -845,14 +825,14 @@ pub fn show(
             // ── Harmony Lane (Pinned) ──
             p.line_segment(
                 [Pos2::new(grid_rect.left(), harm_top), Pos2::new(timeline_right, harm_top)],
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
             );
             p.text(
                 Pos2::new(grid_rect.left() + 12.0, harm_top + harm_h * 0.5),
                 Align2::LEFT_CENTER,
                 "HARMONY",
                 theme::font_semibold(10.0),
-                TEXT_MUTED,
+                colors().muted,
             );
             let map_rect = Rect::from_min_size(
                 Pos2::new(timeline_left - 54.0, harm_top + 4.0),
@@ -863,15 +843,15 @@ pub fn show(
                 map_rect,
                 CornerRadius::same(5),
                 if map_resp.hovered() {
-                    Color32::from_rgb(237, 233, 254)
+                    colors().soft
                 } else {
-                    SURFACE_WHITE
+                    colors().panel
                 },
             );
             p.rect_stroke(
                 map_rect,
                 CornerRadius::same(5),
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
                 StrokeKind::Inside,
             );
             p.text(
@@ -879,7 +859,7 @@ pub fn show(
                 Align2::CENTER_CENTER,
                 "Map",
                 theme::font_semibold(9.5),
-                ACCENT_PURPLE,
+                colors().purple,
             );
             if map_resp.clicked() {
                 ui_state.chord_map.open = true;
@@ -923,11 +903,11 @@ pub fn show(
                     && left_edge_vis
                     && hover_pos.is_some_and(|pt| (pt.x - hr.left()).abs() <= edge_w);
 
-                p_hdr_tl.rect_filled(hr, CornerRadius::same(5), Color32::from_rgb(237, 233, 254));
+                p_hdr_tl.rect_filled(hr, CornerRadius::same(5), colors().soft);
                 p_hdr_tl.rect_stroke(
                     hr,
                     CornerRadius::same(5),
-                    Stroke::new(1.0_f32, Color32::from_rgb(196, 181, 253)),
+                    Stroke::new(1.0_f32, colors().outline),
                     StrokeKind::Inside,
                 );
                 if !ev.locked && h_resp.hovered() && (near_left || near_right) {
@@ -935,7 +915,7 @@ pub fn show(
                     let ex = if near_left { hr.left() + 1.5 } else { hr.right() - 1.5 };
                     p_hdr_tl.line_segment(
                         [Pos2::new(ex, hr.top() + 3.0), Pos2::new(ex, hr.bottom() - 3.0)],
-                        Stroke::new(2.0_f32, ACCENT_PURPLE),
+                        Stroke::new(2.0_f32, colors().purple),
                     );
                 }
                 let label = if !ev.name.trim().is_empty() {
@@ -951,7 +931,7 @@ pub fn show(
                     Align2::LEFT_CENTER,
                     label,
                     theme::font_semibold(10.5),
-                    ACCENT_PURPLE,
+                    colors().purple,
                 );
 
                 if h_resp.drag_started() && !ev.locked {
@@ -1036,7 +1016,7 @@ pub fn show(
             if ui_state.show_tempo_lane && tempo_h > 0.0 {
                 p.line_segment(
                     [Pos2::new(grid_rect.left(), tempo_top), Pos2::new(timeline_right, tempo_top)],
-                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    Stroke::new(1.0_f32, colors().line),
                 );
                 let tempo_tl_rect = Rect::from_min_max(
                     Pos2::new(timeline_left, tempo_top),
@@ -1045,21 +1025,21 @@ pub fn show(
                 p_hdr_tl.rect_filled(
                     tempo_tl_rect,
                     0.0,
-                    Color32::from_rgb(248, 251, 255),
+                    colors().side,
                 );
                 p.text(
                     Pos2::new(grid_rect.left() + 12.0, tempo_top + tempo_h * 0.5),
                     Align2::LEFT_CENTER,
                     "TEMPO",
                     theme::font_semibold(10.0),
-                    TEXT_MUTED,
+                    colors().muted,
                 );
                 p.text(
                     Pos2::new(grid_rect.left() + 62.0, tempo_top + tempo_h * 0.5),
                     Align2::LEFT_CENTER,
                     format!("{:.0}", ui_state.project.bpm),
                     theme::font_mono(9.5),
-                    TEXT_FAINT,
+                    colors().faint,
                 );
 
                 let add_pt_rect = Rect::from_min_size(
@@ -1071,12 +1051,12 @@ pub fn show(
                 p.rect_filled(
                     add_pt_rect,
                     CornerRadius::same(5),
-                    if add_pt_resp.hovered() { ACCENT_BLUE_SOFT } else { SURFACE_WHITE },
+                    if add_pt_resp.hovered() { colors().soft } else { colors().panel },
                 );
                 p.rect_stroke(
                     add_pt_rect,
                     CornerRadius::same(5),
-                    Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    Stroke::new(1.0_f32, colors().line),
                     StrokeKind::Inside,
                 );
                 p.text(
@@ -1084,7 +1064,7 @@ pub fn show(
                     Align2::CENTER_CENTER,
                     "+ Pt",
                     theme::font_semibold(9.5),
-                    ACCENT_BLUE,
+                    colors().accent,
                 );
                 if add_pt_resp
                     .on_hover_text("Add tempo automation point at playhead")
@@ -1148,7 +1128,7 @@ pub fn show(
                     .map(|&b| Pos2::new(beat_to_x(b), bpm_to_y(tempo_tl.tempo_at(b))))
                     .collect();
                 if curve_pts.len() >= 2 {
-                    p_hdr_tl.add(egui::Shape::line(curve_pts, Stroke::new(1.75_f32, ACCENT_BLUE)));
+                    p_hdr_tl.add(egui::Shape::line(curve_pts, Stroke::new(1.75_f32, colors().accent)));
                 }
 
                 let tempo_points = ui_state.project.tempo_map.clone();
@@ -1169,10 +1149,10 @@ pub fn show(
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                     }
                     let stroke_col = match pt.curve {
-                        crate::tempo::TempoCurve::Step => ACCENT_AMBER,
-                        crate::tempo::TempoCurve::Linear => ACCENT_BLUE,
+                        crate::tempo::TempoCurve::Step => colors().amber,
+                        crate::tempo::TempoCurve::Linear => colors().accent,
                     };
-                    p_hdr_tl.circle_filled(pos, if is_hot { 4.5 } else { 3.5 }, SURFACE_WHITE);
+                    p_hdr_tl.circle_filled(pos, if is_hot { 4.5 } else { 3.5 }, colors().panel);
                     p_hdr_tl.circle_stroke(pos, if is_hot { 4.5 } else { 3.5 }, Stroke::new(1.75_f32, stroke_col));
 
                     if pt_resp.drag_started() {
@@ -1267,7 +1247,7 @@ pub fn show(
 
             p.line_segment(
                 [Pos2::new(grid_rect.left(), tracks_top), Pos2::new(timeline_right, tracks_top)],
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
             );
 
             // ── Track Rows Inside Clipped Track-Only Vertical Scroll Viewport ──
@@ -1312,7 +1292,7 @@ pub fn show(
                                 |ui| {
                                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 3.0);
                                     ui.add_space(2.0);
-                                    ui.label(theme::text_semibold("Guitar DI", 12.0, TEXT_PRIMARY));
+                                    ui.label(theme::text_semibold(format!("{}  Guitar DI", icons::GUITAR), 11.5, colors().secondary));
                                     ui.horizontal(|ui| {
                                         if let Some(action) = super::guitar_di_inputs(ui, audio) {
                                             actions.push(action);
@@ -1327,7 +1307,7 @@ pub fn show(
                             Align2::CENTER_CENTER,
                             hint,
                             theme::font_regular(12.0),
-                            TEXT_MUTED,
+                            colors().muted,
                         );
                         let empty_hitbox = if is_ideas { tracks_viewport_rect } else { empty_rect };
                         let empty_resp = ui.interact(
@@ -1398,15 +1378,15 @@ pub fn show(
                         // Row divider line
                         pt_vp.line_segment(
                             [Pos2::new(grid_rect.left(), y0), Pos2::new(timeline_right, y0)],
-                            Stroke::new(1.0_f32, BORDER_SUBTLE),
+                            Stroke::new(1.0_f32, colors().line),
                         );
 
                         let h_bg = if row_selected {
-                            Color32::from_rgb(239, 246, 255)
+                            colors().soft
                         } else if row_idx % 2 == 1 {
-                            SURFACE_SUBTLE
+                            colors().side
                         } else {
-                            SURFACE_WHITE
+                            colors().panel
                         };
                         pt_vp.rect_filled(full_header_rect, 0.0, h_bg);
 
@@ -1414,37 +1394,14 @@ pub fn show(
                             pt_tl.rect_filled(
                                 vis_lane_rect,
                                 0.0,
-                                Color32::from_rgba_unmultiplied(239, 246, 255, 70),
+                                colors().accent.gamma_multiply(0.05),
                             );
                         }
 
-                        let (bar_color, badge_bg, badge_fg, badge_txt) = match track.kind {
-                            TrackKind::Midi => (
-                                ACCENT_PURPLE,
-                                Color32::from_rgb(237, 233, 254),
-                                ACCENT_PURPLE,
-                                if track.external_drum_pad.is_some() {
-                                    "PAD"
-                                } else {
-                                    "MIDI"
-                                },
-                            ),
-                            TrackKind::Audio => (
-                                ACCENT_CYAN,
-                                Color32::from_rgb(224, 242, 254),
-                                ACCENT_CYAN,
-                                "AUDIO",
-                            ),
-                            TrackKind::Idea => (
-                                ACCENT_AMBER,
-                                Color32::from_rgb(254, 243, 199),
-                                ACCENT_AMBER,
-                                "IDEA",
-                            ),
-                        };
+                        let (track_icon, bar_color) = theme::track_identity(track);
                         let stripe = Rect::from_min_size(
-                            Pos2::new(full_header_rect.left() + 6.0, y0 + 7.0),
-                            Vec2::new(4.0, (clip_h - 14.0).max(8.0)),
+                            Pos2::new(full_header_rect.left(), y0 + 1.0),
+                            Vec2::new(3.0, (clip_h - 2.0).max(8.0)),
                         );
                         pt_vp.rect_filled(stripe, CornerRadius::same(2), bar_color);
 
@@ -1456,28 +1413,23 @@ pub fn show(
 
                         let name_clip = Rect::from_min_max(
                             Pos2::new(full_header_rect.left() + 14.0, y0 + 4.0),
-                            Pos2::new(full_header_rect.right() - 48.0, y0 + 21.0),
+                            Pos2::new(full_header_rect.right() - 33.0, y0 + 21.0),
                         );
-                        pt_vp.with_clip_rect(name_clip).text(
+                        if hdr_resp.hovered() && ui.input(|i| i.pointer.hover_pos().is_some_and(|p| name_clip.contains(p))) {
+                            hdr_resp.clone().on_hover_text(&track.name);
+                        }
+                        theme::cell_label(
+                            &pt_vp.with_clip_rect(name_clip),
                             Pos2::new(full_header_rect.left() + 15.0, y0 + 13.0),
-                            Align2::LEFT_CENTER,
+                            name_clip.right(),
                             &track.name,
                             theme::font_semibold(12.0),
-                            TEXT_PRIMARY,
+                            colors().text,
                         );
-                        let badge_rect = Rect::from_min_size(
-                            Pos2::new(full_header_rect.right() - 44.0, y0 + 5.0),
-                            Vec2::new(36.0, 15.0),
-                        );
-                        pt_vp.rect_filled(badge_rect, CornerRadius::same(4), badge_bg);
                         pt_vp.text(
-                            badge_rect.center(),
-                            Align2::CENTER_CENTER,
-                            badge_txt,
-                            theme::font_semibold(8.5),
-                            badge_fg,
+                            Pos2::new(full_header_rect.right() - 16.0, y0 + 13.0),
+                            Align2::CENTER_CENTER, track_icon, theme::font_regular(15.0), bar_color,
                         );
-
                         let btn_y = y0 + 23.0;
                         let btn_size = Vec2::splat(17.0);
                         let mut bx = full_header_rect.left() + 15.0;
@@ -1491,7 +1443,7 @@ pub fn show(
                                 ui.id().with(("m_btn", track.id)),
                                 "M",
                                 track.muted,
-                                Color32::from_rgb(245, 158, 11),
+                                colors().amber,
                             )
                             .clicked()
                         {
@@ -1513,7 +1465,7 @@ pub fn show(
                                 ui.id().with(("s_btn", track.id)),
                                 "S",
                                 track.solo,
-                                ACCENT_BLUE,
+                                colors().accent,
                             )
                             .clicked()
                         {
@@ -1535,7 +1487,7 @@ pub fn show(
                                 ui.id().with(("r_btn", track.id)),
                                 "R",
                                 track.armed,
-                                PLAYHEAD_RED,
+                                colors().danger,
                             )
                             .clicked()
                         {
@@ -1557,7 +1509,7 @@ pub fn show(
                                 ui.id().with(("i_btn", track.id)),
                                 "I",
                                 track.monitor,
-                                ACCENT_BLUE,
+                                colors().accent,
                             )
                             .clicked()
                         {
@@ -1581,13 +1533,13 @@ pub fn show(
                                 ui.id().with(("a_btn", track.id)),
                                 "A",
                                 auto_open,
-                                ACCENT_BLUE,
+                                colors().accent,
                             );
                             if !auto_open && has_auto_data {
                                 pt_vp.circle_filled(
                                     Pos2::new(pill_rect_a.right() - 3.0, pill_rect_a.top() + 3.0),
                                     2.0,
-                                    ACCENT_AMBER,
+                                    colors().amber,
                                 );
                             }
                             let a_clicked = a_resp
@@ -1639,7 +1591,7 @@ pub fn show(
                             Align2::LEFT_CENTER,
                             sub_txt,
                             theme::font_regular(10.0),
-                            TEXT_MUTED,
+                            colors().muted,
                         );
 
                         if tr_has_meter && vis_clip_y1 > btn_y + 6.0 {
@@ -1653,15 +1605,15 @@ pub fn show(
                                     Pos2::new(ch_x, m_top),
                                     Pos2::new(ch_x + 2.5, m_bot),
                                 );
-                                pt_vp.rect_filled(slot_r, CornerRadius::same(1), SURFACE_SUBTLE);
+                                pt_vp.rect_filled(slot_r, CornerRadius::same(1), colors().side);
                                 let h = pk.clamp(0.0, 1.0) * m_span;
                                 if h > 0.5 {
                                     let col = if pk > 0.9 {
-                                        PLAYHEAD_RED
+                                        colors().danger
                                     } else if pk > 0.72 {
-                                        ACCENT_AMBER
+                                        colors().amber
                                     } else {
-                                        crate::theme::ACCENT_GREEN
+                                        colors().green
                                     };
                                     pt_vp.rect_filled(
                                         Rect::from_min_max(
@@ -1711,21 +1663,21 @@ pub fn show(
                                 menu_target = Some(TrackMenuTarget::Clip { track: track.id, clip: clip.id });
                             }
                             let selected = ui_state.selected_clip == Some(clip.id);
-                            widgets::draw_clip_card(
+                            widgets::draw_track_clip(
                                 &pt_tl,
                                 full_crect,
                                 clip,
                                 ui_state.project.bpm,
                                 &clip_timeline,
                                 selected,
-                                track.kind == TrackKind::Idea,
+                                bar_color,
                             );
                             let frozen = frozen_ids.as_ref().is_some_and(|ids| ids.contains(&clip.id));
                             if frozen {
                                 pt_tl.rect_stroke(
                                     full_crect,
                                     CornerRadius::same(6),
-                                    Stroke::new(1.0_f32, ACCENT_BLUE),
+                                    Stroke::new(1.0_f32, colors().accent),
                                     StrokeKind::Inside,
                                 );
                                 if vis_crect.width() >= 26.0 && vis_crect.height() >= 18.0 {
@@ -1733,11 +1685,11 @@ pub fn show(
                                         Pos2::new(vis_crect.right() - 20.0, vis_crect.top() + 3.0),
                                         Vec2::new(16.0, 14.0),
                                     );
-                                    pt_tl.rect_filled(badge, CornerRadius::same(4), ACCENT_BLUE_SOFT);
+                                    pt_tl.rect_filled(badge, CornerRadius::same(4), colors().soft);
                                     pt_tl.rect_stroke(
                                         badge,
                                         CornerRadius::same(4),
-                                        Stroke::new(1.0_f32, ACCENT_BLUE_BORDER),
+                                        Stroke::new(1.0_f32, colors().outline),
                                         StrokeKind::Inside,
                                     );
                                     pt_tl.text(
@@ -1745,7 +1697,7 @@ pub fn show(
                                         Align2::CENTER_CENTER,
                                         icons::SNOWFLAKE,
                                         egui::FontId::proportional(9.5),
-                                        ACCENT_BLUE,
+                                        colors().accent,
                                     );
                                 }
                             }
@@ -1780,7 +1732,7 @@ pub fn show(
                                 };
                                 pt_tl.line_segment(
                                     [Pos2::new(ex, vis_crect.top() + 3.0), Pos2::new(ex, vis_crect.bottom() - 3.0)],
-                                    Stroke::new(2.2_f32, ACCENT_BLUE),
+                                    Stroke::new(2.2_f32, colors().accent),
                                 );
                             }
 
@@ -1908,7 +1860,7 @@ pub fn show(
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                                 pt_vp.line_segment(
                                     [Pos2::new(grid_rect.left(), y1), Pos2::new(timeline_right, y1)],
-                                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                                    Stroke::new(2.0_f32, colors().accent),
                                 );
                             }
                             if seam_resp.drag_started_by(egui::PointerButton::Primary)
@@ -1931,7 +1883,7 @@ pub fn show(
                     if cur_y >= tracks_viewport_rect.top() && cur_y <= tracks_viewport_rect.bottom() {
                         pt_vp.line_segment(
                             [Pos2::new(grid_rect.left(), cur_y), Pos2::new(timeline_right, cur_y)],
-                            Stroke::new(1.0_f32, BORDER_SUBTLE),
+                            Stroke::new(1.0_f32, colors().line),
                         );
                     }
 
@@ -1951,12 +1903,12 @@ pub fn show(
                                     pt_vp.rect_filled(
                                         drop_rect,
                                         0.0,
-                                        ACCENT_BLUE.gamma_multiply(0.10),
+                                        colors().accent.gamma_multiply(0.10),
                                     );
                                     pt_vp.rect_stroke(
                                         drop_rect,
                                         0.0,
-                                        Stroke::new(2.0_f32, ACCENT_BLUE),
+                                        Stroke::new(2.0_f32, colors().accent),
                                         StrokeKind::Inside,
                                     );
                                 }
@@ -1976,12 +1928,12 @@ pub fn show(
                                     pt_vp.rect_filled(
                                         drop_rect,
                                         0.0,
-                                        ACCENT_BLUE.gamma_multiply(0.08),
+                                        colors().accent.gamma_multiply(0.08),
                                     );
                                     pt_vp.rect_stroke(
                                         drop_rect,
                                         0.0,
-                                        Stroke::new(1.5_f32, ACCENT_BLUE),
+                                        Stroke::new(1.5_f32, colors().accent),
                                         StrokeKind::Inside,
                                     );
                                     pt_vp.text(
@@ -1989,7 +1941,7 @@ pub fn show(
                                         Align2::CENTER_CENTER,
                                         format!("Drop to create new track with {}", payload.label()),
                                         theme::font_semibold(12.0),
-                                        ACCENT_BLUE,
+                                        colors().accent,
                                     );
                                     if !ui.input(|i| i.pointer.primary_down()) {
                                         super::apply_library_payload_to_new_track(
@@ -2309,11 +2261,11 @@ pub fn show(
             // ── Vertical Divider between Headers and Timeline ──
             p.line_segment(
                 [Pos2::new(timeline_left, grid_rect.top()), Pos2::new(timeline_left, tracks_bot)],
-                Stroke::new(1.0_f32, BORDER_STRONG),
+                Stroke::new(1.0_f32, colors().edge),
             );
             p.line_segment(
                 [Pos2::new(grid_rect.left(), tracks_bot), Pos2::new(grid_rect.right(), tracks_bot)],
-                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                Stroke::new(1.0_f32, colors().line),
             );
 
             // ── Track-only Vertical Scrollbar (right edge of tracks viewport) ──
@@ -2322,7 +2274,7 @@ pub fn show(
                     Pos2::new(timeline_right, tracks_top),
                     Pos2::new(grid_rect.right(), tracks_bot),
                 );
-                p.rect_filled(vsb_rect, 0.0, SURFACE_SUBTLE);
+                p.rect_filled(vsb_rect, 0.0, colors().side);
                 let vsb_resp = ui.interact(vsb_rect, ui.id().with("arr_vscroll"), Sense::click_and_drag());
                 let thumb_frac = (tracks_view_h / total_tracks_h.max(1.0)).clamp(0.1, 1.0);
                 let thumb_h = (vsb_rect.height() * thumb_frac).max(28.0);
@@ -2336,9 +2288,9 @@ pub fn show(
                     thumb_rect,
                     CornerRadius::same(3),
                     if vsb_resp.hovered() || vsb_resp.dragged() {
-                        TEXT_MUTED
+                        colors().muted
                     } else {
-                        BORDER_STRONG
+                        colors().edge
                     },
                 );
                 if (vsb_resp.clicked() || vsb_resp.dragged())
@@ -2361,17 +2313,17 @@ pub fn show(
                         Pos2::new(clamped_ph_x, grid_rect.top()),
                         Pos2::new(clamped_ph_x, tracks_bot),
                     ],
-                    Stroke::new(if is_scrubbing { 2.2_f32 } else { 1.6_f32 }, PLAYHEAD_RED),
+                    Stroke::new(if is_scrubbing { 2.2_f32 } else { 1.6_f32 }, colors().playhead),
                 );
                 p_timeline.circle_filled(
                     Pos2::new(clamped_ph_x, grid_rect.top() + 5.0),
                     5.0,
-                    PLAYHEAD_RED,
+                    colors().playhead,
                 );
             }
 
             // ── Bottom Slim Horizontal Timeline Scrollbar ──
-            p.rect_filled(scrollbar, 0.0, SURFACE_SUBTLE);
+            p.rect_filled(scrollbar, 0.0, colors().side);
             let thumb_rect = Rect::from_min_size(
                 Pos2::new(thumb_left(ui_state.timeline_scroll_beats), scrollbar.top() + 2.0),
                 Vec2::new(thumb_w, scrollbar.height() - 4.0),
@@ -2380,9 +2332,9 @@ pub fn show(
                 thumb_rect,
                 CornerRadius::same(3),
                 if sb_resp.hovered() || sb_resp.dragged() {
-                    TEXT_MUTED
+                    colors().muted
                 } else {
-                    BORDER_STRONG
+                    colors().edge
                 },
             );
         });
@@ -2546,7 +2498,7 @@ pub(super) fn track_header_context_menu(
     let bar_start = ((playhead_beat / bpb).floor().max(0.0)) * bpb;
     popup.show(|ui| {
         ui.set_min_width(195.0);
-        ui.label(theme::text_semibold(&track.name, 11.5, TEXT_PRIMARY));
+        ui.label(theme::text_semibold(&track.name, 11.5, colors().text));
         ui.separator();
         if !ui_state.is_ideas_workspace() && ui.button("Add Empty MIDI Clip at Playhead").clicked() {
             create_empty_midi_clip_at(ui_state, Some(tid), bar_start, bpb, actions);
@@ -2651,7 +2603,7 @@ fn lane_context_menu(
         ui.label(theme::text_semibold(
             format!("{} · Bar {}", track.name, bar_num),
             11.0,
-            TEXT_MUTED,
+            colors().muted,
         ));
         ui.separator();
         if ui.add_enabled(ui_state.clip_clipboard.is_some(), egui::Button::new("Paste Clip Here")).clicked() {
@@ -2731,7 +2683,7 @@ fn clip_context_menu(
         let clip_start_beat = clip.start_beat;
         let clip_end_beat = clip.end_beat();
         ui.set_min_width(195.0);
-        ui.label(theme::text_semibold(&clip.name, 11.5, TEXT_PRIMARY));
+        ui.label(theme::text_semibold(&clip.name, 11.5, colors().text));
         ui.separator();
         if ui.button("Open Clip Editor").clicked() {
             ui_state.select_clip(cid);
@@ -2916,12 +2868,12 @@ fn mini_header_pill(
     let bg = if active {
         active_bg
     } else if resp.hovered() {
-        SURFACE_MUTED
+        colors().raised
     } else {
-        SURFACE_WHITE
+        colors().panel
     };
-    let border = if active { active_bg } else { BORDER_SUBTLE };
-    let fg = if active { Color32::WHITE } else { TEXT_SECONDARY };
+    let border = if active { active_bg } else { colors().line };
+    let fg = if active { colors().on_accent } else { colors().secondary };
     ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
     ui.painter().rect_stroke(
         rect,
@@ -2943,17 +2895,17 @@ fn tool_segment(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -> e
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
     if active {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), ACCENT_BLUE_SOFT);
+            .rect_filled(rect, CornerRadius::same(5), colors().soft);
     } else if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), SURFACE_MUTED);
+            .rect_filled(rect, CornerRadius::same(5), colors().raised);
     }
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
         theme::font_regular(12.5),
-        if active { ACCENT_BLUE } else { TEXT_SECONDARY },
+        if active { colors().accent } else { colors().secondary },
     );
     resp.on_hover_text(tooltip)
 }
@@ -2961,29 +2913,11 @@ fn tool_segment(ui: &mut egui::Ui, icon: &str, active: bool, tooltip: &str) -> e
 fn toolbar_pill(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), theme::font_semibold(11.0), TEXT_PRIMARY);
+        .layout_no_wrap(label.to_string(), theme::font_semibold(11.0), colors().text);
     let w = (galley.size().x + 16.0).max(24.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
-    let bg = if active {
-        ACCENT_BLUE_SOFT
-    } else if resp.hovered() {
-        SURFACE_MUTED
-    } else {
-        SURFACE_WHITE
-    };
-    let border = if active {
-        ACCENT_BLUE_BORDER
-    } else {
-        BORDER_SUBTLE
-    };
-    let fg = if active { ACCENT_BLUE } else { TEXT_SECONDARY };
-    ui.painter().rect_filled(rect, CornerRadius::same(7), bg);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(7),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Inside,
-    );
+    let fg = if active { colors().accent } else if resp.hovered() { colors().text } else { colors().secondary };
+    theme::tool_background(ui, rect, &resp, active);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -3237,18 +3171,18 @@ fn draw_track_automation_row(
     );
     let vis_lane = full_lane.intersect(ctx.timeline_rect);
 
-    pt_vp.rect_filled(full_hdr, 0.0, Color32::from_rgb(246, 249, 255));
+    pt_vp.rect_filled(full_hdr, 0.0, colors().side);
     pt_vp.line_segment(
         [
             Pos2::new(ctx.header_left, ctx.clip_y1),
             Pos2::new(ctx.timeline_right, ctx.clip_y1),
         ],
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, colors().line),
     );
     pt_tl.rect_filled(
         full_lane,
         0.0,
-        Color32::from_rgba_unmultiplied(248, 250, 252, 180),
+        colors().side.gamma_multiply(0.55),
     );
 
     let default_v = lane.target.base_value(
@@ -3340,9 +3274,9 @@ fn draw_track_automation_row(
                         lane.target.format_value(cur_val),
                         10.0,
                         if lane.bypassed {
-                            TEXT_FAINT
+                            colors().faint
                         } else {
-                            ACCENT_BLUE
+                            colors().accent
                         },
                     ));
                 });
@@ -3376,15 +3310,15 @@ fn draw_track_automation_row(
             Pos2::new(ctx.timeline_left, default_y),
             Pos2::new(ctx.timeline_right, default_y),
         ],
-        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        Stroke::new(1.0_f32, colors().line),
     );
 
     let vis_start_b = x_to_beat(ctx.timeline_left);
     let vis_end_b = x_to_beat(ctx.timeline_right);
     let curve_col = if lane.bypassed {
-        TEXT_FAINT
+        colors().faint
     } else {
-        ACCENT_BLUE
+        colors().accent
     };
 
     // Draw piecewise automation polyline across visible timeline beats
@@ -3446,17 +3380,22 @@ fn draw_track_automation_row(
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         let stroke_col = if lane.bypassed {
-            TEXT_FAINT
+            colors().faint
         } else if pt.section.is_some() {
-            ACCENT_AMBER
+            colors().amber
         } else if pt.curve == crate::automation::AutomationCurve::Step {
-            ACCENT_PURPLE
+            colors().purple
         } else {
-            ACCENT_BLUE
+            colors().accent
         };
-        let rad = if is_hot { 4.2 } else { 3.2 };
-        pt_tl.circle_filled(pos, rad, SURFACE_WHITE);
-        pt_tl.circle_stroke(pos, rad, Stroke::new(1.75_f32, stroke_col));
+        // Keep a generous hit area while leaving dense automation curves readable.
+        if is_hot {
+            pt_tl.circle_filled(pos, 4.2, colors().panel);
+            pt_tl.circle_stroke(pos, 4.2, Stroke::new(1.75_f32, stroke_col));
+        } else {
+            pt_tl.circle_filled(pos, 2.7, colors().canvas);
+            pt_tl.circle_filled(pos, 1.9, stroke_col);
+        }
 
         if pt_resp.drag_started_by(egui::PointerButton::Primary) {
             ui_state.checkpoint();

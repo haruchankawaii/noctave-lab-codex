@@ -967,7 +967,7 @@ impl DawUi {
             bottom_tab: BottomTab::Clip,
             library_filter: LibraryFilter::Semua,
             library_search: String::new(),
-            show_library: true,
+            show_library: false,
             show_inspector: true,
             show_bottom_dock: true,
             bottom_height: 256.0,
@@ -2005,13 +2005,13 @@ pub fn track_badge(track: &Track) -> (&'static str, egui::Color32) {
                 track.native_instrument,
                 Some(crate::synth::NativeInstrument::Drums(_))
             ) {
-                ("DRUM", crate::theme::ACCENT_AMBER)
+                ("DRUM", crate::theme::colors().amber)
             } else {
-                ("MIDI", crate::theme::ACCENT_PURPLE)
+                ("MIDI", crate::theme::colors().purple)
             }
         }
-        TrackKind::Audio => ("AUDIO", crate::theme::ACCENT_CYAN),
-        TrackKind::Idea => ("IDEA", crate::theme::ACCENT_BLUE),
+        TrackKind::Audio => ("AUDIO", crate::theme::colors().cyan),
+        TrackKind::Idea => ("IDEA", crate::theme::colors().accent),
     }
 }
 
@@ -2022,13 +2022,13 @@ pub fn track_color(track: &Track) -> egui::Color32 {
                 track.native_instrument,
                 Some(crate::synth::NativeInstrument::Drums(_))
             ) {
-                crate::theme::ACCENT_AMBER
+                crate::theme::colors().amber
             } else {
-                crate::theme::ACCENT_PURPLE
+                crate::theme::colors().purple
             }
         }
-        TrackKind::Audio => crate::theme::ACCENT_CYAN,
-        TrackKind::Idea => crate::theme::ACCENT_BLUE,
+        TrackKind::Audio => crate::theme::colors().cyan,
+        TrackKind::Idea => crate::theme::colors().accent,
     }
 }
 

@@ -14,10 +14,7 @@ use crate::mix_assistant::{
 };
 use crate::model::{ClipContent, Project, TrackKind};
 use crate::phosphor::regular as icons;
-use crate::theme::{
-    self, ACCENT_AMBER, ACCENT_BLUE, ACCENT_BLUE_SOFT, BORDER_SUBTLE, SURFACE_SUBTLE,
-    SURFACE_WHITE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{self, colors};
 use crate::ui::{AssistantModal, AudioView, DawUi, UiAction};
 
 pub(super) fn show(
@@ -33,9 +30,9 @@ pub(super) fn show(
         AssistantModal::Master => state.master_preview_state.is_some(),
         AssistantModal::None => false,
     };
-    let preferred_height = if has_report { 740.0 } else { 455.0 };
+    let preferred_height = if has_report { 780.0 } else { 610.0 };
     let size = Vec2::new(
-        (viewport.width() - 32.0).clamp(1.0, 980.0),
+        (viewport.width() - 32.0).clamp(1.0, 1100.0),
         (viewport.height() - 32.0).clamp(1.0, preferred_height),
     );
     let modal = egui::Modal::new(egui::Id::new("mix_master_assistant"))
@@ -45,9 +42,9 @@ pub(super) fn show(
             ui.set_width(size.x);
             ui.set_height(size.y);
             let controls = &mut ui.visuals_mut().widgets;
-            controls.inactive.bg_fill = SURFACE_SUBTLE;
-            controls.inactive.weak_bg_fill = SURFACE_SUBTLE;
-            controls.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+            controls.inactive.bg_fill = colors().side;
+            controls.inactive.weak_bg_fill = colors().side;
+            controls.inactive.bg_stroke = Stroke::new(1.0_f32, colors().line);
             controls.inactive.corner_radius = CornerRadius::same(7);
             header(ui, state, actions);
 
@@ -60,7 +57,7 @@ pub(super) fn show(
             let page = state.assistant_modal;
             let body = ui.available_size();
             egui::Frame::new()
-                .fill(theme::BG_CANVAS)
+                .fill(colors().canvas)
                 .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
                     ui.set_height((body.y - 28.0).max(1.0));
@@ -114,17 +111,17 @@ fn header(ui: &mut Ui, state: &mut DawUi, actions: &mut Vec<UiAction>) {
             ui.horizontal(|ui| {
                 if ui.available_width() >= 330.0 {
                     egui::Frame::new()
-                        .fill(ACCENT_BLUE_SOFT)
+                        .fill(colors().soft)
                         .corner_radius(9)
                         .inner_margin(Margin::same(7))
                         .show(ui, |ui| {
-                            ui.label(theme::text_regular(icons::SPARKLE, 19.0, ACCENT_BLUE))
+                            ui.label(theme::text_regular(icons::SPARKLE, 19.0, colors().accent))
                         });
                 }
                 ui.label(theme::text_bold(
                     "Mix & Master Assistant",
                     20.0,
-                    TEXT_PRIMARY,
+                    colors().text,
                 ));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if button(ui, icons::X, false, true)
@@ -148,19 +145,19 @@ fn header(ui: &mut Ui, state: &mut DawUi, actions: &mut Vec<UiAction>) {
                             egui::Button::new(theme::text_semibold(
                                 title,
                                 12.5,
-                                if active { ACCENT_BLUE } else { TEXT_SECONDARY },
+                                if active { colors().accent } else { colors().secondary },
                             ))
                             .fill(if active {
-                                ACCENT_BLUE_SOFT
+                                colors().soft
                             } else {
-                                SURFACE_WHITE
+                                colors().panel
                             })
                             .stroke(Stroke::new(
                                 1.0_f32,
                                 if active {
-                                    theme::ACCENT_BLUE_BORDER
+                                    colors().outline
                                 } else {
-                                    BORDER_SUBTLE
+                                    colors().line
                                 },
                             ))
                             .min_size(Vec2::new(0.0, 30.0))
@@ -192,29 +189,29 @@ fn stop_preview(state: &DawUi, actions: &mut Vec<UiAction>) {
 
 fn button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> egui::Response {
     let text_color = match (primary, enabled) {
-        (true, true) => Color32::WHITE,
-        (false, true) => TEXT_PRIMARY,
-        (_, false) => TEXT_MUTED,
+        (true, true) => colors().on_accent,
+        (false, true) => colors().text,
+        (_, false) => colors().muted,
     };
     ui.scope(|ui| {
         let visuals = &mut ui.visuals_mut().widgets;
         visuals.inactive.weak_bg_fill = if primary && enabled {
-            ACCENT_BLUE
+            colors().accent
         } else {
-            SURFACE_WHITE
+            colors().panel
         };
         visuals.hovered.weak_bg_fill = if primary {
-            theme::ACCENT_BLUE_HOVER
+            colors().hover
         } else {
-            ACCENT_BLUE_SOFT
+            colors().soft
         };
         visuals.active.weak_bg_fill = visuals.hovered.weak_bg_fill;
         visuals.inactive.bg_stroke = Stroke::new(
             1.0_f32,
             if primary && enabled {
-                ACCENT_BLUE
+                colors().accent
             } else {
-                BORDER_SUBTLE
+                colors().line
             },
         );
         ui.add_enabled(
@@ -228,11 +225,11 @@ fn button(ui: &mut Ui, text: &str, primary: bool, enabled: bool) -> egui::Respon
 }
 
 fn section_title(ui: &mut Ui, title: &str) {
-    ui.label(theme::text_bold(title, 15.0, TEXT_PRIMARY));
+    ui.label(theme::text_bold(title, 15.0, colors().text));
 }
 
 fn caption(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(theme::text_regular(text, 11.5, TEXT_MUTED));
+    ui.label(theme::text_regular(text, 11.5, colors().muted));
 }
 
 fn empty_review(ui: &mut Ui, title: &str, text: &str) {
@@ -240,7 +237,7 @@ fn empty_review(ui: &mut Ui, title: &str, text: &str) {
         ui.set_min_width(ui.available_width());
         ui.add_space(16.0);
         ui.vertical_centered(|ui| {
-            ui.label(theme::text_regular(icons::WAVEFORM, 28.0, ACCENT_BLUE));
+            ui.label(theme::text_regular(icons::WAVEFORM, 28.0, colors().accent));
             ui.add_space(6.0);
             section_title(ui, title);
             caption(ui, text);
@@ -297,7 +294,7 @@ fn show_duration(ui: &mut Ui, duration: Result<f64, &'static str>) {
     match duration {
         Ok(seconds) => caption(ui, format!("{seconds:.1} s to analyze")),
         Err(error) => {
-            ui.label(theme::text_semibold(error, 11.5, ACCENT_AMBER));
+            ui.label(theme::text_semibold(error, 11.5, colors().amber));
         }
     }
 }
@@ -432,7 +429,7 @@ fn mix_locks(ui: &mut Ui, state: &mut DawUi, actions: &mut Vec<UiAction>) {
             "Locks protect manual settings. Active gain and pan automation are also protected.",
         );
         let mut locks = state.project.master_mix_locks;
-        ui.label(theme::text_semibold("Master", 12.0, TEXT_PRIMARY));
+        ui.label(theme::text_semibold("Master", 12.0, colors().text));
         if lock_fields(ui, &mut locks, false) {
             state.checkpoint();
             state.project.master_mix_locks = locks;
@@ -445,7 +442,7 @@ fn mix_locks(ui: &mut Ui, state: &mut DawUi, actions: &mut Vec<UiAction>) {
                 continue;
             }
             ui.add_space(4.0);
-            ui.label(theme::text_semibold(&track.name, 12.0, TEXT_PRIMARY));
+            ui.label(theme::text_semibold(&track.name, 12.0, colors().text));
             let mut locks = track.mix_locks;
             if lock_fields(ui, &mut locks, true) {
                 state.checkpoint();
@@ -613,7 +610,7 @@ fn metrics(
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(theme::text_regular(icons::CHART_BAR, 16.0, SECONDARY));
-                ui.label(theme::text_bold(heading, 15.0, SURFACE_WHITE));
+                ui.label(theme::text_bold(heading, 15.0, colors().panel));
             });
             ui.add_space(6.0);
             let stats = [
@@ -654,7 +651,7 @@ fn metrics(
                     for (column, (label, value, before)) in columns.iter_mut().zip(row) {
                         column.spacing_mut().item_spacing.y = 2.0;
                         column.label(theme::text_regular(*label, 10.5, SECONDARY));
-                        column.label(theme::text_bold(value, 18.0, SURFACE_WHITE));
+                        column.label(theme::text_bold(value, 18.0, colors().panel));
                         if let Some(before) = before {
                             column.label(theme::text_regular(
                                 format!("Before {before}"),
@@ -720,7 +717,7 @@ fn mix_review(ui: &mut Ui, state: &mut DawUi) {
         );
         for track in &report.tracks {
             ui.horizontal_wrapped(|ui| {
-                ui.label(theme::text_semibold(&track.name, 11.5, TEXT_PRIMARY));
+                ui.label(theme::text_semibold(&track.name, 11.5, colors().text));
                 caption(
                     ui,
                     format!(
@@ -768,10 +765,10 @@ fn change_row(
     let track = suggestion.track.and_then(|id| project.find_track(id));
     let protected = suggestion.protected(project);
     let (control, icon, tint) = match suggestion.change {
-        MixChange::Gain { .. } => ("Gain", icons::FADERS, ACCENT_BLUE),
-        MixChange::Pan { .. } => ("Pan", icons::ARROWS_LEFT_RIGHT, theme::ACCENT_PURPLE),
-        MixChange::Eq { .. } => ("EQ", icons::EQUALIZER, ACCENT_BLUE),
-        MixChange::Compression { .. } => ("Dynamics", icons::WAVEFORM, ACCENT_AMBER),
+        MixChange::Gain { .. } => ("Gain", icons::FADERS, colors().accent),
+        MixChange::Pan { .. } => ("Pan", icons::ARROWS_LEFT_RIGHT, colors().purple),
+        MixChange::Eq { .. } => ("EQ", icons::EQUALIZER, colors().accent),
+        MixChange::Compression { .. } => ("Dynamics", icons::WAVEFORM, colors().amber),
     };
     theme::inner_card_frame()
         .inner_margin(Margin::symmetric(10, 8))
@@ -779,7 +776,7 @@ fn change_row(
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 let channel = track.map_or("Master", |track| &track.name);
-                let title = theme::text_semibold(channel, 12.5, TEXT_PRIMARY);
+                let title = theme::text_semibold(channel, 12.5, colors().text);
                 if let Some(selected) = selected {
                     let mut checked = !protected && selected.contains(&suggestion.id);
                     if ui
@@ -796,7 +793,7 @@ fn change_row(
                     ui.label(title);
                 }
                 if protected {
-                    ui.label(theme::text_semibold("Protected", 10.5, ACCENT_AMBER))
+                    ui.label(theme::text_semibold("Protected", 10.5, colors().amber))
                         .on_hover_text(
                             "A channel lock or active automation protects this control.",
                         );
@@ -845,10 +842,10 @@ fn change_row(
                         ..
                     } => format!("{ratio:.1}:1 at {threshold_db:.1} dB"),
                 };
-                ui.label(theme::text_mono(value, 11.5, TEXT_PRIMARY));
+                ui.label(theme::text_mono(value, 11.5, colors().text));
             });
             ui.collapsing(
-                theme::text_regular(&suggestion.title, 11.5, TEXT_MUTED),
+                theme::text_regular(&suggestion.title, 11.5, colors().muted),
                 |ui| {
                     caption(ui, &suggestion.reason);
                 },
@@ -868,18 +865,18 @@ fn draw_pan_delta(ui: &mut Ui, before: f32, after: f32) {
     let painter = ui.painter();
     painter.line_segment(
         [rect.left_center(), rect.right_center()],
-        Stroke::new(2.0_f32, BORDER_SUBTLE),
+        Stroke::new(2.0_f32, colors().line),
     );
     painter.line_segment(
         [middle - Vec2::new(0.0, 4.0), middle + Vec2::new(0.0, 4.0)],
-        Stroke::new(1.0_f32, theme::BORDER_STRONG),
+        Stroke::new(1.0_f32, colors().edge),
     );
     painter.line_segment(
         [origin, destination],
-        Stroke::new(2.0_f32, theme::ACCENT_BLUE_BORDER),
+        Stroke::new(2.0_f32, colors().outline),
     );
-    painter.circle_stroke(origin, 3.5, Stroke::new(1.0_f32, TEXT_MUTED));
-    painter.circle_filled(destination, 4.0, ACCENT_BLUE);
+    painter.circle_stroke(origin, 3.5, Stroke::new(1.0_f32, colors().muted));
+    painter.circle_filled(destination, 4.0, colors().accent);
 }
 
 fn selected_auto(state: &DawUi) -> Option<&AutoMixCandidate> {
@@ -897,9 +894,9 @@ fn auto_choice(
     selected: bool,
 ) -> egui::Response {
     let (icon, detail, tint) = match candidate.style {
-        AutoMixStyle::Natural => (icons::EQUALIZER, "Tonal balance", theme::ACCENT_GREEN),
-        AutoMixStyle::Punchy => (icons::LIGHTNING, "Transient control", ACCENT_AMBER),
-        AutoMixStyle::Wide => (icons::ARROWS_LEFT_RIGHT, "Stereo placement", ACCENT_BLUE),
+        AutoMixStyle::Natural => (icons::EQUALIZER, "Tonal balance", colors().green),
+        AutoMixStyle::Punchy => (icons::LIGHTNING, "Transient control", colors().amber),
+        AutoMixStyle::Wide => (icons::ARROWS_LEFT_RIGHT, "Stereo placement", colors().accent),
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 77.0), Sense::click());
     response.widget_info(|| {
@@ -913,16 +910,16 @@ fn auto_choice(
     let painter = ui.painter_at(rect);
     let active = response.hovered() || response.has_focus();
     let fill = if selected {
-        ACCENT_BLUE_SOFT
+        colors().soft
     } else if active {
-        SURFACE_SUBTLE
+        colors().side
     } else {
-        SURFACE_WHITE
+        colors().panel
     };
     let border = if selected || active {
-        theme::ACCENT_BLUE_BORDER
+        colors().outline
     } else {
-        BORDER_SUBTLE
+        colors().line
     };
     painter.rect_filled(rect, 9, fill);
     painter.rect_stroke(rect, 9, Stroke::new(1.0_f32, border), StrokeKind::Inside);
@@ -941,7 +938,7 @@ fn auto_choice(
         Align2::LEFT_CENTER,
         candidate.style.label(),
         theme::font_bold(13.0),
-        TEXT_PRIMARY,
+        colors().text,
     );
     let score = candidate.score.total.clamp(0.0, 100.0);
     painter.text(
@@ -956,13 +953,13 @@ fn auto_choice(
         Align2::LEFT_CENTER,
         detail,
         theme::font_regular(10.5),
-        TEXT_SECONDARY,
+        colors().secondary,
     );
     let rail = Rect::from_min_size(
         Pos2::new(inner.left(), inner.bottom() - 3.0),
         Vec2::new(inner.width(), 3.0),
     );
-    painter.rect_filled(rail, 2, BORDER_SUBTLE);
+    painter.rect_filled(rail, 2, colors().line);
     painter.rect_filled(
         Rect::from_min_size(
             rail.min,
@@ -1152,7 +1149,7 @@ fn master_review(ui: &mut Ui, state: &mut DawUi) {
                     }
                     ui.collapsing("Processing details", |ui| caption(ui, &suggestion.reason));
                     if protected {
-                        ui.label(theme::text_semibold("Protected", 10.5, ACCENT_AMBER));
+                        ui.label(theme::text_semibold("Protected", 10.5, colors().amber));
                     }
                 });
         });
@@ -1365,7 +1362,7 @@ fn footer(ui: &mut Ui, state: &DawUi, audio: &AudioView, actions: &mut Vec<UiAct
     });
     if !status.is_empty() {
         ui.add_space(3.0);
-        ui.add(egui::Label::new(theme::text_regular(status, 11.5, TEXT_SECONDARY)).truncate())
+        ui.add(egui::Label::new(theme::text_regular(status, 11.5, colors().secondary)).truncate())
             .on_hover_text(status);
     }
 }
@@ -1429,7 +1426,7 @@ fn show_reference_track_panel(
         return;
     };
     ui.add_space(4.0);
-    ui.label(theme::text_semibold(&reference.name, 12.0, TEXT_PRIMARY));
+    ui.label(theme::text_semibold(&reference.name, 12.0, colors().text));
     caption(
         ui,
         format!(
@@ -1514,10 +1511,10 @@ fn show_reference_track_panel(
         ui.label(theme::text_semibold(
             "Reference spectrum",
             11.0,
-            ACCENT_BLUE,
+            colors().accent,
         ));
         if baseline.is_some() {
-            ui.label(theme::text_semibold("Mix", 11.0, ACCENT_AMBER));
+            ui.label(theme::text_semibold("Mix", 11.0, colors().amber));
         }
     });
     let max_energy = reference
@@ -1543,12 +1540,12 @@ fn show_reference_track_panel(
             );
             ui.painter().rect_filled(bar, CornerRadius::same(2), color);
         };
-        column(left + width * 0.18, reference_level, ACCENT_BLUE);
+        column(left + width * 0.18, reference_level, colors().accent);
         if let Some(baseline) = baseline {
             column(
                 left + width * 0.52,
                 baseline.bands[index] / max_energy,
-                ACCENT_AMBER,
+                colors().amber,
             );
         }
         ui.interact(

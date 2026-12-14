@@ -3,11 +3,7 @@ use crate::mix_assistant::MixLocks;
 use crate::model::{AudioInputSource, TrackKind};
 use crate::phosphor::regular as icons;
 use crate::routing::{self, MixerBus, MixerNode, RoutingDestination, SendTap};
-use crate::theme::{
-    self, ACCENT_BLUE, ACCENT_BLUE_BORDER, ACCENT_BLUE_SOFT, ACCENT_GREEN, BORDER_SUBTLE,
-    PLAYHEAD_RED, SURFACE_MUTED, SURFACE_SUBTLE, SURFACE_WHITE, TEXT_FAINT, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{self, colors};
 use crate::ui::{AssistantModal, AudioView, BottomTab, DawUi, KanalTab, UiAction};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
@@ -19,6 +15,18 @@ pub(super) fn preferred_width(ctx: &egui::Context) -> f32 {
         .unwrap_or(252.0).clamp(180.0, 450.0)
 }
 
+fn channel_name(ui: &mut egui::Ui, name: &mut String, width: f32) -> egui::Response {
+    let available = (width - 12.0).max(72.0);
+    let natural = ui.painter().layout_no_wrap(name.clone(), theme::font_bold(18.0), colors().text);
+    let size = (18.0 * available / natural.size().x.max(1.0)).clamp(12.0, 18.0);
+    ui.add(egui::TextEdit::singleline(name)
+        .desired_width(available)
+        .frame(false)
+        .font(theme::font_bold(size))
+        .text_color(colors().text))
+        .on_hover_text(name.as_str())
+}
+
 pub fn show(
     ui_state: &mut DawUi,
     ctx: &egui::Context,
@@ -28,13 +36,13 @@ pub fn show(
 ) {
     let width_id = egui::Id::new("inspector_panel_width");
 
-    let panel_resp = egui::SidePanel::right("inspector_panel")
+    let panel_resp = egui::SidePanel::right("inspector_panel").show_separator_line(false)
         .exact_width(panel_w)
         .resizable(false)
         .frame(
             egui::Frame::NONE
-                .fill(SURFACE_WHITE)
-                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .fill(colors().side)
+                .stroke(Stroke::new(1.0_f32, colors().line))
                 .inner_margin(Margin::symmetric(12, 12)),
         )
         .show(ctx, |ui| {
@@ -44,26 +52,26 @@ pub fn show(
 
             let node = super::active_mixer_node(ui_state);
             let header_tag = match node {
-                MixerNode::Track(_) => "TRACK INSPECTOR",
-                MixerNode::Bus(_) => "BUS INSPECTOR",
-                MixerNode::Master => "MASTER CHANNEL",
+                MixerNode::Track(_) => "Track inspector",
+                MixerNode::Bus(_) => "Bus inspector",
+                MixerNode::Master => "Master channel",
             };
 
             // Top eyebrow + collapse icon
             ui.horizontal(|ui| {
-                ui.label(theme::text_semibold(header_tag, 10.5, TEXT_FAINT));
+                ui.label(theme::text_semibold(header_tag, 10.5, colors().faint));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
                     if resp.hovered() {
                         ui.painter()
-                            .rect_filled(r, CornerRadius::same(6), SURFACE_MUTED);
+                            .rect_filled(r, CornerRadius::same(6), colors().raised);
                     }
                     ui.painter().text(
                         r.center(),
                         Align2::CENTER_CENTER,
                         icons::SIDEBAR_SIMPLE,
                         theme::font_regular(13.5),
-                        TEXT_MUTED,
+                        colors().muted,
                     );
                     if resp.on_hover_text("Collapse Inspector").clicked() {
                         ui_state.show_inspector = false;
@@ -75,13 +83,7 @@ pub fn show(
             match node {
                 MixerNode::Track(id) => {
                     if let Some(tr) = ui_state.project.find_track_mut(id) {
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut tr.name)
-                                .desired_width((inner_w - 4.0).max(80.0))
-                                .frame(false)
-                                .font(theme::font_bold(18.0))
-                                .text_color(TEXT_PRIMARY),
-                        );
+                        let resp = channel_name(ui, &mut tr.name, inner_w);
                         if resp.changed() {
                             ui_state.project_changed();
                             actions.push(UiAction::ProjectChanged);
@@ -90,13 +92,7 @@ pub fn show(
                 }
                 MixerNode::Bus(id) => {
                     if let Some(bus) = ui_state.project.routing.find_bus_mut(id) {
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut bus.name)
-                                .desired_width((inner_w - 4.0).max(80.0))
-                                .frame(false)
-                                .font(theme::font_bold(18.0))
-                                .text_color(TEXT_PRIMARY),
-                        );
+                        let resp = channel_name(ui, &mut bus.name, inner_w);
                         if resp.changed() {
                             ui_state.project_changed();
                             actions.push(UiAction::ProjectChanged);
@@ -104,7 +100,7 @@ pub fn show(
                     }
                 }
                 MixerNode::Master => {
-                    ui.label(theme::text_bold("Master Bus", 18.0, TEXT_PRIMARY));
+                    ui.label(theme::text_bold("Master Bus", 17.0, colors().text));
                 }
             }
 
@@ -125,7 +121,7 @@ pub fn show(
             });
             let (sep_rect, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(sep_rect, 0.0, BORDER_SUBTLE);
+            ui.painter().rect_filled(sep_rect, 0.0, colors().line);
 
             ui.add_space(10.0);
 
@@ -156,7 +152,7 @@ pub fn show(
                         Pos2::new(hrect.center().x, hrect.top()),
                         Pos2::new(hrect.center().x, hrect.bottom()),
                     ],
-                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, colors().accent),
                 );
             }
             if hresp.dragged()
@@ -188,7 +184,7 @@ fn show_channel_tab(
         // Track quick state bar (M / S / R / I + Freeze)
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
-            if state_pill(ui, "M", track.muted, Color32::from_rgb(245, 158, 11)).clicked() {
+            if state_pill(ui, "M", track.muted, colors().amber).clicked() {
                 ui_state.checkpoint();
                 if let Some(t) = ui_state.project.find_track_mut(track_id) {
                     t.muted = !t.muted;
@@ -196,7 +192,7 @@ fn show_channel_tab(
                 ui_state.project_changed();
                 actions.push(UiAction::ProjectChanged);
             }
-            if state_pill(ui, "S", track.solo, ACCENT_BLUE).clicked() {
+            if state_pill(ui, "S", track.solo, colors().accent).clicked() {
                 ui_state.checkpoint();
                 if let Some(t) = ui_state.project.find_track_mut(track_id) {
                     t.solo = !t.solo;
@@ -204,7 +200,7 @@ fn show_channel_tab(
                 ui_state.project_changed();
                 actions.push(UiAction::ProjectChanged);
             }
-            if state_pill(ui, "R", track.armed, PLAYHEAD_RED).clicked() {
+            if state_pill(ui, "R", track.armed, colors().danger).clicked() {
                 ui_state.checkpoint();
                 if let Some(t) = ui_state.project.find_track_mut(track_id) {
                     t.armed = !t.armed;
@@ -212,7 +208,7 @@ fn show_channel_tab(
                 ui_state.project_changed();
                 actions.push(UiAction::ProjectChanged);
             }
-            if state_pill(ui, "I", track.monitor, ACCENT_BLUE).clicked() {
+            if state_pill(ui, "I", track.monitor, colors().accent).clicked() {
                 ui_state.checkpoint();
                 if let Some(t) = ui_state.project.find_track_mut(track_id) {
                     t.monitor = !t.monitor;
@@ -231,7 +227,7 @@ fn show_channel_tab(
                 } else {
                     (format!("{} Freeze", icons::SNOWFLAKE), theme::font_semibold(12.0), 22.0)
                 };
-                let button_width = ui.painter().layout_no_wrap(label.clone(), font, TEXT_PRIMARY)
+                let button_width = ui.painter().layout_no_wrap(label.clone(), font, colors().text)
                     .size().x + padding;
                 let remaining = ui.available_size_before_wrap().x;
                 if remaining > button_width {
@@ -256,7 +252,7 @@ fn show_channel_tab(
 
         // Input / Instrument Dropdown
         if track.kind == TrackKind::Midi {
-            ui.label(theme::text_semibold("Instrument", 11.5, TEXT_SECONDARY));
+            ui.label(theme::text_semibold("Instrument", 11.5, colors().secondary));
             ui.add_space(3.0);
             let inst_label = track
                 .instrument_name()
@@ -284,7 +280,7 @@ fn show_channel_tab(
                     }
                     ui.separator();
                 }
-                ui.label(theme::text_semibold("Built-in Instruments", 10.5, TEXT_MUTED));
+                ui.label(theme::text_semibold("Built-in Instruments", 10.5, colors().muted));
                 if ui.button("Noctave Synth").clicked() {
                     actions.push(UiAction::LoadNativeSynth {
                         track: Some(track_id),
@@ -302,7 +298,7 @@ fn show_channel_tab(
                 let vst_insts: Vec<_> = audio.plugins.iter().filter(|p| !p.is_effect).collect();
                 if !vst_insts.is_empty() {
                     ui.separator();
-                    ui.label(theme::text_semibold("VST3 Instruments", 10.5, TEXT_MUTED));
+                    ui.label(theme::text_semibold("VST3 Instruments", 10.5, colors().muted));
                     egui::ScrollArea::vertical()
                         .max_height(220.0)
                         .show(ui, |ui| {
@@ -325,7 +321,7 @@ fn show_channel_tab(
                 }
             });
         } else {
-            ui.label(theme::text_semibold("Audio Input", 11.5, TEXT_SECONDARY));
+            ui.label(theme::text_semibold("Audio Input", 11.5, colors().secondary));
             ui.add_space(3.0);
             let cur_in = track.audio_input.unwrap_or_default();
             let in_resp = theme::dropdown_box(ui, input_label(cur_in), w, 34.0);
@@ -355,7 +351,7 @@ fn show_channel_tab(
 
     // Output destination (Track or Bus)
     if matches!(node, MixerNode::Track(_) | MixerNode::Bus(_)) {
-        ui.label(theme::text_semibold("Output", 11.5, TEXT_SECONDARY));
+        ui.label(theme::text_semibold("Output", 11.5, colors().secondary));
         ui.add_space(3.0);
         let current_out = ui_state
             .project
@@ -400,15 +396,15 @@ fn show_channel_tab(
     }
 
     // Signal Path summary card
-    ui.label(theme::text_semibold("SIGNAL PATH", 10.5, TEXT_FAINT));
+    ui.label(theme::text_semibold("SIGNAL PATH", 10.5, colors().faint));
     ui.add_space(4.0);
     let fx_count = routing::effect_chain(&ui_state.project, node)
         .map_or(0, |c| c.len());
     let send_count = ui_state.project.routing.sends(node).len();
     egui::Frame::NONE
-        .fill(SURFACE_SUBTLE)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(8))
+        .fill(colors().side)
+        .stroke(Stroke::new(1.0_f32, colors().line))
+        .corner_radius(CornerRadius::same(5))
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -480,7 +476,7 @@ fn show_channel_tab(
     // Sends Header + Quick Add Send
     if node != MixerNode::Master {
         ui.horizontal(|ui| {
-            ui.label(theme::text_semibold("SENDS", 10.5, TEXT_FAINT));
+            ui.label(theme::text_semibold("SENDS", 10.5, colors().faint));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 let add_send_id = ui.make_persistent_id(("insp_add_send", node));
                 let add_send_resp = theme::outline_button(ui, "+ Send", 22.0);
@@ -528,7 +524,7 @@ fn show_channel_tab(
                 .map(|b| b.name.clone())
                 .unwrap_or_else(|| "Bus".into());
             ui.horizontal(|ui| {
-                ui.label(theme::text_semibold(&bus_name, 11.5, TEXT_PRIMARY));
+                ui.label(theme::text_semibold(&bus_name, 11.5, colors().text));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if ui.small_button("×").on_hover_text("Remove send").clicked() {
                         ui_state.checkpoint();
@@ -563,12 +559,12 @@ fn show_channel_tab(
         .to_vec();
 
     ui.horizontal(|ui| {
-        ui.label(theme::text_semibold("INSERT EFFECTS", 10.5, TEXT_FAINT));
+        ui.label(theme::text_semibold("INSERT EFFECTS", 10.5, colors().faint));
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             ui.label(theme::text_mono(
                 format!("{}", effects.len()),
                 10.5,
-                TEXT_MUTED,
+                colors().muted,
             ));
         });
     });
@@ -594,7 +590,7 @@ fn show_channel_tab(
 
 fn draw_mix_locks_section(ui: &mut egui::Ui, heading: &str, locks: &mut MixLocks) -> bool {
     let mut changed = false;
-    ui.label(theme::text_semibold(heading, 10.5, TEXT_FAINT));
+    ui.label(theme::text_semibold(heading, 10.5, colors().faint));
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         for (lbl, val) in [
@@ -625,7 +621,7 @@ fn show_effects_tab(
         ui.label(theme::text_regular(
             "No insert effects on this channel.",
             12.0,
-            TEXT_MUTED,
+            colors().muted,
         ));
     } else {
         for fx in &effects {
@@ -654,7 +650,7 @@ fn show_routing_tab(
 ) {
     let w = ui.available_width();
     if matches!(node, MixerNode::Track(_) | MixerNode::Bus(_)) {
-        ui.label(theme::text_semibold("Output Bus", 11.5, TEXT_SECONDARY));
+        ui.label(theme::text_semibold("Output Bus", 11.5, colors().secondary));
         ui.add_space(4.0);
         let current_out = ui_state
             .project
@@ -698,14 +694,14 @@ fn show_routing_tab(
         ui.label(theme::text_regular(
             "Master outputs directly to Audio Hardware.",
             12.0,
-            TEXT_MUTED,
+            colors().muted,
         ));
     }
 
     if node != MixerNode::Master {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            ui.label(theme::text_semibold("SENDS & TAPS", 10.5, TEXT_FAINT));
+            ui.label(theme::text_semibold("SENDS & TAPS", 10.5, colors().faint));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 if theme::outline_button(ui, "+ New Bus", 22.0).clicked() {
                     ui_state.checkpoint();
@@ -726,7 +722,7 @@ fn show_routing_tab(
             ui.label(theme::text_regular(
                 "No active sends from this channel.",
                 11.5,
-                TEXT_MUTED,
+                colors().muted,
             ));
         } else {
             for s in sends {
@@ -737,13 +733,13 @@ fn show_routing_tab(
                     .map(|b| b.name.clone())
                     .unwrap_or_else(|| "Bus".into());
                 egui::Frame::NONE
-                    .fill(SURFACE_SUBTLE)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                    .corner_radius(CornerRadius::same(8))
+                    .fill(colors().side)
+                    .stroke(Stroke::new(1.0_f32, colors().line))
+                    .corner_radius(CornerRadius::same(5))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(theme::text_semibold(&bus_name, 12.0, TEXT_PRIMARY));
+                            ui.label(theme::text_semibold(&bus_name, 12.0, colors().text));
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 if ui.small_button("Remove").clicked() {
                                     ui_state.checkpoint();
@@ -787,7 +783,7 @@ fn show_routing_tab(
     }
 
     ui.add_space(12.0);
-    ui.label(theme::text_semibold("SIDECHAIN ROUTES", 10.5, TEXT_FAINT));
+    ui.label(theme::text_semibold("SIDECHAIN ROUTES", 10.5, colors().faint));
     ui.add_space(6.0);
     let sidechains: Vec<routing::SidechainRoute> = ui_state
         .project
@@ -801,7 +797,7 @@ fn show_routing_tab(
         ui.label(theme::text_regular(
             "No active sidechain routes connected to this channel.",
             11.5,
-            TEXT_MUTED,
+            colors().muted,
         ));
     } else {
         for sc in sidechains {
@@ -830,16 +826,16 @@ fn show_routing_tab(
                     .unwrap_or_else(|| "Effect".to_string()),
             };
             egui::Frame::NONE
-                .fill(SURFACE_SUBTLE)
-                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                .corner_radius(CornerRadius::same(8))
+                .fill(colors().side)
+                .stroke(Stroke::new(1.0_f32, colors().line))
+                .corner_radius(CornerRadius::same(5))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(theme::text_semibold(
                             format!("{src_name} -> {dst_name} ({fx_name})"),
                             11.5,
-                            TEXT_PRIMARY,
+                            colors().text,
                         ));
                         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                             if ui.small_button("Remove").clicked() {
@@ -869,21 +865,21 @@ fn insert_effect_row(
         .selected_effect
         .is_some_and(|e| e.node == node && e.effect == fx.id);
     let bg = if selected {
-        ACCENT_BLUE_SOFT
+        colors().soft
     } else if row_resp.hovered() {
-        SURFACE_SUBTLE
+        colors().side
     } else {
-        SURFACE_WHITE
+        colors().panel
     };
     let border = if selected {
-        ACCENT_BLUE_BORDER
+        colors().outline
     } else {
-        BORDER_SUBTLE
+        colors().line
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+    ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(8),
+        CornerRadius::same(5),
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
@@ -900,9 +896,9 @@ fn insert_effect_row(
         dot_rect.center(),
         4.0,
         if fx.enabled {
-            ACCENT_GREEN
+            colors().green
         } else {
-            TEXT_FAINT
+            colors().faint
         },
     );
 
@@ -920,9 +916,9 @@ fn insert_effect_row(
         icons::X,
         theme::font_regular(11.0),
         if del_resp.hovered() {
-            PLAYHEAD_RED
+            colors().danger
         } else {
-            TEXT_MUTED
+            colors().muted
         },
     );
 
@@ -935,7 +931,7 @@ fn insert_effect_row(
         Align2::LEFT_CENTER,
         super::effect_short_name(fx),
         theme::font_semibold(12.0),
-        if fx.enabled { TEXT_PRIMARY } else { TEXT_MUTED },
+        if fx.enabled { colors().text } else { colors().muted },
     );
 
     if dot_resp.clicked() {
@@ -971,7 +967,7 @@ fn add_effect_popup(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
         ui.set_min_width(210.0);
-        ui.label(theme::text_semibold("Built-in Audio FX", 10.5, TEXT_MUTED));
+        ui.label(theme::text_semibold("Built-in Audio FX", 10.5, colors().muted));
         egui::ScrollArea::vertical()
             .max_height(260.0)
             .show(ui, |ui| {
@@ -984,7 +980,7 @@ fn add_effect_popup(
                 let vst_fx: Vec<_> = audio.plugins.iter().filter(|p| p.is_effect).collect();
                 if !vst_fx.is_empty() {
                     ui.separator();
-                    ui.label(theme::text_semibold("VST3 Effects", 10.5, TEXT_MUTED));
+                    ui.label(theme::text_semibold("VST3 Effects", 10.5, colors().muted));
                     for p in vst_fx {
                         if ui.button(&p.name).clicked() {
                             super::add_vst_effect(ui_state, node, p, actions);
@@ -999,15 +995,15 @@ fn add_effect_popup(
 fn underline_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), theme::font_semibold(12.0), TEXT_PRIMARY);
+        .layout_no_wrap(label.to_string(), theme::font_semibold(12.0), colors().text);
     let w = galley.size().x + 4.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
     let fg = if active {
-        ACCENT_BLUE
+        colors().accent
     } else if resp.hovered() {
-        TEXT_PRIMARY
+        colors().text
     } else {
-        TEXT_MUTED
+        colors().muted
     };
     ui.painter().text(
         rect.center(),
@@ -1022,7 +1018,7 @@ fn underline_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response
                 Pos2::new(rect.left(), rect.bottom() - 1.0),
                 Pos2::new(rect.right(), rect.bottom() - 1.0),
             ],
-            Stroke::new(2.0_f32, ACCENT_BLUE),
+            Stroke::new(2.0_f32, colors().accent),
         );
     }
     resp
@@ -1033,15 +1029,15 @@ fn state_pill(ui: &mut egui::Ui, label: &str, active: bool, active_bg: Color32) 
     let bg = if active {
         active_bg
     } else if resp.hovered() {
-        SURFACE_MUTED
+        colors().raised
     } else {
-        SURFACE_WHITE
+        colors().panel
     };
-    let border = if active { active_bg } else { BORDER_SUBTLE };
+    let border = if active { active_bg } else { colors().line };
     let fg = if active {
-        Color32::WHITE
+        colors().on_accent
     } else {
-        TEXT_SECONDARY
+        colors().secondary
     };
     ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
     ui.painter().rect_stroke(
@@ -1061,9 +1057,9 @@ fn state_pill(ui: &mut egui::Ui, label: &str, active: bool, active_bg: Color32) 
 }
 
 fn path_badge(ui: &mut egui::Ui, text: &str, linked: bool) {
-    let label = ui.painter().layout_no_wrap(text.to_owned(), theme::font_semibold(10.5), TEXT_PRIMARY);
+    let label = ui.painter().layout_no_wrap(text.to_owned(), theme::font_semibold(10.5), colors().text);
     let arrow = linked.then(|| {
-        ui.painter().layout_no_wrap("->".to_owned(), theme::font_regular(10.5), TEXT_FAINT)
+        ui.painter().layout_no_wrap("->".to_owned(), theme::font_regular(10.5), colors().faint)
     });
     let arrow_width = arrow.as_ref().map_or(0.0, |g| g.size().x + ui.spacing().item_spacing.x);
     let width = (arrow_width + label.size().x + 14.0).min(ui.max_rect().width());
@@ -1073,12 +1069,12 @@ fn path_badge(ui: &mut egui::Ui, text: &str, linked: bool) {
         painter.galley(
             Pos2::new(group.left(), group.center().y - arrow.size().y * 0.5),
             arrow,
-            TEXT_FAINT,
+            colors().faint,
         );
     }
     let badge = Rect::from_min_max(Pos2::new(group.left() + arrow_width, group.top()), group.max);
-    painter.rect_filled(badge, CornerRadius::same(6), SURFACE_WHITE);
-    painter.rect_stroke(badge, CornerRadius::same(6), Stroke::new(1.0_f32, BORDER_SUBTLE), StrokeKind::Inside);
+    painter.rect_filled(badge, CornerRadius::same(6), colors().panel);
+    painter.rect_stroke(badge, CornerRadius::same(6), Stroke::new(1.0_f32, colors().line), StrokeKind::Inside);
     let mut job = label.job.as_ref().clone();
     job.wrap = egui::text::TextWrapping::truncate_at_width((badge.width() - 14.0).max(0.0));
     let caption = painter.layout_job(job);
@@ -1088,7 +1084,7 @@ fn path_badge(ui: &mut egui::Ui, text: &str, linked: bool) {
     painter.galley(
         Pos2::new(badge.left() + 7.0, badge.center().y - caption.size().y * 0.5),
         caption,
-        TEXT_PRIMARY,
+        colors().text,
     );
 }
 
