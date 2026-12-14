@@ -5,7 +5,7 @@ use crate::automation::{AutomationLane, AutomationTarget};
 use crate::dsp::EffectChain;
 use crate::effects::{AudioEffect, EffectSettings};
 use crate::model::PluginRef;
-use crate::plugins::{PluginDescriptor, PluginEffect};
+use crate::plugins::{PluginDescriptor, isolation::HostedEffect as PluginEffect};
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use std::path::{Path, PathBuf};
 use std::sync::{

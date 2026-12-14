@@ -259,6 +259,7 @@ impl EffectSnapshot {
                 }
                 continue;
             };
+            if plugin.unavailable() {continue;}
             let guard = match plugin.suspend_automation_for_snapshot().and_then(|guard| {
                 plugin.flush_pending_parameters()?;
                 Ok(guard)
@@ -572,7 +573,7 @@ mod tests {
         let marker = if parameter.value > 0.5 { 0.0 } else { 1.0 };
         plugin.set_parameter(parameter_id, marker).unwrap();
         plugin.flush_pending_parameters().unwrap();
-        let read_marker = |plugin: &crate::plugins::PluginEffect| {
+        let read_marker = |plugin: &crate::plugins::isolation::HostedEffect| {
             plugin
                 .parameters()
                 .unwrap()

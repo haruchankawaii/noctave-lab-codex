@@ -51,16 +51,16 @@ const RESET_ENTRY: u32 = WM_APP + 2;
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | g << 8 | b << 16
 }
-const WHITE: u32 = rgb(255, 255, 255);
-const CANVAS: u32 = rgb(245, 247, 250);
-const SUBTLE: u32 = rgb(248, 250, 252);
-const BORDER: u32 = rgb(226, 232, 240);
-const TEXT: u32 = rgb(15, 23, 42);
-const MUTED: u32 = rgb(100, 116, 139);
-const BLUE: u32 = rgb(22, 132, 230);
-const BLUE_SOFT: u32 = rgb(235, 244, 255);
-const BLUE_BORDER: u32 = rgb(147, 197, 253);
-const CYAN: u32 = rgb(14, 165, 233);
+const PANEL: u32 = rgb(31, 34, 41);
+const CANVAS: u32 = rgb(18, 20, 25);
+const SUBTLE: u32 = rgb(26, 28, 34);
+const BORDER: u32 = rgb(52, 56, 67);
+const TEXT: u32 = rgb(235, 236, 242);
+const MUTED: u32 = rgb(173, 178, 193);
+const BLUE: u32 = rgb(174, 172, 255);
+const BLUE_SOFT: u32 = rgb(47, 49, 75);
+const BLUE_BORDER: u32 = rgb(104, 101, 168);
+const CYAN: u32 = rgb(127, 212, 201);
 
 static MANROPE: &[u8] = include_bytes!("../../../assets/fonts/Manrope-Regular.ttf");
 
@@ -127,7 +127,7 @@ impl Fonts {
             small: font(12, 400),
             bold: font(15, 650),
             large: font(24, 700),
-            white: CreateSolidBrush(WHITE),
+            white: CreateSolidBrush(PANEL),
         }
     }
 }
@@ -675,7 +675,7 @@ impl Window {
 
     unsafe fn paint(&self, dc: HDC) {
         fill(dc, rect(0, 0, WIDTH, HEIGHT), CANVAS);
-        fill(dc, rect(0, 0, WIDTH, 65), WHITE);
+        fill(dc, rect(0, 0, WIDTH, 65), PANEL);
         fill(dc, rect(0, 64, WIDTH, 1), BORDER);
         text(dc, self.fonts.large, NAME, 20, 8, 260, 32, TEXT);
         text(
@@ -688,7 +688,7 @@ impl Window {
             17,
             MUTED,
         );
-        card(dc, rect(16, 76, 256, 571), WHITE, BORDER);
+        card(dc, rect(16, 76, 256, 571), PANEL, BORDER);
         text(
             dc,
             self.fonts.bold,
@@ -701,7 +701,7 @@ impl Window {
         );
         let count = format!("{} / {COUNT}", self.filter.borrow().len());
         text(dc, self.fonts.small, &count, 207, 89, 57, 20, MUTED);
-        card(dc, rect(30, 118, 228, 30), WHITE, BORDER);
+        card(dc, rect(30, 118, 228, 30), PANEL, BORDER);
 
         let patch = self.model.patch.get();
         let preset = &factory()[patch.get(P::Preset) as usize];
@@ -853,7 +853,7 @@ impl Window {
                 card(
                     dc,
                     rect(bounds.left, bounds.top + 19, bounds.right - bounds.left, 26),
-                    WHITE,
+                    PANEL,
                     if field.hwnd == GetFocus() {
                         BLUE_BORDER
                     } else {
@@ -865,7 +865,7 @@ impl Window {
     }
 
     unsafe fn section(&self, dc: HDC, title: &str, x: i32, y: i32, width: i32, height: i32) {
-        card(dc, rect(x, y, width, height), WHITE, BORDER);
+        card(dc, rect(x, y, width, height), PANEL, BORDER);
         text(
             dc,
             self.fonts.bold,
@@ -1056,7 +1056,7 @@ unsafe fn draw_combo(hwnd: HWND, dc: HDC) {
     card(
         dc,
         bounds,
-        WHITE,
+        PANEL,
         if focused { BLUE_BORDER } else { BORDER },
     );
     let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
@@ -1163,14 +1163,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             SetTextColor(wp as HDC, TEXT);
-            SetBkColor(wp as HDC, WHITE);
+            SetBkColor(wp as HDC, PANEL);
             return view.fonts.white as LRESULT;
         }
         WM_DRAWITEM => {
             let draw = &*(lp as *const DRAWITEMSTRUCT);
             let id = draw.CtlID as usize;
             if id == PRESETS {
-                fill(draw.hDC, draw.rcItem, WHITE);
+                fill(draw.hDC, draw.rcItem, PANEL);
                 if let Some(&index) = view.filter.borrow().get(draw.itemID as usize) {
                     let row = draw.rcItem;
                     let selected = draw.itemState & ODS_SELECTED != 0;
@@ -1205,7 +1205,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 card(
                     draw.hDC,
                     draw.rcItem,
-                    if active { BLUE_SOFT } else { WHITE },
+                    if active { BLUE_SOFT } else { PANEL },
                     if active || draw.itemState & (ODS_SELECTED | ODS_FOCUS) != 0 {
                         BLUE_BORDER
                     } else {

@@ -5,7 +5,7 @@ use crate::drums::DrumSynth;
 use crate::dsp::EffectChain;
 use crate::midi_expression::{self, MidiControl, MidiControlPoint};
 use crate::model::{AudioInputSource, ClipContent, Project, Track, TrackKind, WaveData, load_wave};
-use crate::plugins::{ParameterInfo, PluginDescriptor, PluginInstrument, PluginNoteEvent};
+use crate::plugins::{ParameterInfo, PluginDescriptor, isolation::HostedInstrument as PluginInstrument, PluginNoteEvent};
 use crate::routing::MixerNode;
 use crate::synth::{NativeInstrument, NativeSynth};
 use crate::tempo::TempoTimeline;
@@ -6473,6 +6473,8 @@ fn render_worker(
                 SnapshotScope::TrackEffects(_) => false,
             }) {
                 if let Some(plugin) = &mut track.plugin {
+                    // Retain the last saved plugin reference if its worker has exited.
+                    if plugin.unavailable() {continue;}
                     if let Err(error) = plugin.flush_pending_parameters() {
                         snapshot
                             .failures

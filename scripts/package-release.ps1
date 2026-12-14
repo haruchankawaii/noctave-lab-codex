@@ -58,7 +58,9 @@ try {
     Copy-ReleaseFile $applicationPath 'Noctave Lab.exe'
     Copy-ReleaseFile $adapter 'noctave-mcp.exe'
     Copy-ReleaseFile 'scripts/launch-mcp.cmd' 'Open Noctave Lab MCP.cmd'
+    Copy-ReleaseFile 'scripts/launch-isolated.cmd' 'Open Noctave Lab Isolated.cmd'
     Copy-ReleaseFile 'docs/MCP.md' 'MCP.md'
+    Copy-ReleaseFile 'docs/STUDIO.md' 'STUDIO.md'
     Copy-ReleaseFile 'scripts/launch.cmd' 'Open Noctave Lab.cmd'
     Copy-ReleaseFile 'docs/GETTING_STARTED.md' 'README.md'
 
@@ -150,6 +152,7 @@ try {
         Copy-Item -LiteralPath 'scripts/launch.cmd' -Destination 'dist/Open Noctave Lab.cmd' -Force
         Copy-Item -LiteralPath $adapter -Destination 'dist/noctave-mcp.exe' -Force
         Copy-Item -LiteralPath 'scripts/launch-mcp.cmd' -Destination 'dist/Open Noctave Lab MCP.cmd' -Force
+        Copy-Item -LiteralPath 'scripts/launch-isolated.cmd' -Destination 'dist/Open Noctave Lab Isolated.cmd' -Force
         if (Test-Path -LiteralPath 'dist/Open DAW.cmd' -PathType Leaf) {
             Copy-Item -LiteralPath 'scripts/launch.cmd' -Destination 'dist/Open DAW.cmd' -Force
         }

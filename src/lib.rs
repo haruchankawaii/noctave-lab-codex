@@ -36,6 +36,7 @@ pub mod performance;
 pub mod phosphor;
 pub mod pitch_shift;
 pub mod plugins;
+pub mod audition;
 pub mod recording_mode;
 pub mod recording_timing;
 pub mod reference_audition;

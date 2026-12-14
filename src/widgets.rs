@@ -150,9 +150,9 @@ pub fn draw_interactive_param_card(
         Pos2::new(rect.left() + 8.0, rect.top() + 2.0),
         Pos2::new(rect.right() - 24.0, rect.top() + 22.0),
     );
-    p.with_clip_rect(title_clip).text(
+    theme::cell_label(&p.with_clip_rect(title_clip),
         Pos2::new(rect.left() + 10.0, rect.top() + 13.0),
-        Align2::LEFT_CENTER,
+        title_clip.right(),
         name,
         theme::font_semibold(11.0),
         if read_only { colors().muted } else { colors().secondary },
@@ -178,21 +178,26 @@ pub fn draw_interactive_param_card(
         Pos2::new(rect.left() + 9.0, rect.top() + 24.0),
         Pos2::new(if read_only { rect.right() - 8.0 } else { entry.left() - 3.0 }, rect.top() + 44.0),
     );
-    p.with_clip_rect(value_rect).text(
+    theme::cell_label(&p.with_clip_rect(value_rect),
         Pos2::new(value_rect.left(), rect.top() + 34.0),
-        Align2::LEFT_CENTER,
+        value_rect.right(),
         value,
         theme::font_mono(10.5),
         colors().text,
     );
 
     p.rect_filled(bar_rect, CornerRadius::same(2), colors().line);
+    if !read_only {
+        resp.clone().on_hover_text(format!("{name} · {value} · Drag to edit"));
+    }
     if display_progress > 0.01 {
         let fill_w = (bar_rect.width() * display_progress).max(4.0);
         let fill_rect = Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
         p.rect_filled(fill_rect, CornerRadius::same(2), colors().accent);
     }
     if !read_only {
+        let x=bar_rect.left()+bar_rect.width()*default_progress.clamp(0.,1.);
+        p.vline(x,bar_rect.expand(1.5).y_range(), Stroke::new(1.0_f32, colors().secondary));
         let mut normalized = display_progress;
         if numeric_pill(ui, id, entry, &mut normalized, 0.0..=1.0, |v| format!("{:.2}%", v * 100.0))
             .on_hover_text("Type a value from 0 to 100% of the plug-in parameter's range")
@@ -299,6 +304,7 @@ fn draw_interactive_knob(
             updated = Some((normalized + dn).clamp(0.0, 1.0));
         }
     }
+    resp.clone().on_hover_text(format!("{label} · Drag to adjust · Shift for fine control · Double-click to reset"));
     let val = updated.unwrap_or(normalized).clamp(0.0, 1.0);
     let p = ui.painter();
 
@@ -336,7 +342,11 @@ fn draw_interactive_knob(
         );
     }
 
-    p.circle_filled(center, knob_radius - 1.5, colors().panel);
+    let marker = start_a + sweep * default_normalized.clamp(0.0, 1.0);
+    let axis = Vec2::angled(marker);
+    p.line_segment([center + axis * (knob_radius + 5.0),center + axis * (knob_radius + 7.0)],
+        Stroke::new(1.3_f32, colors().muted));
+    p.circle_filled(center, knob_radius - 1.5, if resp.dragged(){colors().soft}else{colors().raised});
     p.circle_stroke(
         center,
         knob_radius - 1.5,

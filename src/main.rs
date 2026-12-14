@@ -477,6 +477,7 @@ struct App {
     audio_restart_attempts: u8,
     audio_restart_last: Option<Instant>,
     plugins: Vec<plugins::PluginDescriptor>,
+    browser_plugins: std::sync::Arc<[UiPlugin]>,
     parameters: Vec<UiParameter>,
     instrument_outputs: HashMap<Uuid, Vec<plugins::InstrumentOutputPort>>,
     parameter_track: Option<Uuid>,
@@ -523,6 +524,7 @@ struct App {
     last_midi_drops: u64,
     last_snapshot_error: Option<String>,
     idea_preview: Option<IdeaPreviewSession>,
+    library_render: Option<(Uuid, std::sync::mpsc::Receiver<Result<noctave_lab::reference_audition::SampleAudition,String>>)> ,
     reference_jobs: AnalysisJobs,
     tempo_fit_jobs: AnalysisJobs,
     tempo_detection_jobs: AnalysisJobs,
@@ -722,6 +724,7 @@ impl App {
         plugins::prioritize_bundled_instruments(&mut plugins);
         let audio_error = (engine.is_none() && opening_audio.is_none() && !offline_screenshot)
             .then(|| message.clone());
+        if !offline_screenshot { noctave_lab::views::preferences::initialize(&_cc.egui_ctx,&runtime_root); }
         let mut app = Self {
             ui: DawUi::new(),
             engine,
@@ -744,6 +747,7 @@ impl App {
             audio_error,
             audio_restart_attempts: 0,
             audio_restart_last: None,
+            browser_plugins: browser_plugins(&plugins),
             plugins,
             parameters: Vec::new(),
             instrument_outputs: HashMap::new(),
@@ -794,6 +798,7 @@ impl App {
             last_midi_drops: 0,
             last_snapshot_error: None,
             idea_preview: None,
+            library_render: None,
             reference_jobs: AnalysisJobs::default(),
             tempo_fit_jobs: AnalysisJobs::default(),
             tempo_detection_jobs: AnalysisJobs::default(),
@@ -3007,7 +3012,39 @@ impl App {
         self.message = format!("{name} ready · play MIDI or its instrument pads");
     }
 
+    fn poll_library_render(&mut self,ctx:&egui::Context){
+        let Some((project,rx))=&self.library_render else{return};
+        let result=match rx.try_recv(){
+            Ok(result)=>result,
+            Err(std::sync::mpsc::TryRecvError::Empty)=>{ctx.request_repaint_after(Duration::from_millis(30));return}
+            Err(_)=>Err("Preview worker stopped".into())
+        };
+        let valid=*project==self.ui.project.id;
+        self.library_render=None;
+        if !valid || self.idea_preview.is_some() || self.pending_recording.is_some(){return}
+        let Some(engine)=&self.engine else{return};
+        let status=engine.status();
+        if status.recording||status.playing{return}
+        let request=Uuid::new_v4();
+        match result.and_then(|playback|engine.preview_samples(request,playback)){
+            Ok(())=>{
+                self.idea_preview=Some(IdeaPreviewSession{request,source:self.ui.project.id,
+                    mode:IdeaPreviewMode::Interpreted,position:status.position_beats,playing:false,
+                    harmony:false,bass:false,rhythm:false,mix:false,auto_mix:false,master:false});
+                self.message="Auditioning preset".into();
+            }
+            Err(e)=>{self.ui.status_toast=e.clone();self.message=e;}
+        }
+    }
     fn perform(&mut self, action: UiAction) {
+        if matches!(&action,UiAction::PreviewLibrary(_)) &&
+            (self.pending_recording.is_some() || self.engine.as_ref().is_some_and(|e|e.status().recording||e.status().playing)) {
+            self.ui.status_toast="Stop transport before auditioning".into();
+            return;
+        }
+        if matches!(&action,UiAction::Play|UiAction::Stop|UiAction::Pause|UiAction::LoadNativeSynth{..}|UiAction::LoadNativeDrums{..}|UiAction::AddInstrumentTrack{..}|UiAction::LoadPlugin{..}){
+            self.library_render=None;
+        }
         match &action {
             UiAction::DetectTempo { clip } => {
                 self.detect_clip_tempo(*clip);
@@ -3172,6 +3209,22 @@ impl App {
             }
         }
         match action {
+            UiAction::PreviewLibrary(sound)=>{
+                if self.library_render.is_some(){self.ui.status_toast="Preparing previous preview…".into();return;}
+                let Some(engine)=&self.engine else{self.ui.status_toast="Open Audio settings to preview".into();return};
+                if engine.status().recording||engine.status().playing||self.pending_recording.is_some(){
+                    self.ui.status_toast="Stop transport before auditioning".into();return;
+                }
+                let descriptor=match sound.as_ref(){
+                    noctave_lab::audition::Sound::Program{class_id,..}=>self.plugins.iter().find(|p|p.class_id==*class_id).cloned(),
+                    _=>None
+                };
+                let rate=self.settings.sample_rate;
+                let(tx,rx)=std::sync::mpsc::channel();
+                self.library_render=Some((self.ui.project.id,rx));
+                std::thread::spawn(move||{let _=tx.send(noctave_lab::audition::render(*sound,descriptor,rate));});
+                self.message="Preparing preset preview…".into();
+            }
             UiAction::Play => {
                 if self.pending_recording.is_some() {
                     self.stop_recording();
@@ -4775,6 +4828,7 @@ impl App {
                         serde_json::to_vec_pretty(&report).unwrap_or_default(),
                     );
                     self.plugins = report.plugins;
+                    self.browser_plugins = browser_plugins(&self.plugins);
                     let relink = plugins::relink_project(&mut self.ui.project, &self.directory, &self.plugins);
                     if relink.changed() {
                         for track in &mut self.ui.project.tracks {
@@ -4976,6 +5030,20 @@ fn tuner_screenshot_fixture(mut view: AudioView) -> AudioView {
     view
 }
 
+fn browser_plugins(plugins: &[plugins::PluginDescriptor]) -> std::sync::Arc<[UiPlugin]> {
+    plugins
+                .iter()
+                .filter(|p| p.is_instrument() || p.is_effect())
+                .map(|p| UiPlugin {
+                    path: p.path.to_string_lossy().into_owned(),
+                    class_id: p.class_id.clone(),
+                    name: p.name.clone(),
+                    vendor: p.vendor.clone(),
+                    is_effect: p.is_effect(),
+                })
+                .collect()
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Exercise the real Apply handler on the native UI thread, using an
@@ -5081,6 +5149,7 @@ impl eframe::App for App {
         self.poll_opening_audio();
         self.events();
         self.poll_mcp();
+        self.poll_library_render(ctx);
         let restart_required = self.engine.as_ref().is_some_and(|engine| {
             noctave_lab::asio_audio::needs_restart(&engine.control_panel_device())
         });
@@ -5205,18 +5274,7 @@ impl eframe::App for App {
             input_devices: self.inputs.clone(),
             output_devices: self.outputs.clone(),
             underruns: status.underruns,
-            plugins: self
-                .plugins
-                .iter()
-                .filter(|p| p.is_instrument() || p.is_effect())
-                .map(|p| UiPlugin {
-                    path: p.path.to_string_lossy().into_owned(),
-                    class_id: p.class_id.clone(),
-                    name: p.name.clone(),
-                    vendor: p.vendor.clone(),
-                    is_effect: p.is_effect(),
-                })
-                .collect(),
+            plugins: self.browser_plugins.clone(),
             parameters: if self.ui.show_bottom_dock
                 && self.ui.bottom_tab == noctave_lab::ui::BottomTab::Instrumen
             {
@@ -5351,7 +5409,12 @@ impl eframe::App for App {
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        ctx.request_repaint_after(Duration::from_millis(16));
+        // Input, meters and recording need a fast paint loop. A stopped session
+        // still polls external editors and jobs without a permanent 60 Hz redraw.
+        let idle = !view.playing && !view.recording && view.live_notes.is_empty()
+            && !self.ui.tuner_open && self.idea_preview.is_none()
+            && !ctx.input(|i|i.pointer.any_down()||!i.events.is_empty());
+        ctx.request_repaint_after(Duration::from_millis(if idle {33} else {16}));
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -5425,6 +5488,26 @@ fn cli(args: &[String]) -> Result<bool, String> {
             noctave_lab::export_worker::worker_entry(Path::new(args.get(1).ok_or("Provide a render worker directory")?))?;
             Ok(true)
         }
+        Some("--vst-guard-check"|"--noctave-programs") => {
+            let path=Path::new(args.get(1).ok_or("Expected plug-in path")?);
+            if args[0]=="--vst-guard-check"{plugins::isolation::check(path)?}else{plugins::isolation::catalog(path)?}
+            Ok(true)
+        }
+        Some("--studio-check") => {
+            let mut checked=0;
+            for d in plugins::bundled_instruments(){
+                if !noctave_lab::audition::banks().iter().any(|b|b.class==d.class_id){continue;}
+                let name=d.name.clone();
+                let sound=noctave_lab::audition::Sound::Program{class_id:d.class_id.clone(),index:1};
+                match noctave_lab::audition::render(sound,Some(d),48000){
+                    Ok(_)=>{println!("{name} OK");checked+=1}
+                    Err(error)=>eprintln!("{name}: {error}"),
+                }
+            }
+            if checked!=noctave_lab::audition::banks().len(){return Err(format!("{checked} instruments passed"))}
+            Ok(true)
+        }
+        Some("--vst-worker") => {plugins::isolation::worker()?; Ok(true)}
         Some("--vst3-probe") => {
             plugins::probe_cli(Path::new(args.get(1).ok_or("Provide a VST3 path")?))?;
             Ok(true)
@@ -5628,7 +5711,8 @@ fn main() {
         }
         _ => {}
     }
-    let initial = args.iter().find(|s|s.as_str()!="--mcp").map(PathBuf::from);
+    if args.iter().any(|s|s=="--isolated-vst") { plugins::isolation::enable(); }
+    let initial = args.iter().find(|s|!matches!(s.as_str(),"--mcp"|"--isolated-vst")).map(PathBuf::from);
     let mut window_size = [1440.0, 900.0];
     #[cfg(feature = "ui-screenshot")]
     if let Ok(size) = std::env::var("DAW_SCREENSHOT_SIZE")
@@ -6090,6 +6174,7 @@ mod tests {
             audio_error: None,
             audio_restart_attempts: 0,
             audio_restart_last: None,
+            browser_plugins: Default::default(),
             plugins: Vec::new(),
             parameters: Vec::new(),
             instrument_outputs: HashMap::new(),
@@ -6137,6 +6222,7 @@ mod tests {
             last_midi_drops: 0,
             last_snapshot_error: None,
             idea_preview: None,
+            library_render: None,
             reference_jobs: AnalysisJobs::default(),
             tempo_fit_jobs: AnalysisJobs::default(),
             tempo_detection_jobs: AnalysisJobs::default(),

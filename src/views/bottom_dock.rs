@@ -3536,7 +3536,7 @@ fn show_effect_tab(
 
     ui.add_space(10.0);
 
-    // Horizontal FX Rack of Compact Vertical Cards (matching Image 5)
+    // Keep drag handles and titles aligned across the rack.
     let sc_track_choices: Vec<(Uuid, String)> = ui_state
         .project
         .tracks
@@ -3601,9 +3601,17 @@ fn show_effect_tab(
                                 // Compact Card Header: Checkbox + 01 + Name + "..." Menu
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
-                                    if ui.checkbox(&mut effect.enabled, "").changed() {
+                                    let (switch,response)=ui.allocate_exact_size(Vec2::new(26.,20.),Sense::click());
+                                    if response.clicked(){
+                                        effect.enabled=!effect.enabled;
                                         eff_changed = true;
                                     }
+                                    let bg=if effect.enabled {colors().accent}else{colors().edge};
+                                    ui.painter().rect_filled(switch.shrink2(Vec2::new(0.,3.)),7,bg);
+                                    let x=if effect.enabled{switch.right()-7.}else{switch.left()+7.};
+                                    ui.painter().circle_filled(Pos2::new(x,switch.center().y),5.,if effect.enabled{colors().on_accent}else{colors().secondary});
+                                    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox,true,effect.enabled,"Enable effect"));
+                                    response.on_hover_text(if effect.enabled{"Bypass effect"}else{"Enable effect"});
                                     ui.label(theme::text_mono(
                                         format!("{:02}", card_idx + 1),
                                         11.0,
@@ -3630,10 +3638,10 @@ fn show_effect_tab(
                                     if title_resp.hovered() || lifted {
                                         ui.painter().rect_filled(title_rect, 5.0, colors().soft);
                                     }
-                                    ui.painter().with_clip_rect(title_rect.shrink2(Vec2::new(3.0, 0.0))).text(
+                                    theme::cell_label(&ui.painter().with_clip_rect(title_rect),
                                         Pos2::new(title_rect.left() + 5.0, title_rect.center().y),
-                                        Align2::LEFT_CENTER,
-                                        format!("{} {name}", phosphor::regular::DOTS_SIX_VERTICAL),
+                                        title_rect.right()-3.,
+                                        &format!("{}  {name}", phosphor::regular::DOTS_SIX_VERTICAL),
                                         theme::font_bold(13.0),
                                         if effect.enabled { colors().text } else { colors().muted },
                                     );
@@ -4219,7 +4227,7 @@ fn draw_fx_curve(
             plot.bottom() - plot.height() * yn,
         ));
     }
-    let fill = Color32::from_rgba_unmultiplied(22, 132, 230, 20);
+    let fill = colors().accent.gamma_multiply(0.12);
     for pair in top_pts.windows(2) {
         p.add(egui::Shape::convex_polygon(
             vec![
@@ -4846,7 +4854,7 @@ fn show_native_effect_editor(
                         Pos2::new(c.x, c.y + hh),
                         Pos2::new(c.x - hw, c.y),
                     ],
-                    Color32::from_rgba_unmultiplied(22, 132, 230, 32),
+                    colors().accent.gamma_multiply(0.18),
                     Stroke::new(2.0_f32, colors().accent),
                 ));
                 p.text(

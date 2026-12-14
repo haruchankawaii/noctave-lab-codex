@@ -254,7 +254,11 @@ pub(super) fn show(s: &mut DawUi, ctx: &egui::Context, a: &AudioView, actions: &
                 s.tuner_open || s.transcription_dialog.open || s.separation_dialog.open,
                 h,
             );
-            egui::Popup::menu(&tools).show(|ui| super::top_bar::audio_tools(s, ui, a, actions));
+            egui::Popup::menu(&tools).show(|ui| {
+                super::preferences::menu(ui, s);
+                ui.separator();
+                super::top_bar::audio_tools(s, ui, a, actions)
+            });
             let rec = rail_button(ui, icon::MICROPHONE, "Record", a.recording, h);
             egui::Popup::menu(&rec).show(|ui| {
                 if ui

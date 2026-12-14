@@ -353,7 +353,7 @@ impl ControlOwner {
         Ok(result)
     }
 
-    fn call<R: Send + 'static>(
+    pub(super) fn call<R: Send + 'static>(
         &self,
         job: impl FnOnce(&SharedPlugin, &mut Option<PluginWindow>) -> Result<R, String> + Send + 'static,
     ) -> Result<R, String> {

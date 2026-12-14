@@ -2115,8 +2115,26 @@ impl Project {
     }
     pub fn save_recovery(&self, path: impl AsRef<Path>) -> Result<(), String> {
         self.validate()?;
-        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        atomic_write(&Self::recovery_path(path), &bytes, false)
+        // Retain a valid earlier checkpoint even if a later autosave gets damaged.
+        let recovery = Self::recovery_path(path.as_ref());
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        if let Ok(previous) = fs::read(&recovery) {
+            if previous == bytes {
+                // Re-stamp only if the primary has been saved since this checkpoint.
+                if let (Ok(saved),Ok(checkpoint))=(fs::metadata(path.as_ref()).and_then(|m|m.modified()), fs::metadata(&recovery).and_then(|m|m.modified()))
+                    && saved >= checkpoint {
+                    return atomic_write(&recovery,&bytes,false);
+                }
+                return Ok(());
+            }
+            if serde_json::from_slice::<Self>(&previous).is_ok_and(|p|p.validate().is_ok()) {
+                let backup=Self::backup_path(&recovery);
+                let modified=fs::metadata(&recovery).and_then(|m|m.modified()).map_err(|e|e.to_string())?;
+                atomic_write(&backup, &previous, false)?;
+                fs::OpenOptions::new().write(true).open(&backup).and_then(|f|f.set_modified(modified)).map_err(|e|e.to_string())?;
+            }
+        }
+        atomic_write(&recovery, &bytes, false)
     }
     pub fn load_recovery(path: impl AsRef<Path>) -> Result<Self, String> {
         Self::load(Self::recovery_path(path))
@@ -2128,12 +2146,10 @@ impl Project {
         let path = path.as_ref();
         let recovery = Self::recovery_path(path);
         let saved_at = fs::metadata(path).ok()?.modified().ok()?;
-        let recovered_at = fs::metadata(&recovery).ok()?.modified().ok()?;
-        if recovered_at > saved_at {
-            Self::load(&recovery).ok()
-        } else {
-            None
-        }
+        [&recovery, &Self::backup_path(&recovery)].into_iter().find_map(|candidate| {
+            (fs::metadata(candidate).ok()?.modified().ok()? > saved_at)
+                .then(|| Self::load(candidate).ok()).flatten()
+        })
     }
 
     /// Reads the primary file first; if damaged/missing, tries recovery then backup.
@@ -2144,7 +2160,7 @@ impl Project {
             Ok(p) => return Ok((p, path.to_owned())),
             Err(e) => e,
         };
-        for fallback in [Self::recovery_path(path), Self::backup_path(path)] {
+        for fallback in [Self::recovery_path(path), Self::backup_path(Self::recovery_path(path)), Self::backup_path(path)] {
             if let Ok(project) = Self::load(&fallback) {
                 return Ok((project, fallback));
             }

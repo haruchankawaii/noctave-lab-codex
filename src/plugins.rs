@@ -2,7 +2,7 @@
 //! one shared UI owner thread; the render worker drives only the processor path.
 //!
 //! Discovery isolates native factory code in a short-lived copy of this executable.
-//! Processing is in-process on the worker, never in the hardware audio callback.
+//! DSP runs on the render worker or in optional per-instance processes, never in the device callback.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -14,6 +14,7 @@ use vst3_host::{
     AudioBusBuffer, BusAudioBuffers, MidiChannel, Plugin, PluginEvent, PluginEventData,
 };
 
+pub mod isolation;
 mod control;
 mod effect;
 mod relocate;
@@ -78,7 +79,7 @@ pub struct PluginParameter {
 
 pub type ParameterInfo = PluginParameter;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct PluginNoteEvent {
     pub note: u8,
     /// Normalized MIDI velocity, 0.0..=1.0.
@@ -417,7 +418,7 @@ pub struct PluginInstrument {
     host_events: Vec<(PluginNoteEvent, i32)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InstrumentOutputPort {
     pub index: usize,
     pub name: String,

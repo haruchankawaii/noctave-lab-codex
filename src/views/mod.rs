@@ -6,6 +6,7 @@ pub mod library;
 pub mod mixing;
 pub mod modals;
 pub mod top_bar;
+pub mod preferences;
 mod studio;
 mod browser;
 mod tempo_detect;
@@ -44,7 +45,7 @@ pub fn show(ui_state: &mut DawUi, ctx: &egui::Context, audio: &AudioView) -> Vec
     }
     if library::expanded(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.wants_keyboard_input() {
         library::set_expanded(ctx, false);
-    } else {
+    } else if !library::expanded(ctx) || !ctx.input(|i| [egui::Key::ArrowDown,egui::Key::ArrowUp,egui::Key::Enter].iter().any(|k|i.key_pressed(*k))) {
         handle_shortcuts(ui_state, ctx, audio, &mut actions);
     }
 
@@ -3511,7 +3512,7 @@ mod tests {
         ui.project.find_track_mut(track).unwrap().effects = chain.to_vec();
         run_frame_events(&ctx, &mut ui, &audio, vec![]);
         let (_, frame) = run_frame_events(&ctx, &mut ui, &audio, vec![]);
-        let title = |name| format!("{} {name}", crate::phosphor::regular::DOTS_SIX_VERTICAL);
+        let title = |name| format!("{}  {name}", crate::phosphor::regular::DOTS_SIX_VERTICAL);
         let source = find_rendered_text(&frame, &title(EffectKind::Gain.name())).0.expect("gain card")
             + egui::vec2(108.0, 0.0);
         let end = find_rendered_text(&frame, &title("Reverb")).0.expect("reverb card")

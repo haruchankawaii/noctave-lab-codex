@@ -40,14 +40,14 @@ const SHOW_PRESET_SEARCH: bool = PRESETS.len() >= 50;
 const FIRST_PARAM: i32 = 1000;
 const COMMIT: u32 = WM_APP + 1;
 const CANCEL_EDIT: u32 = WM_APP + 2;
-const WHITE: u32 = 0x00ff_ffff;
-const CANVAS: u32 = 0x00fa_f7f5;
-const BORDER: u32 = 0x00f0_e8e2;
-const PRIMARY: u32 = 0x002a_170f;
-const MUTED: u32 = 0x008b_7464;
-const BLUE: u32 = 0x00e6_8416;
-const BLUE_SOFT: u32 = 0x00ff_f4eb;
-const BLUE_EDGE: u32 = 0x00fd_c593;
+const PANEL: u32 = 0x0029_221f;
+const CANVAS: u32 = 0x0019_1412;
+const BORDER: u32 = 0x0043_3834;
+const PRIMARY: u32 = 0x00f2_eceb;
+const MUTED: u32 = 0x00c1_b2ad;
+const BLUE: u32 = 0x00ff_acae;
+const BLUE_SOFT: u32 = 0x004b_312f;
+const BLUE_EDGE: u32 = 0x00a8_6568;
 const MANROPE: &[u8] = include_bytes!("../../assets/fonts/Manrope-Regular.ttf");
 
 pub(crate) struct Field {
@@ -206,7 +206,7 @@ impl Fonts {
             label: font(-12, 400),
             bold: font(-15, 650),
             title: font(-24, 700),
-            white: CreateSolidBrush(WHITE),
+            white: CreateSolidBrush(PANEL),
         }
     }
 }
@@ -477,7 +477,7 @@ impl Window {
 
     unsafe fn paint(&self, dc: HDC) {
         fill(dc, rect(0, 0, WIDTH, HEIGHT), CANVAS);
-        fill(dc, rect(0, 0, WIDTH, 65), WHITE);
+        fill(dc, rect(0, 0, WIDTH, 65), PANEL);
         fill(dc, rect(0, 64, WIDTH, 1), BORDER);
         let header_controls = FIELDS
             .iter()
@@ -525,7 +525,7 @@ impl Window {
             rect(660, 83, 106, 23),
             BLUE,
         );
-        card(dc, rect(15, 76, 224, 421), WHITE, BORDER);
+        card(dc, rect(15, 76, 224, 421), PANEL, BORDER);
         draw_text(
             dc,
             self.fonts.bold,
@@ -541,9 +541,9 @@ impl Window {
             MUTED,
         );
         if let Some(f) = FIELDS.iter().find(|f| f.xy.is_some()) {
-            card(dc, rect(255, 126, 204, 237), WHITE, BORDER);
-            card(dc, rect(465, 126, 303, 237), WHITE, BORDER);
-            card(dc, rect(255, 372, 513, 128), WHITE, BORDER);
+            card(dc, rect(255, 126, 204, 237), PANEL, BORDER);
+            card(dc, rect(465, 126, 303, 237), PANEL, BORDER);
+            card(dc, rect(255, 372, 513, 128), PANEL, BORDER);
             let patch = self.model.patch.get();
             let x = patch.unit(f.parameter);
             let y = patch.unit(f.xy.unwrap());
@@ -592,7 +592,7 @@ impl Window {
             );
             fill(dc, rect(cx, f.y, 1, w), BLUE_EDGE);
             fill(dc, rect(f.x, cy, w, 1), BLUE_EDGE);
-            card(dc, rect(cx - 7, cy - 7, 15, 15), BLUE, WHITE);
+            card(dc, rect(cx - 7, cy - 7, 15, 15), BLUE, PANEL);
             draw_text(
                 dc,
                 self.fonts.label,
@@ -601,8 +601,8 @@ impl Window {
                 MUTED,
             );
         } else if FIELDS.iter().any(|f| f.pad.is_some()) {
-            card(dc, rect(255, 126, 513, 237), WHITE, BORDER);
-            card(dc, rect(255, 372, 513, 128), WHITE, BORDER);
+            card(dc, rect(255, 126, 513, 237), PANEL, BORDER);
+            card(dc, rect(255, 372, 513, 128), PANEL, BORDER);
             draw_text(
                 dc,
                 self.fonts.bold,
@@ -625,8 +625,8 @@ impl Window {
                         == index + 1;
                 let color = match index {
                     0 | 2 | 3 => BLUE,
-                    6 | 10 | 15 => 0x00948000,
-                    12..=14 => 0x00d95578,
+                    6 | 10 | 15 => 0x00c9d47f,
+                    12..=14 => 0x00b59ee3,
                     _ => MUTED,
                 };
                 card(
@@ -638,7 +638,7 @@ impl Window {
                 fill(
                     dc,
                     rect(f.x + 5, f.y + 10, 3, 24),
-                    if active { WHITE } else { color },
+                    if active { PANEL } else { color },
                 );
                 draw_text(
                     dc,
@@ -650,19 +650,19 @@ impl Window {
                             row.get(index as usize).copied().unwrap_or(f.label)
                         }),
                     rect(f.x + 13, f.y + 3, 99, 21),
-                    if active { WHITE } else { PRIMARY },
+                    if active { PANEL } else { PRIMARY },
                 );
                 draw_text(
                     dc,
                     self.fonts.label,
                     &format!("MIDI {}", if index == 16 { 60 } else { 36 + index }),
                     rect(f.x + 13, f.y + 22, 95, 19),
-                    if active { WHITE } else { MUTED },
+                    if active { PANEL } else { MUTED },
                 );
             }
         } else {
             for (y, title) in [126, 250, 374].into_iter().zip(EDITOR_GROUPS) {
-                card(dc, rect(255, y, 513, 111), WHITE, BORDER);
+                card(dc, rect(255, y, 513, 111), PANEL, BORDER);
                 draw_text(
                     dc,
                     self.fonts.bold,
@@ -689,7 +689,7 @@ impl Window {
             card(
                 dc,
                 rect(field.x, field.y + 19, field.width, 26),
-                WHITE,
+                PANEL,
                 border,
             );
         }
@@ -844,13 +844,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_PRINTCLIENT => window.paint(wp as HDC),
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             SetTextColor(wp as HDC, PRIMARY);
-            SetBkColor(wp as HDC, WHITE);
+            SetBkColor(wp as HDC, PANEL);
             return window.fonts.white as isize;
         }
         WM_DRAWITEM => {
             let draw = &*(lp as *const DRAWITEMSTRUCT);
             if draw.CtlID == PRESET_LIST as u32 {
-                fill(draw.hDC, draw.rcItem, WHITE);
+                fill(draw.hDC, draw.rcItem, PANEL);
                 if let Some(index) = window.filtered.borrow().get(draw.itemID as usize).copied() {
                     let preset = &PRESETS[index];
                     let row = draw.rcItem;
@@ -886,7 +886,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let row = draw.rcItem;
                 let selected =
                     draw.itemState & ODS_SELECTED != 0 && draw.itemState & ODS_COMBOBOXEDIT == 0;
-                fill(draw.hDC, row, if selected { BLUE_SOFT } else { WHITE });
+                fill(draw.hDC, row, if selected { BLUE_SOFT } else { PANEL });
                 draw_text(
                     draw.hDC,
                     window.fonts.body,

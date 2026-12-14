@@ -210,7 +210,7 @@ pub struct AudioView {
     pub input_devices: Vec<String>,
     pub output_devices: Vec<String>,
     pub underruns: u64,
-    pub plugins: Vec<UiPlugin>,
+    pub plugins: std::sync::Arc<[UiPlugin]>,
     pub parameters: Vec<UiParameter>,
     pub instrument_outputs: Vec<crate::plugins::InstrumentOutputPort>,
     pub effect_parameters: Vec<UiParameter>,
@@ -298,7 +298,7 @@ impl Default for AudioView {
             input_devices: Vec::new(),
             output_devices: Vec::new(),
             underruns: 0,
-            plugins: Vec::new(),
+            plugins: Default::default(),
             parameters: Vec::new(),
             instrument_outputs: Vec::new(),
             effect_parameters: Vec::new(),
@@ -328,6 +328,7 @@ impl Default for AudioView {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum UiAction {
+    PreviewLibrary(Box<crate::audition::Sound>),
     Play,
     Pause,
     Stop,
@@ -569,6 +570,7 @@ pub enum UiAction {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[derive(serde::Deserialize)]
+#[derive(serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum WorkspaceTab {
     #[default]
@@ -579,6 +581,7 @@ pub enum WorkspaceTab {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[derive(serde::Deserialize)]
+#[derive(serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub enum BottomTab {
     #[default]
