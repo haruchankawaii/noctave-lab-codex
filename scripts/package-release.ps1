@@ -65,6 +65,7 @@ try {
     Copy-ReleaseFile 'docs/GETTING_STARTED.md' 'README.md'
 
     $bundles = [ordered]@{
+        'Noctave Forge'                = @('forge', $null)
         'Noctave Prism'                = @('prism', $null)
         'Noctave Piano'                = @('piano', 'Concert Grand.pcm')
         'Noctave Guitar'               = @('guitar', 'Electric Guitar.pcm')
@@ -89,6 +90,7 @@ try {
         $expectedId = ($expected.Classes | Where-Object Category -eq 'Audio Module Class').CID
         if ($expectedId -ne $actualId) { throw "Unexpected VST3 class for $name" }
         Copy-ReleaseFile (Join-Path $source "x86_64-win/$name.vst3") "$target/x86_64-win/$name.vst3"
+        if ($slug -eq 'forge') { Copy-ReleaseFile 'plugins/noctave-forge/IR-SOURCES.md' "$target/Resources/IR-SOURCES.md" }
         if ($bank) {
             Copy-ReleaseFile (Join-Path $resource $bank) "$target/Resources/$bank"
         }

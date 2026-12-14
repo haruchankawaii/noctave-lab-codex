@@ -6,6 +6,7 @@ edition = "2024"
 description = "Noctave Lab digital audio workstation"
 
 [dependencies]
+noctave-forge = {path = "plugins/noctave-forge", default-features = false}
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wgpu", "x11", "wayland"] }
 egui = "0.33.3"
 cpal = { version = "0.16.0", path = "vendor/cpal", features = ["asio"] }

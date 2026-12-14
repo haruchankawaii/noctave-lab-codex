@@ -70,7 +70,7 @@ impl EffectChain {
             if instance.enabled != effect.enabled
                 && matches!(
                     instance.settings,
-                    EffectSettings::GuitarDenoise { .. } | EffectSettings::PitchShift { .. }
+                    EffectSettings::Forge { .. } | EffectSettings::GuitarDenoise { .. } | EffectSettings::PitchShift { .. }
                 )
             {
                 // A suspended spectral queue belongs to the old input time.
@@ -91,6 +91,16 @@ impl EffectChain {
 
     pub fn process_with_sidechain(&mut self, frames: &mut [[f32; 2]], key: Option<&[[f32; 2]]>) {
         self.process_automated(frames, key, None);
+    }
+
+    pub(crate) fn set_amp_tempo(&mut self, bpm: f64) {
+        if bpm.is_finite() && bpm > 0. {
+            for instance in &mut self.processors {
+                if let Processor::Forge(amp) = &mut instance.processor {
+                    amp.transport(bpm as f32, (4, 4));
+                }
+            }
+        }
     }
 
     pub(crate) fn process_automated(
@@ -195,6 +205,7 @@ enum Processor {
     PitchShift(Box<crate::pitch_shift::PitchShift>),
     GuitarDenoise(Box<crate::guitar_denoise::GuitarDenoise>),
     GuitarFocus(Box<crate::guitar_focus::GuitarFocus>),
+    Forge(Box<noctave_forge::Engine>),
     GuitarAmpCab(Box<GuitarAmpCab>),
     Eq(Box<Equalizer>),
     Reverb(Box<Reverb>),
@@ -259,6 +270,12 @@ impl Processor {
             EffectSettings::GuitarFocus { .. } => {
                 Self::GuitarFocus(Box::new(crate::guitar_focus::GuitarFocus::new(rate)))
             }
+            EffectSettings::Forge { patch } => {
+                let mut amp = noctave_forge::Engine::new(rate as f32);
+                amp.set_patch(**patch);
+                amp.reset();
+                Self::Forge(Box::new(amp))
+            }
             EffectSettings::GuitarAmpCab { .. } => {
                 Self::GuitarAmpCab(Box::new(GuitarAmpCab::new(rate)))
             }
@@ -300,6 +317,7 @@ impl Processor {
             (Self::GuitarFocus(processor), EffectSettings::GuitarFocus { .. }) => {
                 processor.update(settings, rate)
             }
+            (Self::Forge(amp), EffectSettings::Forge { patch }) => amp.set_patch(**patch),
             (Self::GuitarAmpCab(processor), EffectSettings::GuitarAmpCab { .. }) => {
                 processor.update(settings, rate)
             }
@@ -391,6 +409,7 @@ impl Processor {
             Self::PitchShift(processor) => processor.process(frames),
             Self::GuitarDenoise(processor) => processor.process(frames),
             Self::GuitarFocus(processor) => processor.process(frames),
+            Self::Forge(processor) => processor.process(frames),
             Self::GuitarAmpCab(processor) => processor.process(frames),
             Self::Eq(processor) => processor.process(frames),
             Self::Reverb(processor) => processor.process(frames),
@@ -423,6 +442,7 @@ impl Processor {
             Self::PitchShift(processor) => processor.reset(),
             Self::GuitarDenoise(processor) => processor.reset(),
             Self::GuitarFocus(processor) => processor.reset(),
+            Self::Forge(processor) => processor.reset(),
             Self::GuitarAmpCab(processor) => processor.reset(),
             Self::Eq(processor) => processor.reset(),
             Self::Reverb(processor) => processor.reset(),
@@ -449,6 +469,7 @@ impl Processor {
             Self::PitchShift(processor) => processor.tail_seconds(rate),
             Self::GuitarDenoise(processor) => processor.tail_seconds(rate),
             Self::GuitarFocus(processor) => processor.tail_seconds(rate),
+            Self::Forge(processor) => processor.tail_seconds(rate),
             Self::GuitarAmpCab(processor) => processor.tail_seconds(rate),
             Self::Eq(eq) => eq
                 .bands

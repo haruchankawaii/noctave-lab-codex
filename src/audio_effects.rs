@@ -341,6 +341,7 @@ impl AudioRack {
                         .and_then(|(parameter, _)| active(AutomationTarget::FxParameter {
                             effect: entry.effect.id, parameter,
                         }));
+                    chain.set_amp_tempo(bpm);
                     chain.process_automated(frames, key, automation.map(|lane| (lane, beats)));
                 }
                 Insert::External(external) if !external.failed => {

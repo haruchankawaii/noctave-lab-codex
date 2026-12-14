@@ -4915,6 +4915,22 @@ fn show_native_effect_editor(
                 changed |= widgets::knob_f32(ui, ui.id().with(("gf_mx", eff_id)), k_w, "Mix", mix, 0.0, 1.0, 1.0, 12.0, |v| format!("{:.0}%", v * 100.0));
             });
         }
+        EffectSettings::Forge { patch } => {
+            let key = egui::Id::new(("forge-editor", eff_id));
+            let mut open = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
+            let rig = &noctave_forge::factory()[patch.ix(0)];
+            ui.label(theme::text_semibold(rig.name, 15., colors().text));
+            ui.label(theme::text_regular(rig.genre, 12., colors().muted));
+            if theme::primary_button(ui, "Open Noctave Forge", 30.).clicked() { open = true; }
+            if open {
+                egui::Window::new("Noctave Forge").id(key.with("window")).open(&mut open)
+                    .default_width(1040.).resizable(true).scroll([true,true])
+                    .show(ui.ctx(), |ui| {
+                        changed |= noctave_forge::editor(ui, patch);
+                    });
+            }
+            ui.data_mut(|d| d.insert_temp(key, open));
+        }
         EffectSettings::GuitarAmpCab {
             cabinet,
             gain_db,

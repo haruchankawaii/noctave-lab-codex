@@ -1169,7 +1169,7 @@ pub fn effect_icon(kind: EffectKind) -> &'static str {
         EffectKind::Gain => icons::FADERS,
         EffectKind::StereoWidth => icons::ARROWS_OUT_LINE_HORIZONTAL,
         EffectKind::GuitarFocus => icons::GUITAR,
-        EffectKind::GuitarAmpCab => icons::SPEAKER_HIFI,
+        EffectKind::Forge | EffectKind::GuitarAmpCab => icons::SPEAKER_HIFI,
         EffectKind::GuitarDenoise => icons::SPARKLE,
         EffectKind::PitchShift => icons::ARROWS_DOWN_UP,
         EffectKind::Vst3 => icons::PLUG,

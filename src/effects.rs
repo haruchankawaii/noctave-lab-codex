@@ -91,6 +91,7 @@ pub enum EffectKind {
     Gain,
     StereoWidth,
     GuitarFocus,
+    Forge,
     GuitarAmpCab,
     GuitarDenoise,
     PitchShift,
@@ -98,7 +99,7 @@ pub enum EffectKind {
     Vst3,
 }
 impl EffectKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Eq,
         Self::Reverb,
         Self::Delay,
@@ -113,6 +114,7 @@ impl EffectKind {
         Self::Gain,
         Self::StereoWidth,
         Self::GuitarFocus,
+        Self::Forge,
         Self::GuitarAmpCab,
         Self::GuitarDenoise,
         Self::PitchShift,
@@ -133,6 +135,7 @@ impl EffectKind {
             Self::Gain => "Utility Gain",
             Self::StereoWidth => "Stereo Width",
             Self::GuitarFocus => "Guitar Focus",
+            Self::Forge => "Noctave Forge",
             Self::GuitarAmpCab => "Guitar Amp & Cab",
             Self::GuitarDenoise => "Guitar Denoise",
             Self::PitchShift => "Pitch Shift",
@@ -151,6 +154,7 @@ impl EffectKind {
             | Self::Fuzz
             | Self::SuperThin
             | Self::GuitarFocus
+            | Self::Forge
             | Self::GuitarAmpCab
             | Self::GuitarDenoise
             | Self::PitchShift => "Guitar & Drive",
@@ -269,6 +273,7 @@ pub enum EffectSettings {
         input_trim_db: f32,
         mix: f32,
     },
+    Forge { patch: Box<noctave_forge::Patch> },
     GuitarAmpCab {
         #[serde(default)]
         cabinet: CabType,
@@ -343,6 +348,7 @@ impl EffectSettings {
             Self::Gain { .. } => EffectKind::Gain,
             Self::StereoWidth { .. } => EffectKind::StereoWidth,
             Self::GuitarFocus { .. } => EffectKind::GuitarFocus,
+            Self::Forge { .. } => EffectKind::Forge,
             Self::GuitarAmpCab { .. } => EffectKind::GuitarAmpCab,
             Self::GuitarDenoise { .. } => EffectKind::GuitarDenoise,
             Self::PitchShift { .. } => EffectKind::PitchShift,
@@ -499,6 +505,7 @@ impl EffectSettings {
                 input_trim_db: -6.0,
                 mix: 1.0,
             },
+            EffectKind::Forge => Self::Forge { patch: Box::new(noctave_forge::Patch::defaults()) },
             EffectKind::GuitarAmpCab => Self::GuitarAmpCab {
                 cabinet: CabType::Combo1x12,
                 gain_db: 11.0,
@@ -685,6 +692,7 @@ impl EffectSettings {
                     && range(*input_trim_db, -18.0, 6.0)
                     && range(*mix, 0.0, 1.0)
             }
+            Self::Forge { patch } => patch.check(),
             Self::GuitarAmpCab {
                 gain_db,
                 bass_db,

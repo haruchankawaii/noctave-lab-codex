@@ -1966,6 +1966,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "noctave-forge"
+version = "1.0.0"
+dependencies = [
+ "egui",
+ "hound",
+ "image",
+ "serde",
+ "serde_json",
+ "vst3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "noctave-lab"
 version = "1.0.5"
 dependencies = [
@@ -1978,6 +1991,7 @@ dependencies = [
  "image",
  "midir",
  "midly",
+ "noctave-forge",
  "rfd",
  "rtrb",
  "serde",
