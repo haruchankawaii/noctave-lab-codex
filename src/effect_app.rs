@@ -14,7 +14,7 @@ pub(super) struct EffectRuntime {
     pub editor_open: bool,
     pub sidechain_supported: bool,
     instance: Option<Uuid>,
-    pending_editors: HashMap<EffectTarget, (Uuid, model::PluginRef)>,
+    pub(super) pending_editors: HashMap<EffectTarget, (Uuid, model::PluginRef)>,
     editors: HashMap<EffectTarget, (Uuid, Uuid, model::PluginRef, bool)>,
     last_poll: Option<Instant>,
     last_edit: Option<(EffectTarget, u32, Instant)>,
@@ -26,7 +26,7 @@ pub(super) enum ToneCapture {
     Update(Uuid),
 }
 
-fn chain_mut(project: &mut Project, node: MixerNode) -> Option<&mut Vec<AudioEffect>> {
+pub(super) fn chain_mut(project: &mut Project, node: MixerNode) -> Option<&mut Vec<AudioEffect>> {
     match node {
         MixerNode::Track(id) => project.find_track_mut(id).map(|track| &mut track.effects),
         MixerNode::Bus(id) => project.routing.find_bus_mut(id).map(|bus| &mut bus.effects),
@@ -34,7 +34,7 @@ fn chain_mut(project: &mut Project, node: MixerNode) -> Option<&mut Vec<AudioEff
     }
 }
 
-fn reference(project: &Project, target: EffectTarget) -> Option<&model::PluginRef> {
+pub(super) fn reference(project: &Project, target: EffectTarget) -> Option<&model::PluginRef> {
     routing::effect_chain(project, target.node)?
         .iter()
         .find(|effect| effect.id == target.effect)
@@ -47,7 +47,7 @@ fn reference(project: &Project, target: EffectTarget) -> Option<&model::PluginRe
         })
 }
 
-fn reference_mut(project: &mut Project, target: EffectTarget) -> Option<&mut model::PluginRef> {
+pub(super) fn reference_mut(project: &mut Project, target: EffectTarget) -> Option<&mut model::PluginRef> {
     chain_mut(project, target.node)?
         .iter_mut()
         .find(|effect| effect.id == target.effect)

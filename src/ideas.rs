@@ -377,6 +377,8 @@ impl RawIdea {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum IdeaPreviewMode {
     Raw,
     Interpreted,

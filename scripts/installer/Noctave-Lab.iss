@@ -40,5 +40,6 @@ Source: "{#PayloadRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdir
 Source: "installed.marker"; DestDir: "{app}"; DestName: ".noctave-installed"; Flags: ignoreversion
 
 [Icons]
+Name: "{autoprograms}\Noctave Lab MCP"; Filename: "{app}\Noctave Lab.exe"; Parameters: "--mcp"; WorkingDir: "{app}"
 Name: "{autoprograms}\Noctave Lab"; Filename: "{app}\Noctave Lab.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\Noctave Lab"; Filename: "{app}\Noctave Lab.exe"; WorkingDir: "{app}"; Tasks: desktopicon

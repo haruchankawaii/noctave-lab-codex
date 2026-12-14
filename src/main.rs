@@ -29,6 +29,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+mod mcp;
+mod mcp_wire;
 mod accompaniment_app;
 mod audio_import;
 mod auto_mix_app;
@@ -455,6 +457,7 @@ enum RecoveryChoice {
 }
 
 struct App {
+    remote: Option<mcp::Link>,
     ui: DawUi,
     engine: Option<Engine>,
     settings: AudioSettings,
@@ -807,10 +810,12 @@ impl App {
             transcription: transcription_app::TranscriptionRuntime::default(),
             rhythm_preview_checkpoint: None,
             cache_runtime: cache_app::CacheRuntime::default(),
+            remote: None,
             freezing: HashSet::new(),
             #[cfg(feature = "ui-screenshot")]
             screenshot_frames: 0,
         };
+        app.remote = mcp::Link::start(&_cc.egui_ctx);
         if let Some(path) = initial {
             app.load_project(&launch_root.join(path));
         }
@@ -4523,6 +4528,7 @@ impl App {
                     self.finish_audio_take(None, track_id, Some(error));
                 }
                 EngineEvent::Parameters { track_id, values } => {
+                    self.mcp_params(Some(track_id), None, &values);
                     if self.ui.selected_track == Some(track_id) {
                         let previous = std::mem::take(&mut self.parameters);
                         let edits = self.ui.project.find_track(track_id)
@@ -4574,6 +4580,7 @@ impl App {
                     sidechain_supported,
                     editor_open,
                 } => {
+                    if project_id == self.ui.project.id && effect_app::reference(&self.ui.project, target) == Some(&reference) { self.mcp_params(None, Some(target), &values); }
                     self.effect_parameters(
                         project_id,
                         target,
@@ -5073,6 +5080,7 @@ impl eframe::App for App {
         }
         self.poll_opening_audio();
         self.events();
+        self.poll_mcp();
         let restart_required = self.engine.as_ref().is_some_and(|engine| {
             noctave_lab::asio_audio::needs_restart(&engine.control_panel_device())
         });
@@ -5620,7 +5628,7 @@ fn main() {
         }
         _ => {}
     }
-    let initial = args.first().map(PathBuf::from);
+    let initial = args.iter().find(|s|s.as_str()!="--mcp").map(PathBuf::from);
     let mut window_size = [1440.0, 900.0];
     #[cfg(feature = "ui-screenshot")]
     if let Ok(size) = std::env::var("DAW_SCREENSHOT_SIZE")
@@ -6145,6 +6153,7 @@ mod tests {
             transcription: transcription_app::TranscriptionRuntime::default(),
             rhythm_preview_checkpoint: None,
             cache_runtime: cache_app::CacheRuntime::default(),
+            remote: None,
             freezing: HashSet::new(),
             #[cfg(feature = "ui-screenshot")]
             screenshot_frames: 0,

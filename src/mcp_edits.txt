@@ -1,0 +1,12 @@
+Every op is an object. Supply UUIDs, or "$0" for id from operation 0 in the same batch. Use dry_run to validate. All times are beats. Nodes are {"Track":"uuid"}, {"Bus":"uuid"} or "Master". Read existing state with noctave_read before replacing collections.
+track: kind Midi|Audio|Idea, optional name.
+track_set: track, fields {name,role,gain,pan,muted,solo,armed,monitor,audio_input,automation,mix_locks,host_release,string_layout,...}. gain linear 0..2, pan -1..1.
+move_track: track,index. delete_track: track (rejects locked material).
+project: fields {name,bpm,tempo_map,time_signature,loop_region,sections,harmony,harmony_generation,bass_generation,rhythm_settings,cache_settings,mix_settings,auto_mix_settings,master_settings,master_gain,master_automation,master_mix_locks}. Partial nested objects accepted, arrays replace.
+section: name,start,length.
+midi: track,start,length,optional name,notes [{pitch,start_beat,length_beats,velocity}]. Note times local to clip. velocity 0..1.
+notes: clip,notes and optional append boolean. clip_set: clip,fields {name,locked,midi_controls,audio_edit}. move_clip: clip,track,start. trim: clip,start,length. split: clip,beat. duplicate|crossfade|delete_clip: clip.
+effect: target,kind from @effects, optional preset name, settings object and index. effect_set: target,effect, optional enabled and settings (partial native values). move_effect: target,effect,index. delete_effect: target,effect.
+automation: target,lane ({"type":"volume"},{"type":"pan"},{"type":"fx_mix","effect":uuid},{"type":"vst_parameter","effect":uuid,"parameter":id}), beat,value,optional curve linear|step.
+bus: name. bus_set: bus,fields {name,gain,pan,muted,solo,automation,sends}. delete_bus: bus. route: target,output (Master,None or {Bus:uuid}). send: target,bus. delete_send: target,send. sidechain: route. routing: fields {track_routes,sidechains}.
+native: track,kind Synth|Drums,optional settings (use native_set for partial changes). native_set: track,settings. Read /tracks/N/native_instrument for current shape.

@@ -325,6 +325,8 @@ impl Default for AudioView {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum UiAction {
     Play,
     Pause,
@@ -566,6 +568,8 @@ pub enum UiAction {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum WorkspaceTab {
     #[default]
     Arrange,
@@ -574,6 +578,8 @@ pub enum WorkspaceTab {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum BottomTab {
     #[default]
     Clip,
@@ -586,6 +592,8 @@ pub enum BottomTab {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum LibraryFilter {
     #[default]
     Semua,
@@ -595,6 +603,8 @@ pub enum LibraryFilter {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum KanalTab {
     #[default]
     Kanal,
@@ -603,6 +613,8 @@ pub enum KanalTab {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum TimelineTool {
     #[default]
     Pointer,
@@ -618,6 +630,8 @@ pub enum MixFilter {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum PianoTool {
     #[default]
     Pointer,
@@ -749,6 +763,8 @@ impl Default for TranscriptionDialogState {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum AssistantModal {
     #[default]
     None,
@@ -764,6 +780,8 @@ pub struct ReferenceComparison {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum GuitarToneAction {
     Save { track: Uuid, name: String },
     Recall { track: Uuid, tone: Uuid },
@@ -799,6 +817,7 @@ pub struct TempoDetectDialog {
 }
 
 pub struct DawUi {
+    pub edit_revision: u64,
     pub project: Project,
     pub project_path: Option<PathBuf>,
     pub dirty: bool,
@@ -961,6 +980,7 @@ impl DawUi {
         Self {
             project,
             project_path: None,
+            edit_revision: 0,
             dirty: false,
             selected_track,
             workspace: WorkspaceTab::Arrange,
@@ -1135,6 +1155,7 @@ impl DawUi {
     }
 
     pub fn project_changed(&mut self) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         self.invalidate_freeze_badges();
         self.dirty = true;
     }

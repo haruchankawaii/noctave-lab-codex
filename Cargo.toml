@@ -1,4 +1,5 @@
 [package]
+default-run = "noctave-lab"
 name = "noctave-lab"
 version = "1.0.5"
 edition = "2024"

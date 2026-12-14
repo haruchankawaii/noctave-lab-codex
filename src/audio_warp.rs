@@ -13,6 +13,7 @@ pub const MAX_WARP_MARKERS: usize = 24;
 const MIN_SEGMENT_SECONDS: f64 = 0.04;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Deserialize)]
 pub struct WarpMarker {
     pub source_seconds: f64,
     pub target_beats: f64,
