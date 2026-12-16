@@ -1,4 +1,10 @@
-# Noctave Forge 1.1
+# Noctave Forge 1.2
+
+Open **My rigs** to save a named sound, search, archive or restore it. Files live in %LOCALAPPDATA%/Noctave Lab/Forge Rigs. **Import** loads a .nforge file for auditioning. Save it under a new name to keep a local copy. Export embeds both IRs, any neural capture and the MIDI assignments. Only distribute content you can share. The original Save button still stores a scene.
+
+**A/B** keeps the current rig as A and opens a copy as B. Edit it and switch back to compare. Reset A/B keeps the current side. Comparison memory lasts for this editor session. Save both tones separately for later use.
+
+Under **Live → MIDI Learn**, select one of 32 targets, click Learn and move a control within 12 seconds. Use Assign to enter CC 0–119 directly. Assigning a used CC moves it from its previous target. Unassign clears one slot. Restore defaults restores the table below. Each rig has its own assignments. VST3 hosts must forward IMidiLearn for automatic capture and support IMidiMapping for CC control.
 
 Rust guitar effect for Noctave Lab and Windows x64 VST3. The two builds share the editor, factory library and stereo processor. This is an audio insert. Use the clean signal of an electric guitar or the dry output of a guitar sampler.
 

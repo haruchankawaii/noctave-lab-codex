@@ -34,6 +34,7 @@ fn vst_chunks_restore_legacy_and_portable_assets() {
     )
     .unwrap();
     let files = Assets {
+        midi: Default::default(),
         ir: [Some(crate::tests::sample_ir()), None],
         capture: crate::Capture::File(asset),
     };
@@ -91,6 +92,19 @@ fn controller_pairs_one_processor_and_respects_midi_channel() {
             kResultOk
         );
         assert_eq!(value, crate::VOLUME as u32);
+        let learner = controller.to_com_ptr::<IMidiLearn>().unwrap();
+        processor.monitor.arm_cc();
+        assert_eq!(learner.onLiveMIDIControllerInput(0, 1, 65), kResultFalse);
+        assert_eq!(learner.onLiveMIDIControllerInput(0, 3, 65), kResultOk);
+        assert_eq!(processor.monitor.take_cc(), Ok(Some(65)));
+        let mut updated = Assets::default();
+        updated.midi.assign(17, 65);
+        assert!(state.commit_files(updated));
+        assert_eq!(
+            mapping.getMidiControllerAssignment(0, 3, 65, &mut value),
+            kResultOk
+        );
+        assert_eq!(value, 2);
         let mut setup: ProcessSetup = std::mem::zeroed();
         setup.sampleRate = 44100.;
         setup.maxSamplesPerBlock = 512;

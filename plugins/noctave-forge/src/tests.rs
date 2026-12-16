@@ -257,6 +257,7 @@ fn neural_captures_and_mixed_rate_render_with_ir_and_uneven_blocks() {
         let files = Assets {
             ir: [Some(sample_ir()), None],
             capture,
+            ..Default::default()
         };
         assert!(files.capture.has_cab());
         for rate in [44100., 48000., 96000., 192000.] {

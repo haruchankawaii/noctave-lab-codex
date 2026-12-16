@@ -1,6 +1,6 @@
 {
   "Name": "Noctave Forge",
-  "Version": "1.1.0",
+  "Version": "1.2.0",
   "Factory Info": {
     "Vendor": "Noctave Lab",
     "URL": "",
@@ -12,7 +12,7 @@
       "Category": "Audio Module Class",
       "Name": "Noctave Forge",
       "Vendor": "Noctave Lab",
-      "Version": "1.1.0",
+      "Version": "1.2.0",
       "SDKVersion": "VST 3.7",
       "Sub Categories": ["Fx", "Distortion"]
     },
@@ -21,7 +21,7 @@
       "Category": "Component Controller Class",
       "Name": "Noctave Forge",
       "Vendor": "Noctave Lab",
-      "Version": "1.1.0",
+      "Version": "1.2.0",
       "SDKVersion": "VST 3.7"
     }
   ]

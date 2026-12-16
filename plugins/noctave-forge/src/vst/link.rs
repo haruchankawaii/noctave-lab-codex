@@ -269,7 +269,18 @@ impl EditorState {
         let Some(l) = self.link.borrow().upgrade() else {
             return false;
         };
-        if !l.install(&files) {
+        let remapped = self.files.borrow().midi != files.midi;
+        let only_map = remapped
+            && self.files.borrow().ir == files.ir
+            && self.files.borrow().capture == files.capture;
+        if only_map {
+            let Ok(mut e) = l.engine.lock() else {
+                return false;
+            };
+            if e.set_assets(&files).is_err() {
+                return false;
+            }
+        } else if !l.install(&files) {
             return false;
         }
         *self.files.borrow_mut() = files;
@@ -279,9 +290,14 @@ impl EditorState {
                 if let Some(dirty) = h.cast::<IComponentHandler2>() {
                     dirty.setDirty(1);
                 }
-                h.restartComponent(
-                    RestartFlags_::kLatencyChanged | RestartFlags_::kParamValuesChanged,
-                );
+                let mut flags = RestartFlags_::kParamValuesChanged;
+                if remapped {
+                    flags |= RestartFlags_::kMidiCCAssignmentChanged;
+                }
+                if !only_map {
+                    flags |= RestartFlags_::kLatencyChanged;
+                }
+                h.restartComponent(flags);
             }
         }
         true

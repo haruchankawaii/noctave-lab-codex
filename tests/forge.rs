@@ -151,6 +151,7 @@ fn rig_with_assets() -> (noctave_forge::Patch, noctave_forge::Assets) {
         Assets {
             ir: [Some(ir), None],
             capture: Capture::File(nam),
+            midi: {let mut map=MidiMap::default(); map.assign(17,67); map},
         },
     )
 }

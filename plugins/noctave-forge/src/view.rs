@@ -409,6 +409,15 @@ fn screenshot() {
     assert_eq!(p.ix(MIDI), 1);
     click!(438., 124.);
     assert_eq!(p.ix(MIDI), 0);
+    click!(908., 125.);
+    snap!("midi-learn");
+    click!(588., 216.);
+    assert!(mon.receive_cc(&p, 0, 63));
+    draw!();
+    assert_eq!(files.midi.cc(0), 63);
+    click!(899., 298.);
+    assert!(files.midi.is_default());
+    click!(438., 124.);
     click!(415., 24.);
     p.put(15, 0.);
     snap!("amp-clean");

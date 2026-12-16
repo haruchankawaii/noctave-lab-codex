@@ -25,6 +25,10 @@ struct Library {
 #[derive(Default, Clone)]
 struct State {
     shelf: rigs::Shelf,
+    mapping: bool,
+    learning: Option<usize>,
+    cc_slot: usize,
+    manual: u8,
     page: usize,
     search: String,
     filter: usize,
@@ -529,6 +533,12 @@ pub(crate) fn draw(
         audition(ui, &mut s);
         let mut area = child(ui, 233., 112., 750., 438.);
         service(&mut s, p);
+        if s.learning.is_some() && (s.page != 6 || s.shelf.open || !s.mapping || p.ix(MIDI) == 0) {
+            if let Some(m) = &s.monitor {
+                m.cancel_cc()
+            }
+            s.learning = None;
+        }
         if s.shelf.open {
             rigs::draw_rigs(&mut area, p, files, &mut s)
         } else {

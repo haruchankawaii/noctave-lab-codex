@@ -670,7 +670,13 @@ impl EditorState {
 struct Controller(Rc<EditorState>);
 
 impl Class for Controller {
-    type Interfaces = (IEditController, IUnitInfo, IMidiMapping, IConnectionPoint);
+    type Interfaces = (
+        IEditController,
+        IUnitInfo,
+        IMidiMapping,
+        IConnectionPoint,
+        IMidiLearn,
+    );
 }
 
 impl IPluginBaseTrait for Controller {
@@ -820,6 +826,22 @@ impl IEditControllerTrait for Controller {
     }
 }
 
+impl IMidiLearnTrait for Controller {
+    unsafe fn onLiveMIDIControllerInput(&self, bus: i32, ch: i16, cc: CtrlNumber) -> tresult {
+        if bus != 0 || !(0..16).contains(&ch) || !(0..128).contains(&cc) {
+            return kResultFalse;
+        }
+        if self
+            .0
+            .monitor()
+            .is_some_and(|m| m.receive_cc(&self.0.patch.get(), ch as u8, cc as u8))
+        {
+            kResultOk
+        } else {
+            kResultFalse
+        }
+    }
+}
 impl IMidiMappingTrait for Controller {
     unsafe fn getMidiControllerAssignment(
         &self,
@@ -834,7 +856,13 @@ impl IMidiMappingTrait for Controller {
         if !(0..16).contains(&channel) || !(0..128).contains(&cc) {
             return kResultFalse;
         }
-        let Some(value) = presets::mapping(&self.0.patch.get(), channel as u8, cc as u8) else {
+        let Some(value) =
+            self.0
+                .files
+                .borrow()
+                .midi
+                .mapping(&self.0.patch.get(), channel as u8, cc as u8)
+        else {
             return kResultFalse;
         };
         *id = value as u32;

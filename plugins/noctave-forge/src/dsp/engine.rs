@@ -124,6 +124,16 @@ impl Engine {
     }
     /// Control/prepare thread only. Failed loads leave both paths intact.
     pub fn set_assets(&mut self, files: &Assets) -> Result<(), String> {
+        if self.stock.files.midi != files.midi
+            && self.stock.files.ir == files.ir
+            && self.stock.files.capture == files.capture
+        {
+            if !files.midi.valid() {
+                return Err("Invalid controller map".into());
+            }
+            self.stock.files.midi = files.midi;
+            return Ok(());
+        }
         if self.files() != files {
             self.replace(Prepared::new(self.r, files)?);
         }

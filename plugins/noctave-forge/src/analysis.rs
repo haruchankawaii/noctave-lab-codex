@@ -20,6 +20,7 @@ pub struct Monitor {
     levels: [AtomicU32; LEVELS],
     chunks: AtomicU64,
     pub(crate) audition: AtomicU32,
+    pub(crate) learn: AtomicU64,
 }
 impl Default for Monitor {
     fn default() -> Self {
@@ -31,13 +32,17 @@ impl Default for Monitor {
             levels: std::array::from_fn(|_| AtomicU32::new(0)),
             chunks: Default::default(),
             audition: Default::default(),
+            learn: Default::default(),
         }
     }
 }
 /// Effect UUIDs identify native editor/renderer pairs. No registry lookup
 /// or reference counting occurs while rendering.
+static MAP: OnceLock<Mutex<HashMap<u128, Weak<Monitor>>>> = OnceLock::new();
+pub(crate) fn connected(id: u128) -> Option<Arc<Monitor>> {
+    MAP.get()?.lock().ok()?.get(&id)?.upgrade()
+}
 pub fn monitor(id: u128) -> Arc<Monitor> {
-    static MAP: OnceLock<Mutex<HashMap<u128, Weak<Monitor>>>> = OnceLock::new();
     let mut map = MAP
         .get_or_init(Default::default)
         .lock()

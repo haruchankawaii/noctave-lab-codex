@@ -1988,8 +1988,8 @@ impl App {
                 let route = |effects: &mut [noctave_lab::effects::AudioEffect]| {
                     let mut changed = false;
                     for fx in effects {
-                        if fx.enabled && let noctave_lab::effects::EffectSettings::Forge { patch, .. } = &mut fx.settings {
-                            changed |= noctave_forge::foot_control(patch, channel, controller, value);
+                        if fx.enabled && let noctave_lab::effects::EffectSettings::Forge { patch, files } = &mut fx.settings {
+                            changed |= noctave_forge::live_control(fx.id.as_u128(), patch, files, channel, controller, value);
                         }
                     }
                     changed

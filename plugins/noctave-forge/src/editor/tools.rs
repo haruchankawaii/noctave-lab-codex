@@ -373,14 +373,17 @@ pub(super) fn live(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State
     );
     left(ui, 311., 12., "Channel", 12.5, MUTED);
     choose(ui, p, CHANNEL, 380., 0., 105.);
-    left(
-        ui,
-        515.,
-        12.,
-        "Use CC values 0 / 127 to switch",
-        12.2,
-        MUTED,
-    );
+    if button(ui, 510., 0., 120., 26., "Performance", !s.mapping).clicked() {
+        s.mapping = false;
+    }
+    if button(ui, 635., 0., 115., 26., "MIDI Learn", s.mapping).clicked() {
+        s.mapping = true;
+    }
+    if s.mapping {
+        return learn_panel(ui, p, files, s);
+    }
+    let cc = |i: usize| cc_label(files.midi.cc(i));
+    let tags: [String; 17] = std::array::from_fn(cc);
     rack(ui, 42., 126.);
     for (j, label) in ["Home", "Clean", "Tight", "Lead"].into_iter().enumerate() {
         let x = 33. + 172. * j as f32;
@@ -407,7 +410,7 @@ pub(super) fn live(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State
         left(ui, x + 12., 77., options(1)[j], 18., TEXT);
         left(ui, x + 38., 77., label, 13., TEXT);
         lamp(g, r.right_top() + vec2(-15., 20.), selected, GREEN);
-        left(ui, x + 12., 132., &format!("CC {}", 80 + j), 11., MUTED);
+        left(ui, x + 12., 132., &tags[13 + j], 11., MUTED);
         let c = r.center() + vec2(20., 17.);
         for (k, col) in [
             (18, 19),
@@ -422,19 +425,35 @@ pub(super) fn live(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State
     }
     rack(ui, 177., 119.);
     for (j, (id, label)) in [
-        (VOLUME, "CC 7  ·  Volume"),
-        (91, "CC 11  ·  Wet"),
-        (98, "CC 1  ·  Morph"),
-        (HOWL, "CC 22  ·  Feed"),
-        (8, "CC 29  ·  Space"),
+        (VOLUME, &format!("{} · Volume", tags[1])),
+        (91, &format!("{} · Wet", tags[2])),
+        (98, &format!("{} · Morph", tags[0])),
+        (HOWL, &format!("{} · Feed", tags[5])),
+        (8, &format!("{} · Space", tags[12])),
     ]
     .into_iter()
     .enumerate()
     {
         dial(ui, p, id, 99. + j as f32 * 139., 187., 49., label, ACC);
     }
-    toggle(ui, p, 0., 312., 119., BOOST, "CC 23  ·  +3 dB");
-    toggle(ui, p, 130., 312., 114., 14, "CC 28  ·  Bypass");
+    toggle(
+        ui,
+        p,
+        0.,
+        312.,
+        119.,
+        BOOST,
+        &format!("{} · +3 dB", tags[6]),
+    );
+    toggle(
+        ui,
+        p,
+        130.,
+        312.,
+        114.,
+        14,
+        &format!("{} · Bypass", tags[11]),
+    );
     for i in 0..4 {
         toggle(
             ui,
@@ -443,14 +462,17 @@ pub(super) fn live(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State
             312.,
             119.,
             SKIP + i,
-            &format!("CC {}  ·  Skip {}", 24 + i, i + 1),
+            &format!("{} · Skip {}", tags[7 + i], i + 1),
         )
     }
     left(
         ui,
         0.,
         362.,
-        "CC 20 selects a scene. CC 21 lowers tuning by 0–12 semitones.",
+        &format!(
+            "{} · Scene selection      {} · Drop Tune      Use 0 / 127 for footswitches.",
+            tags[3], tags[4]
+        ),
         12.4,
         TEXT,
     );
@@ -470,8 +492,166 @@ pub(super) fn live(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State
         ui,
         0.,
         409.,
-        "Use CC 80–83 for the four factory scenes. Click a switch to recall a saved scene.",
+        "Scene CCs recall factory settings. Click a switch to recall your saved version.",
         12.3,
+        MUTED,
+    );
+}
+
+fn cc_label(cc: u8) -> String {
+    if cc == crate::live::UNBOUND {
+        "—".into()
+    } else {
+        format!("CC {cc}")
+    }
+}
+fn learn_panel(ui: &mut Ui, p: &mut Patch, f: &mut Assets, s: &mut State) {
+    use crate::live::{TARGETS, UNBOUND};
+    if let (Some(i), Some(m)) = (s.learning, s.monitor.as_ref()) {
+        match m.take_cc() {
+            Ok(Some(cc)) => {
+                f.midi.assign(i, cc);
+                s.manual = cc;
+                s.learning = None;
+                s.notify(format!("{} assigned to CC {cc}", TARGETS[i].1));
+            }
+            Ok(None) => ui
+                .ctx()
+                .request_repaint_after(std::time::Duration::from_millis(40)),
+            Err(()) => {
+                s.learning = None;
+                s.notify("Learn timed out · use Assign for manual mapping");
+            }
+        }
+    }
+    rack(ui, 42., 120.);
+    let i = s.cc_slot;
+    left(ui, 33., 68., "TARGET", 11., MUTED);
+    left(ui, 33., 104., TARGETS[i].1, 18., TEXT);
+    left(ui, 200., 68., "ASSIGNED", 11., MUTED);
+    left(ui, 200., 104., &cc_label(f.midi.cc(i)), 16., ACC);
+    let listening = s.learning.is_some();
+    let cancel = |s: &mut State| {
+        s.learning = None;
+        if let Some(m) = &s.monitor {
+            m.cancel_cc()
+        }
+    };
+    if button(
+        ui,
+        295.,
+        89.,
+        117.,
+        30.,
+        if listening { "Cancel" } else { "Learn" },
+        !listening,
+    )
+    .clicked()
+    {
+        if listening {
+            cancel(s)
+        } else if let Some(m) = &s.monitor {
+            p.put(MIDI, 1.);
+            m.arm_cc();
+            s.learning = Some(i);
+        } else {
+            s.notify("This host has no local connection")
+        }
+    }
+    left(ui, 430., 68., "MANUAL CC", 11., MUTED);
+    ui.put(
+        rect(ui, 430., 89., 66., 30.),
+        DragValue::new(&mut s.manual).range(0..=119).speed(0.3),
+    );
+    if button(ui, 506., 89., 92., 30., "Assign", false).clicked() {
+        cancel(s);
+        if s.files_available() {
+            f.midi.assign(i, s.manual);
+            p.put(MIDI, 1.);
+        } else {
+            s.notify("This host has no local connection")
+        }
+    }
+    if button(ui, 609., 89., 95., 30., "Unassign", false).clicked() {
+        cancel(s);
+        if s.files_available() {
+            f.midi.assign(i, UNBOUND);
+        }
+    }
+    left(
+        ui,
+        33.,
+        140.,
+        if listening {
+            "Listening for a controller · move one knob or pedal within 12 seconds."
+        } else {
+            "Each CC controls one target. Assigning a used number moves it to the selected target."
+        },
+        12.,
+        if listening { GREEN } else { MUTED },
+    );
+    left(ui, 0., 187., "Select a target", 14., TEXT);
+    if button(ui, 612., 174., 138., 26., "Restore defaults", false).clicked() {
+        cancel(s);
+        if s.files_available() {
+            f.midi = Default::default()
+        }
+    }
+    let mut grid = child(ui, 0., 209., 750., 193.);
+    ScrollArea::vertical()
+        .id_salt("controller-list")
+        .max_height(193.)
+        .show_rows(&mut grid, 32., 16, |ui, rows| {
+            for row in rows {
+                ui.horizontal(|ui| {
+                    for j in [2 * row, 2 * row + 1] {
+                        let (r, res) = ui.allocate_exact_size(vec2(355., 32.), Sense::click());
+                        ui.painter().rect_filled(
+                            r,
+                            4.,
+                            if i == j {
+                                C::from_rgb(56, 57, 82)
+                            } else if res.hovered() {
+                                LINE
+                            } else {
+                                PANEL
+                            },
+                        );
+                        ui.painter().text(
+                            r.left_center() + vec2(11., 0.),
+                            Align2::LEFT_CENTER,
+                            TARGETS[j].1,
+                            FontId::proportional(13.),
+                            TEXT,
+                        );
+                        ui.painter().text(
+                            r.right_center() - vec2(12., 0.),
+                            Align2::RIGHT_CENTER,
+                            cc_label(f.midi.cc(j)),
+                            FontId::monospace(12.),
+                            ACC,
+                        );
+                        if res.clicked() {
+                            cancel(s);
+                            s.cc_slot = j;
+                            if f.midi.cc(j) != UNBOUND {
+                                s.manual = f.midi.cc(j)
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    left(
+        ui,
+        0.,
+        424.,
+        if s.vst {
+            "Learn requires host MIDI Learn support. Use Assign for hosts supporting only VST3 MIDI mapping."
+        } else {
+            "Assignments are stored with the project and exported rigs. Enable MIDI only for the desired instances."
+        },
+        12.,
         MUTED,
     );
 }

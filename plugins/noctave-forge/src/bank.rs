@@ -6,43 +6,10 @@ pub fn is_selection(i: usize) -> bool {
 }
 /// CC1 and CC11 retain their Forge 1.0 host assignments when Live is off.
 pub fn mapping(p: &Patch, ch: u8, cc: u8) -> Option<usize> {
-    if ch >= 16 {
-        return None;
-    }
-    if p.ix(MIDI) == 0 {
-        return match cc {
-            1 => Some(98),
-            11 => Some(91),
-            _ => None,
-        };
-    }
-    if p.ix(CHANNEL) != 0 && p.ix(CHANNEL) != ch as usize + 1 {
-        return None;
-    }
-    Some(match cc {
-        1 => 98,
-        7 => VOLUME,
-        11 => 91,
-        20 => 1,
-        21 => DROP,
-        22 => HOWL,
-        23 => BOOST,
-        24..=27 => SKIP + (cc - 24) as usize,
-        28 => 14,
-        29 => 8,
-        80..=83 => SWITCH + (cc - 80) as usize,
-        _ => return None,
-    })
+    MidiMap::default().mapping(p, ch, cc)
 }
 pub fn foot_control(p: &mut Patch, ch: u8, cc: u8, value: u8) -> bool {
-    if p.ix(MIDI) == 0 || value > 127 {
-        return false;
-    }
-    let Some(id) = mapping(p, ch, cc) else {
-        return false;
-    };
-    let before = *p;
-    set_parameter(p, id, value as f32 / 127.) && *p != before
+    MidiMap::default().apply(p, ch, cc, value)
 }
 pub fn options(i: usize) -> &'static [&'static str] {
     match i {

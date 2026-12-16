@@ -108,14 +108,21 @@ impl Metadata {
 }
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Assets {
+    #[serde(default, skip_serializing_if = "crate::MidiMap::is_default")]
+    pub midi: crate::MidiMap,
     pub ir: [Option<Attachment>; 2],
     pub capture: Capture,
 }
 impl Assets {
     pub fn empty(&self) -> bool {
-        self.ir.iter().all(Option::is_none) && self.capture == Capture::None
+        self.midi.is_default()
+            && self.ir.iter().all(Option::is_none)
+            && self.capture == Capture::None
     }
     pub fn check(&self) -> Result<(), String> {
+        if !self.midi.valid() {
+            return Err("Invalid or duplicate MIDI assignment".into());
+        }
         for ir in self.ir.iter().flatten() {
             if ir.name.len() > 512 || ir.data.len() > MAX_IR {
                 return Err("Invalid IR size".into());
