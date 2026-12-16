@@ -78,6 +78,8 @@ impl CabType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EffectKind {
     Eq,
+    DynamicEq,
+    BusCompressor,
     Reverb,
     Delay,
     Chorus,
@@ -99,8 +101,10 @@ pub enum EffectKind {
     Vst3,
 }
 impl EffectKind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::Eq,
+        Self::DynamicEq,
+        Self::BusCompressor,
         Self::Reverb,
         Self::Delay,
         Self::Chorus,
@@ -122,6 +126,8 @@ impl EffectKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Eq => "Parametric EQ",
+            Self::DynamicEq => "Dynamic EQ",
+            Self::BusCompressor => "Bus Compressor",
             Self::Reverb => "Reverb",
             Self::Delay => "Delay",
             Self::Chorus => "Chorus",
@@ -145,9 +151,9 @@ impl EffectKind {
     pub fn category(self) -> &'static str {
         match self {
             Self::Vst3 => "Plug-ins",
-            Self::Eq => "EQ & Filters",
+            Self::Eq | Self::DynamicEq => "EQ & Filters",
             Self::Reverb | Self::Delay | Self::Chorus => "Space & Modulation",
-            Self::Compressor | Self::Limiter => "Dynamics",
+            Self::Compressor | Self::BusCompressor | Self::Limiter => "Dynamics",
             Self::Saturation | Self::Gain | Self::StereoWidth => "Tone & Utility",
             Self::Distortion
             | Self::Overdrive
@@ -184,6 +190,14 @@ pub struct EqBand {
 pub enum EffectSettings {
     Vst3 {
         plugin: crate::model::PluginRef,
+    },
+    DynamicEq {
+        frequency_hz: f32, q: f32, threshold_db: f32, range_db: f32,
+        attack_ms: f32, release_ms: f32, listen: bool,
+    },
+    BusCompressor {
+        threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32,
+        detector_hp: f32, makeup_db: f32, mix: f32, rms: bool,
     },
     Eq {
         bands: [EqBand; 8],
@@ -339,6 +353,8 @@ impl EffectSettings {
         match self {
             Self::Vst3 { .. } => EffectKind::Vst3,
             Self::Eq { .. } => EffectKind::Eq,
+            Self::DynamicEq { .. } => EffectKind::DynamicEq,
+            Self::BusCompressor { .. } => EffectKind::BusCompressor,
             Self::Reverb { .. } => EffectKind::Reverb,
             Self::Delay { .. } => EffectKind::Delay,
             Self::Chorus { .. } => EffectKind::Chorus,
@@ -370,6 +386,12 @@ impl EffectSettings {
                     state: Vec::new(),
                     parameters: Default::default(),
                 },
+            },
+            EffectKind::DynamicEq => Self::DynamicEq {
+                frequency_hz: 3200., q: 2., threshold_db: -26., range_db: -4., attack_ms: 4., release_ms: 110., listen: false,
+            },
+            EffectKind::BusCompressor => Self::BusCompressor {
+                threshold_db: -18., ratio: 2., attack_ms: 25., release_ms: 140., detector_hp: 85., makeup_db: 0., mix: 1., rms: true,
             },
             EffectKind::Eq => Self::Eq {
                 bands: [
@@ -557,6 +579,13 @@ impl EffectSettings {
                         .values()
                         .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
             }
+            Self::DynamicEq { frequency_hz,q,threshold_db,range_db,attack_ms,release_ms,.. } =>
+                range(*frequency_hz,20.,20000.) && range(*q,0.25,16.) && range(*threshold_db,-72.,0.)
+                && range(*range_db,-18.,9.) && range(*attack_ms,0.1,150.) && range(*release_ms,5.,2000.),
+            Self::BusCompressor { threshold_db,ratio,attack_ms,release_ms,detector_hp,makeup_db,mix,.. } =>
+                range(*threshold_db,-72.,0.) && range(*ratio,1.,20.) && range(*attack_ms,0.1,150.)
+                && range(*release_ms,5.,2000.) && range(*detector_hp,0.,500.)
+                && range(*makeup_db,-12.,18.) && range(*mix,0.,1.),
             Self::Eq { bands } => bands.iter().all(|band| {
                 range(band.frequency_hz, 20.0, 20000.0)
                     && range(band.gain_db, -24.0, 24.0)

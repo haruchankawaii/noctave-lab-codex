@@ -757,6 +757,27 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                 },
             ),
         ],
+        EffectKind::DynamicEq => [
+            ("Vocal de-ess",6800.,1.7,-32.,-6.,0.6,75.),
+            ("Cymbal splash",9400.,1.2,-27.,-4.,1.5,120.),
+            ("Harsh edge",3150.,2.4,-26.,-4.,4.,110.),
+            ("Boxy room",420.,2.,-29.,-3.,12.,180.),
+            ("Kick bloom",82.,1.5,-24.,-5.,22.,130.),
+            ("Bass control",135.,1.2,-25.,-4.,30.,240.),
+            ("Vocal presence",2300.,0.9,-34.,2.,9.,110.),
+            ("Snare attack",4900.,1.4,-26.,3.,0.7,48.),
+        ].into_iter().map(|(n,frequency_hz,q,threshold_db,range_db,attack_ms,release_ms)|
+            preset(n,"Mixing","Level-dependent bell with stereo linked detection.",S::DynamicEq{frequency_hz,q,threshold_db,range_db,attack_ms,release_ms,listen:false})).collect(),
+        EffectKind::BusCompressor => [
+            ("Gentle glue",-18.,2.,25.,140.,85.,0.,1.,true),
+            ("Drum parallel",-27.,8.,12.,85.,60.,6.,0.35,false),
+            ("Vocal level",-22.,3.,8.,130.,115.,2.,0.85,true),
+            ("Piano sustain",-24.,2.5,32.,260.,90.,2.,0.72,true),
+            ("Bass peak",-14.,4.,3.,115.,0.,0.,1.,false),
+            ("Sidechain pump",-26.,6.,1.5,210.,0.,0.,0.8,false),
+            ("Soft master",-14.,1.5,40.,300.,110.,0.,1.,true),
+        ].into_iter().map(|(n,threshold_db,ratio,attack_ms,release_ms,detector_hp,makeup_db,mix,rms)|
+            preset(n,"Mixing","Stereo compression with a filtered detector and parallel blend.",S::BusCompressor{threshold_db,ratio,attack_ms,release_ms,detector_hp,makeup_db,mix,rms})).collect(),
         EffectKind::Eq => {
             let mut rhythm = S::new(kind);
             if let S::Eq { bands } = &mut rhythm {

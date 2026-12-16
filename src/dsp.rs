@@ -132,6 +132,8 @@ impl EffectChain {
                 }
                 if let Processor::Compressor(compressor) = &mut instance.processor {
                     compressor.process_keyed(frames, key);
+                } else if let Processor::Dynamics(d) = &mut instance.processor {
+                    d.process(frames, key);
                 } else {
                     instance.processor.process(frames);
                 }
@@ -192,6 +194,9 @@ struct EffectInstance {
 impl EffectInstance {
     fn new(effect: &AudioEffect, rate: u32) -> Self {
         let mut processor = Processor::new(&effect.settings, rate);
+        if let Processor::Dynamics(d) = &mut processor {
+            d.meter = crate::mix_dynamics::meter(effect.id);
+        }
         if let Processor::Forge(amp) = &mut processor {
             amp.monitor(noctave_forge::monitor(effect.id.as_u128()));
         }
@@ -206,6 +211,7 @@ impl EffectInstance {
 }
 
 enum Processor {
+    Dynamics(Box<crate::mix_dynamics::Dynamics>),
     PitchShift(Box<crate::pitch_shift::PitchShift>),
     GuitarDenoise(Box<crate::guitar_denoise::GuitarDenoise>),
     GuitarFocus(Box<crate::guitar_focus::GuitarFocus>),
@@ -286,6 +292,7 @@ impl Processor {
             EffectSettings::GuitarAmpCab { .. } => {
                 Self::GuitarAmpCab(Box::new(GuitarAmpCab::new(rate)))
             }
+            EffectSettings::DynamicEq { .. } | EffectSettings::BusCompressor { .. } => Self::Dynamics(Box::default()),
             EffectSettings::Eq { .. } => Self::Eq(Box::new(Equalizer::new())),
             EffectSettings::Reverb { .. } => Self::Reverb(Box::new(Reverb::new(rate))),
             EffectSettings::Delay { .. } => Self::Delay(Delay::new(rate)),
@@ -332,6 +339,7 @@ impl Processor {
             (Self::GuitarAmpCab(processor), EffectSettings::GuitarAmpCab { .. }) => {
                 processor.update(settings, rate)
             }
+            (Self::Dynamics(d), settings) => d.update(settings, rate),
             (Self::Eq(eq), EffectSettings::Eq { bands }) => eq.update(bands, rate),
             (
                 Self::Reverb(reverb),
@@ -422,6 +430,7 @@ impl Processor {
             Self::GuitarFocus(processor) => processor.process(frames),
             Self::Forge(processor) => processor.process(frames),
             Self::GuitarAmpCab(processor) => processor.process(frames),
+            Self::Dynamics(d) => d.process(frames, None),
             Self::Eq(processor) => processor.process(frames),
             Self::Reverb(processor) => processor.process(frames),
             Self::Delay(processor) => processor.process(frames),
@@ -455,6 +464,7 @@ impl Processor {
             Self::GuitarFocus(processor) => processor.reset(),
             Self::Forge(processor) => processor.reset(),
             Self::GuitarAmpCab(processor) => processor.reset(),
+            Self::Dynamics(d) => d.reset(),
             Self::Eq(processor) => processor.reset(),
             Self::Reverb(processor) => processor.reset(),
             Self::Delay(processor) => processor.reset(),

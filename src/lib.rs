@@ -15,6 +15,7 @@ pub mod chord_map;
 pub mod clip_audio;
 pub mod drums;
 pub mod dsp;
+mod mix_dynamics;
 pub mod effects;
 pub mod export;
 pub mod export_worker;

@@ -565,7 +565,7 @@ pub fn compile(project: &Project) -> Result<CompiledRouting, String> {
             .ok_or("Sidechain target effect no longer exists")?;
         if !matches!(
             effect.settings,
-            EffectSettings::Compressor { .. } | EffectSettings::Vst3 { .. }
+            EffectSettings::Compressor { .. } | EffectSettings::BusCompressor { .. } | EffectSettings::DynamicEq { .. } | EffectSettings::Vst3 { .. }
         ) {
             return Err(
                 "Sidechains require a compressor or a VST3 effect with a sidechain input".into(),

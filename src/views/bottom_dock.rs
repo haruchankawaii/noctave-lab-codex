@@ -3855,7 +3855,7 @@ fn show_effect_tab(
 
                                 let supports_sc = matches!(
                                     effect.settings,
-                                    EffectSettings::Compressor { .. }
+                                    EffectSettings::Compressor { .. } | EffectSettings::DynamicEq { .. } | EffectSettings::BusCompressor { .. }
                                 ) || (matches!(effect.settings, EffectSettings::Vst3 { .. })
                                     && is_selected
                                     && audio.effect_sidechain_supported);
@@ -4253,6 +4253,9 @@ fn show_native_effect_editor(
     let inner_w = ui.available_width().clamp(250.0, 280.0);
 
     match settings {
+        EffectSettings::DynamicEq { .. } | EffectSettings::BusCompressor { .. } => {
+            changed |= super::mix_controls::dynamics(ui, eff_id, settings);
+        }
         EffectSettings::Eq { bands } => {
             let active_key = ui.id().with(("eq_active_band", eff_id));
             let mut active_band = ui.data(|d| d.get_temp::<usize>(active_key).unwrap_or(3));

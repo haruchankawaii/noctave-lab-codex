@@ -1152,14 +1152,16 @@ pub fn effect_short_name(effect: &AudioEffect) -> String {
     }
 }
 
+mod mix_controls;
+
 pub fn effect_icon(kind: EffectKind) -> &'static str {
     use crate::phosphor::regular as icons;
     match kind {
-        EffectKind::Eq => icons::EQUALIZER,
+        EffectKind::Eq | EffectKind::DynamicEq => icons::EQUALIZER,
         EffectKind::Reverb => icons::WAVES,
         EffectKind::Delay => icons::TIMER,
         EffectKind::Chorus => icons::WAVE_SINE,
-        EffectKind::Compressor => icons::GAUGE,
+        EffectKind::Compressor | EffectKind::BusCompressor => icons::GAUGE,
         EffectKind::Saturation => icons::FIRE_SIMPLE,
         EffectKind::Distortion => icons::LIGHTNING,
         EffectKind::Overdrive => icons::FIRE,
