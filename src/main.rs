@@ -1979,6 +1979,32 @@ impl App {
         self.route_midi_events(events);
     }
     fn route_midi_events(&mut self, events: Vec<midi_io::MidiEvent>) {
+        // Only rigs explicitly armed in Forge's Live page listen here.
+        // Audio tracks and buses can use a foot controller without arming
+        // an instrument or consuming its note/pedal stream.
+        let mut forge_changed = false;
+        for event in &events {
+            if let MidiMessage::ControlChange { channel, controller, value } = event.message {
+                let route = |effects: &mut [noctave_lab::effects::AudioEffect]| {
+                    let mut changed = false;
+                    for fx in effects {
+                        if fx.enabled && let noctave_lab::effects::EffectSettings::Forge { patch, .. } = &mut fx.settings {
+                            changed |= noctave_forge::foot_control(patch, channel, controller, value);
+                        }
+                    }
+                    changed
+                };
+                for track in &mut self.ui.project.tracks {
+                    if route(&mut track.effects) {
+                        track.render_cache = None;
+                        forge_changed = true;
+                    }
+                }
+                for bus in &mut self.ui.project.routing.buses { forge_changed |= route(&mut bus.effects); }
+                forge_changed |= route(&mut self.ui.project.master_effects);
+            }
+        }
+        if forge_changed { self.ui.project_changed(); self.sync_needed = true; }
         if !events.is_empty() {
             self.stop_accompaniment_before_live_audition();
         }

@@ -1,4 +1,10 @@
+mod analysis;
 mod bank;
+pub use analysis::{BANDS, Calibration, Monitor, Profile, calibrate_di, monitor};
+mod cabinet;
+mod files;
+pub use files::{Assets, Attachment, Capture, TAKES, dry_take};
+mod neural;
 pub use bank::*;
 mod dsp;
 pub use dsp::*;
@@ -42,17 +48,64 @@ impl serde::Serialize for Patch {
 impl<'de> serde::Deserialize<'de> for Patch {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Vec::<f32>::deserialize(d)?;
-        let a = Self(
-            v.try_into()
-                .map_err(|_| serde::de::Error::custom("Forge parameter count"))?,
-        );
+        let mut a = Self::neutral();
+        if v.len() != LEGACY && v.len() != N {
+            return Err(serde::de::Error::custom("Forge parameter count"));
+        }
+        a.0[..v.len()].copy_from_slice(&v);
         if !a.check() {
             return Err(serde::de::Error::custom("Forge value"));
         }
         Ok(a)
     }
 }
-pub const N: usize = 99;
+pub const LEGACY: usize = 99;
+pub const N: usize = 144;
+// IDs zero through 98 keep their original VST3 ranges and normalized meanings.
+pub const DROP: usize = 99;
+pub const PICK: usize = 100;
+pub const PICK_POS: usize = 101;
+pub const PICK_LOAD: usize = 102;
+pub const HOWL: usize = 103;
+pub const OVERTONE: usize = 104;
+pub const BLOOM: usize = 105;
+pub const DOUBLE: usize = 106;
+pub const GAP: usize = 107;
+pub const DRIFT: usize = 108;
+pub const TIMING: usize = 109;
+pub const PALM: usize = 110;
+pub const CHIME: usize = 111;
+pub const TOUCH: usize = 112;
+pub const HOLD: usize = 113;
+pub const MATCH: usize = 114;
+pub const EQ: usize = 115;
+pub const IR_A: usize = 125;
+pub const IR_B: usize = 126;
+pub const TRIM_A: usize = 127;
+pub const TRIM_B: usize = 128;
+pub const NAM: usize = 129;
+pub const NAM_CAB: usize = 130;
+pub const NAM_GAIN: usize = 131;
+pub const SKIP: usize = 132;
+pub const MIDI: usize = 136;
+pub const CHANNEL: usize = 137;
+pub const VOLUME: usize = 138;
+pub const BOOST: usize = 139;
+pub const SWITCH: usize = 140;
+impl Patch {
+    fn neutral() -> Self {
+        let mut p = Self([0.5; N]);
+        let extra: [f32; N - LEGACY] = [
+            0., 0., 38., 46., 0., 1., 680., 0., 17., 5., 35., 0., 0., 0., 0., 0., 0., 0., 0., 0.,
+            0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 100., 0.,
+            0., 0., 0., 0.,
+        ];
+        for (i, v) in extra.into_iter().enumerate() {
+            p.put(LEGACY + i, v)
+        }
+        p
+    }
+}
 pub struct Param {
     pub id: usize,
     pub name: &'static str,
@@ -894,6 +947,366 @@ pub static PARAMS: [Param; N] = [
         min: 0f32,
         max: 100f32,
         discrete: false,
+    },
+    Param {
+        id: 99,
+        name: "Drop Tune",
+        unit: " st",
+        min: 0.,
+        max: 12.,
+        discrete: true,
+    },
+    Param {
+        id: 100,
+        name: "Pickup voice",
+        unit: "",
+        min: 0.,
+        max: 6.,
+        discrete: true,
+    },
+    Param {
+        id: 101,
+        name: "Magnet position",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 102,
+        name: "Cable load",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 103,
+        name: "Feedback sim",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 104,
+        name: "Overtone",
+        unit: "",
+        min: 0.,
+        max: 4.,
+        discrete: true,
+    },
+    Param {
+        id: 105,
+        name: "Rise",
+        unit: " ms",
+        min: 80.,
+        max: 3200.,
+        discrete: false,
+    },
+    Param {
+        id: 106,
+        name: "Double mode",
+        unit: "",
+        min: 0.,
+        max: 3.,
+        discrete: true,
+    },
+    Param {
+        id: 107,
+        name: "Separation",
+        unit: " ms",
+        min: 6.,
+        max: 38.,
+        discrete: false,
+    },
+    Param {
+        id: 108,
+        name: "Drift",
+        unit: " ct",
+        min: 0.,
+        max: 16.,
+        discrete: false,
+    },
+    Param {
+        id: 109,
+        name: "Humanize",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 110,
+        name: "Palm control",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 111,
+        name: "Harmonic lift",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 112,
+        name: "Pick response",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 113,
+        name: "Gate hold",
+        unit: " ms",
+        min: 0.,
+        max: 160.,
+        discrete: false,
+    },
+    Param {
+        id: 114,
+        name: "Tone Match",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 115,
+        name: "Match 80 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 116,
+        name: "Match 140 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 117,
+        name: "Match 250 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 118,
+        name: "Match 450 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 119,
+        name: "Match 800 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 120,
+        name: "Match 1400 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 121,
+        name: "Match 2500 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 122,
+        name: "Match 4400 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 123,
+        name: "Match 7200 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 124,
+        name: "Match 11000 Hz",
+        unit: " dB",
+        min: -9.,
+        max: 9.,
+        discrete: false,
+    },
+    Param {
+        id: 125,
+        name: "Cab source A",
+        unit: "",
+        min: 0.,
+        max: 7.,
+        discrete: true,
+    },
+    Param {
+        id: 126,
+        name: "Cab source B",
+        unit: "",
+        min: 0.,
+        max: 7.,
+        discrete: true,
+    },
+    Param {
+        id: 127,
+        name: "Cab level A",
+        unit: " dB",
+        min: -18.,
+        max: 12.,
+        discrete: false,
+    },
+    Param {
+        id: 128,
+        name: "Cab level B",
+        unit: " dB",
+        min: -18.,
+        max: 12.,
+        discrete: false,
+    },
+    Param {
+        id: 129,
+        name: "Neural amp A",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 130,
+        name: "NAM routing",
+        unit: "",
+        min: 0.,
+        max: 2.,
+        discrete: true,
+    },
+    Param {
+        id: 131,
+        name: "NAM level",
+        unit: " dB",
+        min: -24.,
+        max: 24.,
+        discrete: false,
+    },
+    Param {
+        id: 132,
+        name: "Bypass pedal 1",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 133,
+        name: "Bypass pedal 2",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 134,
+        name: "Bypass pedal 3",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 135,
+        name: "Bypass pedal 4",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 136,
+        name: "Foot control",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 137,
+        name: "MIDI channel",
+        unit: "",
+        min: 0.,
+        max: 16.,
+        discrete: true,
+    },
+    Param {
+        id: 138,
+        name: "Volume pedal",
+        unit: "%",
+        min: 0.,
+        max: 100.,
+        discrete: false,
+    },
+    Param {
+        id: 139,
+        name: "Solo boost",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 140,
+        name: "Recall A",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 141,
+        name: "Recall B",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 142,
+        name: "Recall C",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
+    },
+    Param {
+        id: 143,
+        name: "Recall D",
+        unit: "",
+        min: 0.,
+        max: 1.,
+        discrete: true,
     },
 ];
 

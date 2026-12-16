@@ -1,5 +1,12 @@
-use crate::{PARAMS, Patch, factory, options, set_parameter};
+use crate::*;
+use std::sync::{Arc, atomic::Ordering};
+mod hardware;
+mod panels;
+mod tools;
 use egui::{Color32 as C, *};
+use hardware::*;
+use panels::*;
+use tools::*;
 const BG: C = C::from_rgb(23, 25, 30);
 const PANEL: C = C::from_rgb(29, 32, 38);
 const TEXT: C = C::from_rgb(229, 232, 240);
@@ -11,6 +18,8 @@ struct Library {
     favorites: Vec<usize>,
     recent: Vec<usize>,
     saved: std::collections::BTreeMap<usize, Patch>,
+    #[serde(default)]
+    files: std::collections::BTreeMap<usize, Assets>,
 }
 #[derive(Default, Clone)]
 struct State {
@@ -19,11 +28,40 @@ struct State {
     filter: usize,
     genre: usize,
     library: Library,
-    hero: Option<TextureHandle>,
-    undo: Vec<Patch>,
-    redo: Vec<Patch>,
-    drag: Option<Patch>,
+    undo: Vec<(Patch, Assets)>,
+    redo: Vec<(Patch, Assets)>,
+    drag: bool,
     message: String,
+    notice_until: f64,
+    now: f64,
+    rig: usize,
+    amp: usize,
+    amp_tab: usize,
+    studio: usize,
+    take: usize,
+    monitor: Option<Arc<Monitor>>,
+    vst: bool,
+    request: Option<usize>,
+    levels: [f32; 3],
+    start: Option<u64>,
+    calibration: Option<Calibration>,
+    target: Option<(String, Profile)>,
+    source: Option<(String, Profile)>,
+    task: Option<AnalysisJob>,
+    spectra: Vec<f32>,
+    drag_slot: Option<usize>,
+    visible_preset: Option<usize>,
+    rack_memory: [usize; 3],
+    mic_left: [bool; 2],
+}
+impl State {
+    fn notify(&mut self, s: impl Into<String>) {
+        self.message = s.into();
+        self.notice_until = self.now + 4.5
+    }
+    fn files_available(&self) -> bool {
+        !self.vst || self.monitor.is_some()
+    }
 }
 fn path() -> std::path::PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -39,11 +77,11 @@ fn save(s: &mut State) {
         std::fs::write(&tmp, serde_json::to_vec(&s.library)?)?;
         std::fs::rename(tmp, file)
     })();
-    s.message = if result.is_ok() {
-        "Saved".into()
+    s.notify(if result.is_ok() {
+        "Saved"
     } else {
-        "Save failed".into()
-    };
+        "Save failed"
+    });
 }
 fn row(ui: &mut Ui, name: &str, on: bool) -> Response {
     ui.add(
@@ -57,122 +95,15 @@ fn row(ui: &mut Ui, name: &str, on: bool) -> Response {
             .min_size(vec2(0., 26.)),
     )
 }
-fn knob(ui: &mut Ui, p: &mut Patch, i: usize, d: f32, metal: bool) {
-    let par = &PARAMS[i];
-    let (r, res) = ui.allocate_exact_size(vec2(d, d), Sense::click_and_drag());
-    let c = r.center();
-    if res.dragged() {
-        let delta = ui.input(|i| i.pointer.delta());
-        let k = if ui.input(|i| i.modifiers.shift) {
-            0.0009
-        } else {
-            0.006
-        };
-        p.0[i] = (p.0[i] + (delta.x - delta.y) * k).clamp(0., 1.)
-    }
-    if res.double_clicked() {
-        p.0[i] = factory()[p.ix(0)].patch.0[i]
-    }
-    let point = |v: f32| Vec2::angled(2.26 + 4.90 * v);
-    let painter = ui.painter();
-    let a = d * 0.46;
-    painter.circle_filled(c + vec2(0., 2.), a, C::from_black_alpha(160));
-    painter.circle(
-        c,
-        a - 1.,
-        if metal {
-            C::from_gray(33)
-        } else {
-            C::from_rgb(41, 43, 49)
-        },
-        Stroke::new(1f32, C::from_gray(84)),
-    );
-    let v = p.0[i];
-    if !metal {
-        painter.add(Shape::line(
-            (0..=40)
-                .map(|k| c + point(v * k as f32 / 40.) * a)
-                .collect(),
-            Stroke::new(3f32, if res.hovered() { C::WHITE } else { ACC }),
-        ));
-    }
-    painter.line_segment(
-        [c + point(v) * a * 0.48, c + point(v) * a * 0.86],
-        Stroke::new(2f32, C::WHITE),
-    );
-    res.on_hover_text(format!(
-        "{}  {}\nShift for precision · Double-click to reset",
-        par.name,
-        par.display(v)
-    ));
-}
-fn value(ui: &mut Ui, p: &mut Patch, i: usize) {
-    let par = &PARAMS[i];
-    let mut val = p.v(i);
-    let r = ui.add(
-        DragValue::new(&mut val)
-            .range(par.min..=par.max)
-            .speed((par.max - par.min) / 400.)
-            .fixed_decimals(if par.discrete { 0 } else { 1 })
-            .suffix(par.unit),
-    );
-    if r.changed() {
-        p.put(i, if par.discrete { val.round() } else { val })
-    }
-}
-fn field(ui: &mut Ui, p: &mut Patch, i: usize) {
-    let par = &PARAMS[i];
-    ui.push_id(i, |ui| {
-        ui.horizontal(|ui| {
-            ui.add_sized([98., 22.], Label::new(par.name));
-            let opts = options(i);
-            if !opts.is_empty() {
-                ComboBox::from_id_salt(i)
-                    .width(152.)
-                    .selected_text(par.display(p.0[i]))
-                    .show_ui(ui, |ui| {
-                        for (j, name) in opts.iter().enumerate() {
-                            if ui.selectable_label(p.ix(i) == j, *name).clicked() {
-                                p.put(i, j as f32)
-                            }
-                        }
-                    });
-            } else {
-                let mut a = p.v(i);
-                if ui
-                    .add(if par.discrete {
-                        Slider::new(&mut a, par.min..=par.max)
-                            .integer()
-                            .show_value(false)
-                    } else {
-                        Slider::new(&mut a, par.min..=par.max).show_value(false)
-                    })
-                    .changed()
-                {
-                    p.put(i, a)
-                }
-                value(ui, p, i)
-            }
-        });
-    });
-}
-fn group(ui: &mut Ui, p: &mut Patch, title: &str, ids: &[usize]) {
-    ui.add_space(9.);
-    ui.colored_label(ACC, RichText::new(title).strong());
-    ui.separator();
-    for pair in ids.chunks(2) {
-        ui.columns(2, |cols| {
-            for (col, i) in cols.iter_mut().zip(pair) {
-                field(col, p, *i)
-            }
-        });
-    }
-}
-fn select(s: &mut State, p: &mut Patch, j: usize) {
+fn select(s: &mut State, p: &mut Patch, files: &mut Assets, j: usize) {
     if s.filter == 3 {
-        if let Some(v) = s.library.saved.get(&j) {
-            *p = *v
-        }
+        let k = j * 4 + p.ix(1);
+        let Some(preset) = s.library.saved.get(&k) else {
+            s.notify("No saved version for this scene");
+            return;
+        };
+        *p = *preset;
+        *files = s.library.files.get(&k).cloned().unwrap_or_default();
     } else {
         set_parameter(p, 0, PARAMS[0].normalized(j as f32));
     }
@@ -180,11 +111,13 @@ fn select(s: &mut State, p: &mut Patch, j: usize) {
     s.library.recent.insert(0, j);
     s.library.recent.truncate(32);
     save(s);
-    s.message.clear();
+    if s.message == "Saved" {
+        s.message.clear()
+    }
 }
-fn browser(ui: &mut Ui, p: &mut Patch, s: &mut State) {
-    ui.heading("Presets");
-    ui.add_space(6.);
+fn browser(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State) {
+    ui.label(RichText::new("Factory presets").size(16.).strong());
+    ui.add_space(3.);
     ui.add(
         TextEdit::singleline(&mut s.search)
             .hint_text("Search presets")
@@ -233,244 +166,319 @@ fn browser(ui: &mut Ui, p: &mut Patch, s: &mut State) {
         list.sort_by_key(|j| s.library.recent.iter().position(|i| i == j));
     }
     ui.colored_label(MUTED, format!("{} presets", list.len()));
-    ScrollArea::vertical()
+    let mut scroll = ScrollArea::vertical()
         .id_salt(("library", &s.search, s.genre, s.filter))
-        .max_height(403.)
-        .show_rows(ui, 28., list.len(), |ui, range| {
-            for i in &list[range] {
-                let j = *i;
-                ui.horizontal(|ui| {
-                    let (rect, r) = ui.allocate_exact_size(vec2(150., 28.), Sense::click());
-                    if j == p.ix(0) || r.hovered() {
-                        ui.painter().rect_filled(
-                            rect,
-                            4.,
-                            if j == p.ix(0) {
-                                C::from_rgb(56, 58, 79)
-                            } else {
-                                LINE
-                            },
-                        );
-                    }
-                    ui.painter().text(
-                        rect.left_center() + vec2(6., 0.),
-                        Align2::LEFT_CENTER,
-                        factory()[j].name,
-                        FontId::proportional(13.),
-                        TEXT,
-                    );
-                    if r.clicked() {
-                        select(s, p, if s.filter == 3 { 4 * j + p.ix(1) } else { j })
-                    }
-                    let starred = s.library.favorites.contains(&j);
-                    if ui
-                        .add(
-                            Button::new(
-                                RichText::new(if starred { "★" } else { "☆" })
-                                    .size(19.)
-                                    .color(if starred { ACC } else { MUTED }),
-                            )
-                            .frame(false),
-                        )
-                        .clicked()
-                    {
-                        if starred {
-                            s.library.favorites.retain(|id| *id != j)
-                        } else {
-                            s.library.favorites.push(j)
-                        }
-                        save(s)
-                    }
-                });
-            }
-        });
-}
-fn quick(ui: &mut Ui, p: &mut Patch, s: &mut State) {
-    let (r, _) = ui.allocate_exact_size(vec2(740., 243.), Sense::hover());
-    let image = s.hero.get_or_insert_with(|| {
-        let im = image::load_from_memory(include_bytes!("../head.png"))
-            .unwrap()
-            .resize(1480, 490, image::imageops::FilterType::Triangle)
-            .to_rgba8();
-        ui.ctx().load_texture(
-            "forge-head",
-            ColorImage::from_rgba_unmultiplied(
-                [im.width() as usize, im.height() as usize],
-                im.as_raw(),
-            ),
-            TextureOptions::LINEAR,
-        )
-    });
-    ui.painter().image(
-        image.id(),
-        r,
-        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-        C::WHITE,
-    );
-    for (j, i) in [2, 28, 29, 30, 31, 32].into_iter().enumerate() {
-        let center = r.min + vec2(151. + j as f32 * 95., 180.);
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .id_salt(("head", i))
-                .max_rect(Rect::from_center_size(center, vec2(33., 33.))),
-        );
-        knob(&mut child, p, i, 33., true);
-        ui.painter().text(
-            center + vec2(0., 22.),
-            Align2::CENTER_CENTER,
-            PARAMS[i].name.to_uppercase(),
-            FontId::proportional(10.),
-            C::WHITE,
-        );
+        .max_height(325.);
+    if s.visible_preset != Some(p.ix(0)) {
+        s.visible_preset = Some(p.ix(0));
+        if let Some(index) = list.iter().position(|&x| x == p.ix(0)) {
+            scroll = scroll.vertical_scroll_offset(index.saturating_sub(4) as f32 * 33.);
+        }
     }
-    ui.add_space(17.);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.;
-        for i in 2..10 {
-            ui.allocate_ui_with_layout(vec2(87., 111.), Layout::top_down(Align::Center), |ui| {
-                ui.label(PARAMS[i].name);
-                knob(ui, p, i, 63., false);
-                value(ui, p, i);
+    scroll.show_rows(ui, 28., list.len(), |ui, range| {
+        for i in &list[range] {
+            let j = *i;
+            ui.horizontal(|ui| {
+                let (rect, r) = ui.allocate_exact_size(vec2(150., 28.), Sense::click());
+                if j == p.ix(0) || r.hovered() {
+                    ui.painter().rect_filled(
+                        rect,
+                        4.,
+                        if j == p.ix(0) {
+                            C::from_rgb(56, 58, 79)
+                        } else {
+                            LINE
+                        },
+                    );
+                }
+                ui.painter().text(
+                    rect.left_center() + vec2(6., 0.),
+                    Align2::LEFT_CENTER,
+                    factory()[j].name,
+                    FontId::proportional(13.),
+                    TEXT,
+                );
+                if r.clicked() {
+                    select(s, p, files, j);
+                    s.visible_preset = Some(j);
+                }
+                let starred = s.library.favorites.contains(&j);
+                if ui
+                    .add(
+                        Button::new(
+                            RichText::new(if starred { "★" } else { "☆" })
+                                .size(19.)
+                                .color(if starred { ACC } else { MUTED }),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
+                    if starred {
+                        s.library.favorites.retain(|id| *id != j)
+                    } else {
+                        s.library.favorites.push(j)
+                    }
+                    save(s)
+                }
             });
         }
     });
-    ui.add_space(12.);
-    ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        for (j, i) in [57, 15, 20, 66, 69, 73].into_iter().enumerate() {
-            if j > 0 {
-                ui.colored_label(MUTED, "—");
-            }
-            if row(ui, &PARAMS[i].display(p.0[i]), false).clicked() {
-                s.page = [1, 2, 3, 4, 4, 4][j]
-            }
-        }
-    });
 }
-fn details(ui: &mut Ui, p: &mut Patch, page: usize) {
-    ScrollArea::vertical()
-        .id_salt(("forge", page))
-        .max_height(430.)
-        .show(ui, |ui| match page {
-            1 => {
-                ui.colored_label(ACC, "Pedalboard    /    Drag to swap slots");
-                ui.horizontal(|ui| {
-                    for i in 0..4 {
-                        let (r, payload) = ui.dnd_drop_zone::<usize, _>(
-                            Frame::new().fill(PANEL).inner_margin(5.),
-                            |ui| {
-                                ui.dnd_drag_source(Id::new((ui.id(), "slot", i)), i, |ui| {
-                                    ui.set_width(162.);
-                                    ui.label(format!(
-                                        "{}   {}",
-                                        i + 1,
-                                        PARAMS[57 + i].display(p.0[57 + i])
-                                    ));
-                                });
-                            },
-                        );
-                        if let Some(from) = payload {
-                            if *from < 4 {
-                                p.0.swap(57 + *from, 57 + i);
-                                p.0.swap(61 + *from, 61 + i)
-                            }
-                        }
-                        r.response.on_hover_text("Drag to reorder");
-                    }
-                });
-                group(
-                    ui,
-                    p,
-                    "Chain   /   Use Pre slots to set how many pedals play before the amplifier",
-                    &[57, 61, 58, 62, 59, 63, 60, 64, 65, 93, 94, 95, 96, 41],
-                );
-                group(ui, p, "Input and gate", &[10, 11, 12, 97, 81, 82, 91, 92]);
-            }
-            2 => {
-                group(
-                    ui,
-                    p,
-                    "Dual amplifier   /   Blend at 0% isolates A",
-                    &[15, 16, 2, 85, 18, 19, 17, 83, 98, 41],
-                );
-                group(ui, p, "Tone stack", &[28, 29, 30, 31, 32, 33, 39, 40]);
-                group(ui, p, "Power section", &[38, 34, 35, 36, 37, 6]);
-            }
-            3 => {
-                group(ui, p, "Cabinets and microphone colour", &[20, 21, 22, 23]);
-                ui.add_space(8.);
-                ui.horizontal(|ui| {
-                    for j in 0..2 {
-                        let (r, res) =
-                            ui.allocate_exact_size(vec2(340., 151.), Sense::click_and_drag());
-                        let c = r.center();
-                        let g = ui.painter();
-                        g.rect_filled(r, 6., PANEL);
-                        for (i, radius) in [69., 63., 59., 55., 51., 47., 43., 39., 35., 30., 21.]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            g.circle(
-                                c,
-                                radius,
-                                C::from_gray(31 + i as u8),
-                                Stroke::new(1f32, LINE),
-                            );
-                        }
-                        if (res.dragged() || res.clicked())
-                            && let Some(x) = res.interact_pointer_pos()
-                        {
-                            p.0[24 + j] = ((x.x - c.x).abs() / 64.).min(1.);
-                            p.0[26 + j] = ((x.y - r.top()) / r.height()).clamp(0., 1.)
-                        }
-                        g.circle_filled(
-                            pos2(c.x + p.0[24 + j] * 64., r.top() + p.0[26 + j] * r.height()),
-                            6.,
-                            ACC,
-                        );
-                        g.text(
-                            r.min + vec2(12., 10.),
-                            Align2::LEFT_TOP,
-                            if j == 0 { "A" } else { "B" },
-                            FontId::proportional(15.),
-                            ACC,
-                        );
-                    }
-                });
-                group(
-                    ui,
-                    p,
-                    "Drag each marker to set position and distance",
-                    &[24, 25, 26, 27, 86, 87, 88, 84, 17, 83],
-                );
-            }
-            _ => {
-                group(
-                    ui,
-                    p,
-                    "Guitar Enhance",
-                    &[
-                        42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 4,
-                    ],
-                );
-                group(
-                    ui,
-                    p,
-                    "Movement and echo",
-                    &[66, 68, 67, 69, 70, 71, 72, 89, 90, 7],
-                );
-                group(
-                    ui,
-                    p,
-                    "Space and finish",
-                    &[73, 76, 74, 75, 77, 78, 79, 80, 8, 9],
-                );
+
+pub struct EditResult {
+    pub changed: bool,
+    pub audition: Option<usize>,
+}
+pub fn native_editor(ui: &mut Ui, p: &mut Patch, files: &mut Assets, id: u128) -> EditResult {
+    draw(ui, p, files, Some(crate::monitor(id)), false)
+}
+fn scene(s: &mut State, p: &mut Patch, files: &mut Assets, i: usize) {
+    let k = p.ix(0) * 4 + i;
+    if let Some(preset) = s.library.saved.get(&k) {
+        *p = *preset;
+        *files = s.library.files.get(&k).cloned().unwrap_or_default()
+    } else {
+        set_parameter(p, 1, i as f32 / 3.);
+    }
+}
+fn header(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State, history: &mut bool) {
+    let g = ui.painter();
+    g.rect_filled(rect(ui, 0., 0., 1000., 49.), 0., PANEL);
+    for (j, h) in [9., 19., 13., 25., 15., 7.].into_iter().enumerate() {
+        let x = 16. + 4. * j as f32;
+        g.rect_filled(rect(ui, x, 24. - h * 0.5, 2.5, h), 1., ACC);
+    }
+    left(ui, 49., 24., "Noctave Forge", 18.8, TEXT);
+    rule(ui, 0., 49., 1000.);
+    for (i, name) in ["Quick", "Rig", "Amp", "Cab", "Studio", "Match", "Live"]
+        .into_iter()
+        .enumerate()
+    {
+        let x = 225. + i as f32 * 77.;
+        let r = rect(ui, x, 3., 73., 45.);
+        let response = ui
+            .interact(r, ui.id().with(("tab", i)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if response.clicked() {
+            s.page = i;
+            s.message.clear()
+        }
+        if s.page == i {
+            g.rect_filled(rect(ui, x + 6., 46., 61., 3.), 1., ACC);
+        }
+        center(
+            ui,
+            x + 36.5,
+            24.,
+            name,
+            14.,
+            if s.page == i {
+                ACC
+            } else if response.hovered() || response.has_focus() {
+                C::WHITE
+            } else {
+                MUTED
+            },
+        );
+    }
+    if button(ui, 796., 11., 50., 26., "Undo", false).clicked()
+        && let Some((v, f)) = s.undo.pop()
+    {
+        s.redo.push((*p, files.clone()));
+        *p = v;
+        *files = f;
+        *history = true;
+    }
+    if button(ui, 850., 11., 50., 26., "Redo", false).clicked()
+        && let Some((v, f)) = s.redo.pop()
+    {
+        s.undo.push((*p, files.clone()));
+        *p = v;
+        *files = f;
+        *history = true;
+    }
+    if button(
+        ui,
+        914.,
+        11.,
+        71.,
+        26.,
+        if p.ix(14) == 0 { "Active" } else { "Bypass" },
+        p.ix(14) == 0,
+    )
+    .clicked()
+    {
+        p.0[14] = 1. - p.0[14]
+    }
+    let i = p.ix(0);
+    if button(ui, 233., 66., 25., 28., "<", false).clicked() {
+        select(s, p, files, (i + COUNT - 1) % COUNT)
+    }
+    if button(ui, 262., 66., 25., 28., ">", false).clicked() {
+        select(s, p, files, (i + 1) % COUNT)
+    }
+    let now = &factory()[p.ix(0)];
+    left(ui, 300., 68., &now.genre.to_uppercase(), 10.5, MUTED);
+    left(ui, 300., 89., now.name, 20.5, TEXT);
+    left(ui, 701., 80., "SCENE", 10.5, MUTED);
+    for i in 0..4 {
+        if button(
+            ui,
+            752. + i as f32 * 40.,
+            66.,
+            36.,
+            28.,
+            options(1)[i],
+            i == p.ix(1),
+        )
+        .clicked()
+        {
+            scene(s, p, files, i)
+        }
+    }
+    if button(ui, 917., 66., 68., 28., "Save", false)
+        .on_hover_text("Store the current rig under Saved for this scene")
+        .clicked()
+    {
+        let k = p.ix(0) * 4 + p.ix(1);
+        s.library.saved.insert(k, *p);
+        if files.empty() {
+            s.library.files.remove(&k);
+        } else {
+            s.library.files.insert(k, files.clone());
+        }
+        save(s);
+    }
+}
+fn footer(ui: &mut Ui, p: &mut Patch, s: &mut State) {
+    rule(ui, 232., 560., 750.);
+    if let Some(m) = &s.monitor {
+        let mut peak = m.peaks();
+        for (val, now) in s.levels.iter_mut().zip(&mut peak) {
+            *val = (*val * 0.88).max(*now)
+        }
+        if s.levels.iter().any(|v| *v > 0.0001) || s.start.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(40));
+        }
+    }
+    for j in 0..3 {
+        let x = 234. + j as f32 * 254.;
+        let gr = j == 1;
+        let db = if gr {
+            -analysis::db(1. - s.levels[2])
+        } else {
+            analysis::db(s.levels[if j == 0 { 0 } else { 1 }])
+        };
+        let v = if gr { db / 36. } else { (db + 60.) / 60. };
+        left(ui, x, 576., ["IN", "GR", "OUT"][j], 10.8, MUTED);
+        for k in 0..30 {
+            let color = if k as f32 >= 30. * v {
+                LINE
+            } else if gr {
+                GOLD
+            } else if k >= 29 {
+                C::from_rgb(255, 108, 102)
+            } else if k >= 26 {
+                GOLD
+            } else {
+                GREEN
+            };
+            ui.painter()
+                .rect_filled(rect(ui, x + 30. + 5.3 * k as f32, 572., 4., 8.), 1., color);
+        }
+        let label = if db < -65. {
+            "—".into()
+        } else if db.abs() < 0.05 {
+            "0.0".into()
+        } else {
+            format!("{db:.1}")
+        };
+        text(ui, x + 232., 576., Align2::RIGHT_CENTER, &label, 11.4, TEXT);
+        ui.interact(
+            rect(ui, x, 566., 231., 21.),
+            ui.id().with(("meter", j)),
+            Sense::hover(),
+        )
+        .on_hover_text(
+            [
+                "Raw DI peak in dBFS",
+                "Peak reduction from the gate or output safety limiter, in dB",
+                "Output peak in dBFS",
+            ][j],
+        );
+    }
+    for (x, i) in [(234., 10), (357., 11), (478., 12), (619., 91), (738., 9)] {
+        let w = if i == 12 {
+            60.
+        } else if i == 9 {
+            55.
+        } else {
+            43.
+        };
+        left(ui, x, 607., PARAMS[i].name, 12.2, MUTED);
+        readout(ui, p, i, x + w + 35., 597., 70.);
+    }
+    choose(ui, p, 13, 873., 594., 109.);
+}
+fn audition(ui: &mut Ui, s: &mut State) {
+    rule(ui, 14., 547., 186.);
+    left(ui, 15., 564., "GUITAR DI", 10.5, MUTED);
+    let m = s.monitor.clone();
+    let playing = s.vst
+        && m.as_ref()
+            .is_some_and(|m| m.audition.load(Ordering::Acquire) > 0);
+    let mut pick = child(ui, 14., 581., 99., 27.);
+    pick.spacing_mut().combo_width = 100.;
+    pick.spacing_mut().interact_size.y = 26.;
+    ComboBox::from_id_salt("take")
+        .width(100.)
+        .selected_text(TAKES[s.take])
+        .show_ui(&mut pick, |ui| {
+            for (i, n) in TAKES.iter().enumerate() {
+                ui.selectable_value(&mut s.take, i, *n);
             }
         });
+    if button(
+        ui,
+        119.,
+        581.,
+        81.,
+        26.,
+        if playing { "Stop" } else { "Audition" },
+        playing,
+    )
+    .on_hover_text("Preview a clean electric guitar through this rig · Stop transport first")
+    .clicked()
+    {
+        if s.vst {
+            if let Some(mon) = m {
+                mon.audition.store(
+                    if playing { 0 } else { 257 + s.take as u32 },
+                    Ordering::Release,
+                );
+                if !playing {
+                    s.notify("Audition requires active audio with transport stopped")
+                }
+            } else {
+                s.notify("The host did not connect this editor to the processor")
+            }
+        } else {
+            s.request = Some(s.take);
+            s.notify("Preparing guitar preview")
+        }
+    }
 }
-pub fn editor(ui: &mut Ui, p: &mut Patch) -> bool {
-    let key = ui.id().with("forge");
-    let before = *p;
+pub(crate) fn draw(
+    ui: &mut Ui,
+    p: &mut Patch,
+    files: &mut Assets,
+    mon: Option<Arc<Monitor>>,
+    vst: bool,
+) -> EditResult {
+    let key = ui.id().with("forge-11");
+    let before = (*p, files.clone());
     let mut s = ui
         .data_mut(|d| d.remove_temp::<State>(key))
         .unwrap_or_else(|| State {
@@ -480,148 +488,91 @@ pub fn editor(ui: &mut Ui, p: &mut Patch) -> bool {
                 .unwrap_or_default(),
             ..Default::default()
         });
+    s.vst = vst;
+    s.monitor = mon;
+    s.now = ui.input(|i| i.time);
     let mut history = false;
-    ui.scope(|ui| {
+    ui.allocate_ui_with_layout(vec2(1000., 636.), Layout::top_down(Align::Min), |root| {
+        let mut base = root.new_child(
+            UiBuilder::new()
+                .id_salt("forge-frame")
+                .max_rect(Rect::from_min_size(root.cursor().min, vec2(1000., 636.))),
+        );
+        let ui = &mut base;
         ui.set_min_size(vec2(1000., 636.));
-        ui.set_max_width(1000.);
         let v = ui.visuals_mut();
         *v = Visuals::dark();
         v.override_text_color = Some(TEXT);
         v.selection.bg_fill = LINE;
         v.widgets.inactive.bg_fill = LINE;
-        v.widgets.inactive.weak_bg_fill = LINE;
+        v.widgets.inactive.weak_bg_fill = C::from_rgb(43, 46, 55);
         v.widgets.inactive.bg_stroke = Stroke::NONE;
+        v.extreme_bg_color = BLACK;
         ui.spacing_mut().item_spacing = vec2(6., 5.);
         ui.spacing_mut().interact_size.y = 23.;
-        ui.spacing_mut().slider_width = 108.;
         ui.spacing_mut().scroll.floating = false;
-        let origin = ui.cursor().min;
-        let bg = Rect::from_min_size(origin, vec2(1000., 636.));
-        ui.painter().rect_filled(bg, 0., BG);
-        let area = |x, y, w, h| {
-            UiBuilder::new().max_rect(Rect::from_min_size(origin + vec2(x, y), vec2(w, h)))
-        };
-        ui.scope_builder(area(16., 12., 970., 38.), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Noctave Forge").size(22.).strong());
-                ui.add_space(133.);
-                for (i, tab) in ["Quick", "Rig", "Amp", "Cab", "Studio"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if row(ui, tab, i == s.page).clicked() {
-                        s.page = i
-                    }
-                    ui.add_space(15.);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if row(
-                        ui,
-                        if p.ix(14) == 0 { "Active" } else { "Bypass" },
-                        p.ix(14) == 0,
-                    )
-                    .clicked()
-                    {
-                        p.0[14] = 1. - p.0[14]
-                    }
-                    if ui.small_button("Redo").clicked()
-                        && let Some(v) = s.redo.pop()
-                    {
-                        s.undo.push(*p);
-                        *p = v;
-                        history = true
-                    }
-                    if ui.small_button("Undo").clicked()
-                        && let Some(v) = s.undo.pop()
-                    {
-                        s.redo.push(*p);
-                        *p = v;
-                        history = true
-                    }
-                });
-            });
-        });
-        ui.painter().rect_filled(
-            Rect::from_min_size(origin + vec2(0., 52.), vec2(218., 584.)),
-            0.,
-            PANEL,
+        ui.painter()
+            .rect_filled(rect(ui, 0., 0., 1000., 636.), 0., BG);
+        ui.painter()
+            .rect_filled(rect(ui, 0., 49., 216., 587.), 0., PANEL);
+        ui.painter().vline(
+            ui.max_rect().left() + 216.,
+            rect(ui, 0., 49., 1., 587.).y_range(),
+            Stroke::new(1f32, LINE),
         );
-        ui.scope_builder(area(14., 66., 188., 560.), |ui| browser(ui, p, &mut s));
-        ui.scope_builder(area(238., 60., 744., 66.), |ui| {
-            let preset = &factory()[p.ix(0)];
-            ui.colored_label(MUTED, preset.genre.to_uppercase());
-            ui.horizontal(|ui| {
-                if ui.small_button("<").clicked() {
-                    select(&mut s, p, (p.ix(0) + 479) % 480)
-                }
-                ui.label(RichText::new(preset.name).size(23.).strong());
-                if ui.small_button(">").clicked() {
-                    select(&mut s, p, (p.ix(0) + 1) % 480)
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .button("Save")
-                        .on_hover_text("Save this preset and scene under Saved")
-                        .clicked()
-                    {
-                        s.library.saved.insert(p.ix(0) * 4 + p.ix(1), *p);
-                        save(&mut s)
-                    }
-                    for i in (0..4).rev() {
-                        if row(ui, options(1)[i], p.ix(1) == i).clicked() {
-                            let j = p.ix(0) * 4 + i;
-                            if let Some(v) = s.library.saved.get(&j) {
-                                *p = *v
-                            } else {
-                                set_parameter(p, 1, i as f32 / 3.);
-                            }
-                        }
-                    }
-                    ui.colored_label(MUTED, &s.message);
-                });
-            });
-        });
-        ui.scope_builder(area(238., 128., 744., 436.), |ui| {
-            if s.page == 0 {
-                quick(ui, p, &mut s)
-            } else {
-                details(ui, p, s.page)
-            }
-        });
-        ui.scope_builder(area(238., 580., 744., 49.), |ui| {
-            ui.separator();
-            ui.horizontal(|ui| {
-                for i in [10, 11, 12, 91] {
-                    ui.label(PARAMS[i].name);
-                    value(ui, p, i);
-                    ui.add_space(7.);
-                }
-                ComboBox::from_id_salt("quality")
-                    .width(117.)
-                    .selected_text(PARAMS[13].display(p.0[13]))
-                    .show_ui(ui, |ui| {
-                        for (i, n) in options(13).iter().enumerate() {
-                            if ui.selectable_label(p.ix(13) == i, *n).clicked() {
-                                p.put(13, i as f32)
-                            }
-                        }
-                    });
-            });
-        });
+        header(ui, p, files, &mut s, &mut history);
+        let mut side = child(ui, 14., 64., 188., 475.);
+        side.set_clip_rect(side.clip_rect().intersect(rect(ui, 8., 53., 203., 491.)));
+        browser(&mut side, p, files, &mut s);
+        audition(ui, &mut s);
+        let mut area = child(ui, 233., 112., 750., 438.);
+        service(&mut s, p);
+        match s.page {
+            0 => quick(&mut area, p, files, &mut s),
+            1 => rig(&mut area, p, &mut s),
+            2 => amp(&mut area, p, files, &mut s),
+            3 => cab(&mut area, p, files, &mut s),
+            4 => studio(&mut area, p, &mut s),
+            5 => matching(&mut area, p, files, &mut s),
+            _ => live(&mut area, p, files, &mut s),
+        }
+        footer(ui, p, &mut s);
+        if !s.message.is_empty() && s.now < s.notice_until {
+            let text = s.message.chars().take(85).collect::<String>();
+            // Notices replace the preset title temporarily. Never obscure
+            // knobs, readouts or footswitches in the bottom rack.
+            let r = rect(ui, 294., 59., 399., 46.);
+            let g = ui
+                .ctx()
+                .layer_painter(LayerId::new(Order::Tooltip, ui.id().with("notice")));
+            g.rect(
+                r,
+                6.,
+                C::from_rgb(42, 45, 61),
+                Stroke::new(1f32, ACC),
+                StrokeKind::Inside,
+            );
+            let galley = g.layout(text, FontId::proportional(12.5), TEXT, r.width() - 16.);
+            g.with_clip_rect(r)
+                .galley(r.center() - galley.size() * 0.5, galley, TEXT);
+        }
+        root.allocate_space(vec2(1000., 636.));
     });
-    if before != *p && !history {
-        if s.drag.is_none() {
+    let changed = before.0 != *p || before.1 != *files;
+    if changed && !history {
+        if !s.drag {
             s.undo.push(before);
             if s.undo.len() > 40 {
                 s.undo.remove(0);
             }
             s.redo.clear();
         }
-        s.drag = Some(before)
+        s.drag = true;
     }
     if !ui.input(|i| i.pointer.primary_down()) {
-        s.drag = None
+        s.drag = false
     }
+    let audition = s.request.take();
     ui.data_mut(|d| d.insert_temp(key, s));
-    before != *p
+    EditResult { changed, audition }
 }

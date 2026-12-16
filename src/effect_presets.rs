@@ -19,7 +19,7 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
     use EffectSettings as S;
     match kind {
         EffectKind::Forge => noctave_forge::factory().iter().step_by(20).map(|p| {
-            preset(p.name, p.genre, "Open Forge to browse all guitar rigs", S::Forge { patch: Box::new(p.patch) })
+            preset(p.name, p.genre, "Open Forge to browse all guitar rigs", S::Forge { patch: Box::new(p.patch), files: Box::default() })
         }).collect(),
         EffectKind::Vst3 => Vec::new(),
         EffectKind::StereoWidth => vec![

@@ -191,11 +191,15 @@ struct EffectInstance {
 
 impl EffectInstance {
     fn new(effect: &AudioEffect, rate: u32) -> Self {
+        let mut processor = Processor::new(&effect.settings, rate);
+        if let Processor::Forge(amp) = &mut processor {
+            amp.monitor(noctave_forge::monitor(effect.id.as_u128()));
+        }
         Self {
             id: effect.id,
             enabled: effect.enabled,
             settings: effect.settings.clone(),
-            processor: Processor::new(&effect.settings, rate),
+            processor,
             automated_value: None,
         }
     }
@@ -270,8 +274,11 @@ impl Processor {
             EffectSettings::GuitarFocus { .. } => {
                 Self::GuitarFocus(Box::new(crate::guitar_focus::GuitarFocus::new(rate)))
             }
-            EffectSettings::Forge { patch } => {
+            EffectSettings::Forge { patch, files } => {
                 let mut amp = noctave_forge::Engine::new(rate as f32);
+                // Install the IR/model before the cold reset, as in VST state
+                // recall. A fade from a previous rig is only for live edits.
+                let _ = amp.set_assets(files);
                 amp.set_patch(**patch);
                 amp.reset();
                 Self::Forge(Box::new(amp))
@@ -317,7 +324,11 @@ impl Processor {
             (Self::GuitarFocus(processor), EffectSettings::GuitarFocus { .. }) => {
                 processor.update(settings, rate)
             }
-            (Self::Forge(amp), EffectSettings::Forge { patch }) => amp.set_patch(**patch),
+            (Self::Forge(amp), EffectSettings::Forge { patch, files }) => {
+                if amp.set_assets(files).is_ok() {
+                    amp.set_patch(**patch);
+                }
+            }
             (Self::GuitarAmpCab(processor), EffectSettings::GuitarAmpCab { .. }) => {
                 processor.update(settings, rate)
             }
@@ -497,6 +508,7 @@ impl Processor {
     fn latency_frames(&self) -> usize {
         match self {
             Self::PitchShift(processor) => processor.latency_frames(),
+            Self::Forge(processor) => processor.latency_frames(),
             Self::GuitarDenoise(processor) => processor.latency_frames(),
             Self::Limiter(limiter) if limiter.true_peak => LIMITER_TRUE_PEAK_LATENCY_FRAMES,
             Self::Distortion(processor)

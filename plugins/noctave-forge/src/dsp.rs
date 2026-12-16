@@ -1,6 +1,16 @@
-use super::{N, PARAMS, Patch, set_parameter};
+use super::*;
+use crate::{
+    analysis::{Correction, Writer},
+    cabinet::{Cabs, Convolver},
+    neural::{CHUNK, Neural},
+};
+use std::sync::Arc;
+mod engine;
+mod guitar;
+pub use engine::*;
+use guitar::{Player, Strings, Tracking};
 use std::f32::consts::TAU;
-const IR: &[u8] = include_bytes!("../cabs.bin");
+
 fn db(x: f32) -> f32 {
     10f32.powf(x * 0.05)
 }
@@ -32,7 +42,12 @@ impl Line {
     fn read(&self, t: f32) -> f32 {
         let n = self.buf.len();
         let d = t.clamp(1., n as f32 - 2.);
-        let a = (self.i + n - d as usize) % n;
+        let delay = d as usize;
+        let a = if self.i >= delay {
+            self.i - delay
+        } else {
+            self.i + n - delay
+        };
         mix(
             self.buf[a],
             self.buf[if a == 0 { n - 1 } else { a - 1 }],
@@ -194,116 +209,279 @@ const HEAD: [[f32; 6]; 24] = [
     [14., 61., 1750., 0.7, 0.19, 3.],
     [13., 80., 3110., 0.64, 0.22, 3.],
 ];
+// Cache rate and patch dependent coefficients across both channels. While a
+// parameter is moving the smoothing pass rebuilds them sample by sample.
+#[derive(Clone, Copy)]
+struct HeadRates {
+    hp: f32,
+    edge: f32,
+    dc: f32,
+    color: f32,
+    mic: f32,
+    level: f32,
+    lo: f32,
+    coloured_hi: f32,
+    hi: f32,
+    res: f32,
+}
+#[derive(Clone, Copy)]
+struct Rates {
+    gate: f32,
+    recover: f32,
+    attack: f32,
+    slow: f32,
+    highpass: f32,
+    lowpass: f32,
+    pre: [f32; 4],
+    post: [f32; 4],
+    trim: f32,
+    out: f32,
+    nam_gain: [f32; 3],
+    nam_drive: f32,
+    nam_shelves: [f32; 3],
+    power: [f32; 4],
+    head: [HeadRates; 2],
+    room: f32,
+    room_hi: f32,
+    delay: f32,
+}
+impl Rates {
+    fn new(q: &Patch, r: f32) -> Self {
+        let p = &q.0;
+        let heads = [0, 1].map(|b| {
+            let [_, hp, edge, ..] = HEAD[q.ix(15 + b)];
+            let cab = q.ix(20 + b);
+            let mic = |i: usize| {
+                [
+                    0.93, 0.86, 0.74, 0.66, 0.48, 0.59, 0.42, 1.05, 1.14, 0.81, 0.53, 1.,
+                ][q.ix(22 + i)]
+            };
+            let color = mix(mic(b), mic(1 - b), p[86]) * (1.27 - 0.55 * p[24 + b] - 0.25 * p[87]);
+            let (lo, hi, res) = if (15..31).contains(&cab) {
+                [
+                    (165., 3950., 0.14),
+                    (117., 4870., 0.25),
+                    (90., 6150., 0.28),
+                    (85., 5450., 0.34),
+                    (103., 4800., 0.29),
+                    (79., 5720., 0.3),
+                    (75., 5120., 0.38),
+                    (99., 4590., 0.43),
+                    (108., 4140., 0.4),
+                    (86., 5060., 0.46),
+                    (72., 4510., 0.55),
+                    (64., 4250., 0.49),
+                    (55., 3410., 0.59),
+                    (375., 2600., 0.17),
+                    (111., 6450., 0.2),
+                    (94., 5200., 0.23),
+                ][cab - 15]
+            } else {
+                (0., 0., 0.)
+            };
+
+            HeadRates {
+                hp: pole(hp * (0.32 + p[6]), r),
+                edge: pole(edge, r),
+                dc: pole(33. + p[26 + b] * 57., r),
+                color,
+                mic: pole(1600. + mic(1 - b) * 4300., r),
+                level: db(q.v(TRIM_A + b)),
+                lo: pole(lo, r),
+                hi: pole(hi, r),
+                coloured_hi: pole(hi * color, r),
+                res,
+            }
+        });
+        // Replace the original head/cab loudness trim on A alone. This is
+        // static gain staging, never an AGC. The Output knob, dry and B stay
+        // independent. A compressed capture needs less drive compensation.
+        let nam_gain = if q.ix(NAM) > 0 {
+            let program_trim = factory()[q.ix(0)].patch.v(9);
+            let mut shape = 0;
+            for j in 0..q.ix(65) {
+                if q.ix(SKIP + j) > 0 || p[61 + j] == 0. {
+                    continue;
+                }
+                shape = shape.max(match q.ix(57 + j) {
+                    7..=12 => 1,
+                    13..=24 => 2,
+                    _ => 0,
+                });
+            }
+            let clean = [2.5, 0.5, -1.][shape] + (0.5 - p[2]) * [21., 15., 11.][shape];
+            let driven = [-6.5, -5., -4.5][shape] + (p[2] - 0.5) * 1.6;
+            [-5., clean, driven]
+                .map(|level| db(q.v(NAM_GAIN) + (level - program_trim).clamp(-18., 18.)))
+        } else {
+            [1.; 3]
+        };
+        Self {
+            gate: db(q.v(11)) * (1. + p[97] * 2.),
+            recover: pole(4200. / q.v(12), r),
+            attack: pole(1900., r),
+            slow: pole(6., r),
+            highpass: pole(q.v(81), r),
+            lowpass: pole(q.v(82), r),
+            pre: [148., 578., 2410., 4700.].map(|v| pole(v, r)),
+            post: [27., 3800., 2600., 345.].map(|v| pole(v, r)),
+            trim: db(q.v(10)),
+            out: db(q.v(9) + p[BOOST] * 3.) * (1. - 2. * p[92]) * p[VOLUME],
+            nam_gain,
+            nam_drive: db((p[2] - 0.5) * 30.),
+            nam_shelves: [pole(132., r), pole(1450., r), pole(4500., r)],
+            power: [
+                pole(14500., r * (2 << q.ix(13)) as f32),
+                pole(9., r),
+                pole(195., r),
+                pole(1850., r),
+            ],
+            head: heads,
+            room: pole(12000. - p[75] * 10300., r),
+            room_hi: pole(1600., r),
+            delay: pole(2800., r),
+        }
+    }
+}
 struct Head {
+    conv: Convolver,
     s: [f32; 16],
     hist: [f32; 1536],
     mic: [f32; 768],
     pos: usize,
 }
 impl Head {
-    fn new() -> Self {
+    fn new(r: f32) -> Self {
         Self {
+            conv: Convolver::new(r),
             s: [0.; 16],
             hist: [0.; 1536],
             mic: [0.; 768],
             pos: 0,
         }
     }
-    fn sample(&mut self, x: f32, q: &Patch, r: f32, b: usize, env: f32, irs: &[Vec<f32>]) -> f32 {
+    fn reset(&mut self) {
+        self.conv.reset();
+        self.s.fill(0.);
+        self.hist.fill(0.);
+        self.mic.fill(0.);
+        self.pos = 0;
+    }
+    fn sample(
+        &mut self,
+        x: f32,
+        q: &Patch,
+        r: f32,
+        b: usize,
+        env: f32,
+        irs: &Cabs,
+        ch: usize,
+        neural: Option<(f32, bool)>,
+        rates: &Rates,
+    ) -> f32 {
+        let h = &rates.head[b];
         let p = &q.0;
         let id = q.ix(15 + b);
-        let cab = q.ix(20 + b);
-        let [gain, hp, edge, comp, asym, stages] = HEAD[id];
+        let source = q.ix(IR_A + b);
+        let direct = neural.is_some_and(|(_, direct)| direct);
+        let cab = if direct { 31 } else { q.ix(20 + b) };
+        let kernel = if direct {
+            None
+        } else {
+            irs.kernel(cab, source, b, ch)
+        };
+        let [gain, _, _, comp, asym, stages] = HEAD[id];
         let drive = p[if b == 0 { 2 } else { 85 }];
         let s = &mut self.s;
-        let pre = x - lp(&mut s[0], x, pole(hp * (0.32 + p[6]), r)) * (0.45 + 0.53 * p[6]);
-        let treble = pre - lp(&mut s[1], pre, pole(edge, r));
-        let bright = pre + treble * (p[39] * 0.6 + p[40] * 0.6 + p[4] - 0.78);
-        let tube = q.ix(38);
-        let bias = asym + (p[35] - 0.5) * 0.38 + [0., 0.03, 0.06, -0.02, 0.09][tube];
-        let power = [1., 1.12, 1.24, 0.82, 1.31][tube] * (0.5 + 1.65 * p[32])
-            / (1. + comp * p[34] * s[2] * 3.5);
-        let k = gain * (0.35 + drive * drive * 5.7);
-        let os = 2 << q.ix(13);
-        let mut y = 0.;
-        let cutoff = pole(14500., r * os as f32);
-        for i in 1..=os {
-            let mut a = mix(s[3], bright, i as f32 / os as f32);
-            a = sat(a * k + bias) - sat(bias);
-            if stages > 1. {
-                a = sat(a * (1.22 + 2.2 * drive) - bias) + sat(bias)
+        let mut y = if let Some((value, _)) = neural {
+            // A capture owns its preamp. Keep the Quick shelves available even
+            // with an integrated cabinet, independent of the hidden amp model.
+            let bass = lp(&mut s[0], value, rates.nam_shelves[0]);
+            let presence = value - lp(&mut s[1], value, rates.nam_shelves[1]);
+            let mut shaped = value + bass * (0.5 - p[6]) * 0.85 + presence * (p[4] - 0.5) * 0.8;
+            if cab == 31 && kernel.is_none() {
+                let air = shaped - lp(&mut s[13], shaped, rates.nam_shelves[2]);
+                shaped += air * (p[5] - 0.5);
             }
-            if stages > 2. {
-                a = sat(a * (1.15 + 1.4 * drive))
+            shaped
+        } else {
+            let pre = x - lp(&mut s[0], x, h.hp) * (0.45 + 0.53 * p[6]);
+            let treble = pre - lp(&mut s[1], pre, h.edge);
+            let bright = pre + treble * (p[39] * 0.6 + p[40] * 0.6 + p[4] - 0.78);
+            let tube = q.ix(38);
+            let bias = asym + (p[35] - 0.5) * 0.38 + [0., 0.03, 0.06, -0.02, 0.09][tube];
+            let power = [1., 1.12, 1.24, 0.82, 1.31][tube] * (0.5 + 1.65 * p[32])
+                / (1. + comp * p[34] * s[2] * 3.5);
+            let k = gain * (0.35 + drive * drive * 5.7);
+            let os = 2 << q.ix(13);
+            let mut y = 0.;
+            let cutoff = rates.power[0];
+            for i in 1..=os {
+                let mut a = mix(s[3], bright, i as f32 / os as f32);
+                a = sat(a * k + bias) - sat(bias);
+                if stages > 1. {
+                    a = sat(a * (1.22 + 2.2 * drive) - bias) + sat(bias)
+                }
+                if stages > 2. {
+                    a = sat(a * (1.15 + 1.4 * drive))
+                }
+                a = sat(a * power * (1. + p[37] * 0.52) - s[4] * 0.16 * p[36]);
+                s[4] = a;
+                let f = lp(&mut s[5], a, cutoff);
+                y = lp(&mut s[6], f, cutoff);
             }
-            a = sat(a * power * (1. + p[37] * 0.52) - s[4] * 0.16 * p[36]);
-            s[4] = a;
-            let f = lp(&mut s[5], a, cutoff);
-            y = lp(&mut s[6], f, cutoff);
-        }
-        s[3] = bright;
-        lp(&mut s[2], y.abs(), pole(9., r));
-        let low = lp(&mut s[7], y, pole(195., r));
-        let top = y - lp(&mut s[8], y, pole(1850., r));
+            s[3] = bright;
+            y
+        };
+        lp(&mut s[2], y.abs(), rates.power[1]);
+        let low = lp(&mut s[7], y, rates.power[2]);
+        let top = y - lp(&mut s[8], y, rates.power[3]);
         y = low * (0.12 + p[28] + p[3] * 0.65 + p[33] * 0.39)
             + (y - low - top) * (0.28 + 1.49 * p[29])
             + top * (0.16 + p[30] + 0.7 * p[31]);
-        let mic = |i: usize| {
-            [
-                0.93, 0.86, 0.74, 0.66, 0.48, 0.59, 0.42, 1.05, 1.14, 0.81, 0.53, 1.,
-            ][q.ix(22 + i)]
-        };
-        let color = mix(mic(b), mic(1 - b), p[86]) * (1.27 - 0.55 * p[24 + b] - 0.25 * p[87]);
-        y -= lp(&mut s[9], y, pole(33. + p[26 + b] * 57., r));
+        let color = h.color;
+        y -= lp(&mut s[9], y, h.dc);
         self.pos = (self.pos + 767) % 768;
         self.hist[self.pos] = y;
         self.hist[self.pos + 768] = y;
         let samples = &self.hist[self.pos..self.pos + 768];
-        if cab < 15 {
-            let mut acc = [0.; 8];
-            for (a, h) in samples.chunks_exact(8).zip(irs[cab].chunks_exact(8)) {
-                for j in 0..8 {
-                    acc[j] += a[j] * h[j]
-                }
-            }
-            y = acc.iter().sum::<f32>() * 1.82;
+        if let Some((key, k)) = kernel {
+            y = self.conv.run(key, k, &irs.stock, samples) * 1.82;
         } else if cab < 31 {
-            let (lo, hi, res) = [
-                (165., 3950., 0.14),
-                (117., 4870., 0.25),
-                (90., 6150., 0.28),
-                (85., 5450., 0.34),
-                (103., 4800., 0.29),
-                (79., 5720., 0.3),
-                (75., 5120., 0.38),
-                (99., 4590., 0.43),
-                (108., 4140., 0.4),
-                (86., 5060., 0.46),
-                (72., 4510., 0.55),
-                (64., 4250., 0.49),
-                (55., 3410., 0.59),
-                (375., 2600., 0.17),
-                (111., 6450., 0.2),
-                (94., 5200., 0.23),
-            ][cab - 15];
-            y -= lp(&mut s[10], y, pole(lo, r));
-            y += res * (samples[(r * 0.00019) as usize] - samples[(r * 0.00031) as usize] * 0.64);
-            y = lp(&mut s[11], y, pole(hi * color, r));
-            y = lp(&mut s[12], y, pole(hi, r));
+            y -= lp(&mut s[10], y, h.lo);
+            y += h.res * (samples[(r * 0.00019) as usize] - samples[(r * 0.00031) as usize] * 0.64);
+            y = lp(&mut s[11], y, h.coloured_hi);
+            y = lp(&mut s[12], y, h.hi);
         }
-        if cab != 31 {
+        if kernel.is_none() && self.conv.active() {
+            self.conv.reset()
+        }
+        if cab != 31 || kernel.is_some() {
             self.mic[self.pos] = y;
             let delayed = self.mic[(self.pos + (q.v(88) * r * 0.001).min(767.) as usize) % 768];
-            let other = lp(&mut s[14], delayed, pole(1600. + mic(1 - b) * 4300., r));
+            let other = lp(&mut s[14], delayed, h.mic);
             y += other * p[86] * 0.49;
             y += p[84] * samples[(r * 0.005).min(767.) as usize] * 0.18;
             let h = y - lp(&mut s[13], y, pole(2910., r));
             y += h * (color - 0.87 + p[5] - 0.5 - 0.48 * p[50]);
         }
-        y * (0.53 / (1. + 0.26 * drive)) * (1. + 0.17 * p[45] * env.min(1.))
+        y * h.level * (0.53 / (1. + 0.26 * drive)) * (1. + 0.17 * p[45] * env.min(1.))
     }
 }
+#[derive(Clone, Copy, Default)]
+struct Front {
+    x: f32,
+    di: f32,
+    env: f32,
+    slow: f32,
+    atk: f32,
+    mid: f32,
+    edge: f32,
+    t: f32,
+    gate: f32,
+}
 struct Channel {
+    player: Player,
     heads: [Head; 2],
     pedals: [Pedal; 6],
     s: [f32; 20],
@@ -315,7 +493,8 @@ struct Channel {
 impl Channel {
     fn new(r: f32) -> Self {
         Self {
-            heads: [Head::new(), Head::new()],
+            player: Player::new(r),
+            heads: [Head::new(r), Head::new(r)],
             pedals: std::array::from_fn(|_| Pedal::new(r)),
             s: [0.; 20],
             delay: Line::new((r * 2.1) as usize),
@@ -325,10 +504,11 @@ impl Channel {
         }
     }
     fn clear(&mut self) {
+        self.player.reset();
         self.s.fill(0.);
         self.phase = 0.;
         for h in &mut self.heads {
-            *h = Head::new()
+            h.reset()
         }
         for p in &mut self.pedals {
             p.s.fill(0.);
@@ -341,8 +521,17 @@ impl Channel {
             l.clear()
         }
     }
-    fn reverb(&mut self, x: f32, q: &Patch, r: f32, side: f32) -> f32 {
-        let p = q.0;
+    fn reverb(
+        &mut self,
+        x: f32,
+        q: &Patch,
+        r: f32,
+        side: f32,
+        phase: f32,
+        env: f32,
+        rates: &Rates,
+    ) -> f32 {
+        let p = &q.0;
         let n = q.ix(73);
         if n == 0 {
             return x;
@@ -357,11 +546,7 @@ impl Channel {
         let mut y = sum;
         let fb = (0.47 + 0.48 * p[74] + if n == 8 { 0.17 } else { 0. }).min(0.984);
         for (i, line) in self.room.iter_mut().enumerate() {
-            let t = lp(
-                &mut self.s[12 + i],
-                sum - z[i],
-                pole(12000. - p[75] * 10300., r),
-            );
+            let t = lp(&mut self.s[12 + i], sum - z[i], rates.room);
             line.send(x * if i == 2 { -0.39 } else { 0.39 } + t * fb)
         }
         if n == 6 {
@@ -372,84 +557,128 @@ impl Channel {
         }
         if n == 7 {
             y += self.room[1].read(len * 0.062) * 0.78;
-            y *= 1. - (self.s[0] * 5.).min(0.92)
+            y *= 1. - (env * 5.).min(0.92)
         }
         if n == 9 {
-            y = lp(&mut self.s[16], y, pole(1600., r))
+            y = lp(&mut self.s[16], y, rates.room_hi)
         }
         if n == 10 {
-            y += self.room[2].read(len * (0.048 + 0.003 * (self.phase * TAU).sin())) * 0.56
+            y += self.room[2].read(len * (0.048 + 0.003 * (phase * TAU).sin())) * 0.56
         }
         x + y * p[76] * p[8] * 1.3
     }
-    fn process(
+    fn pre(
         &mut self,
         raw: f32,
         q: &Patch,
         r: f32,
         side: f32,
-        irs: &[Vec<f32>],
-        tempo: f32,
-        other: f32,
-    ) -> f32 {
+        tracking: Tracking,
+        rates: &Rates,
+    ) -> Front {
         let p = &q.0;
-        let input = raw * db(q.v(10));
+        let input = self.player.input(raw, q, r, tracking) * rates.trim;
         let fast = if input.abs() > self.s[0] {
-            1900.
+            rates.attack
         } else {
-            4200. / q.v(12)
+            rates.recover
         };
-        let env = lp(&mut self.s[0], input.abs(), pole(fast, r));
-        let slow = lp(&mut self.s[1], env, pole(6., r));
+        let env = lp(&mut self.s[0], input.abs(), fast);
+        let slow = lp(&mut self.s[1], env, rates.slow);
         let atk = ((env - slow) * 12.).clamp(-0.4, 1.);
-        let threshold = db(q.v(11)) * (1. + p[97] * 2.);
-        let gate = (env / threshold - 0.24).clamp(0., 1.);
+        let threshold = rates.gate;
+        let gate = self
+            .player
+            .hold((env / threshold - 0.24).clamp(0., 1.), q, r);
         let mut x = input * gate * gate * (1. + atk * p[44] + p[54] * 0.62 / (1. + env * 39.));
-        x -= lp(&mut self.s[2], x, pole(q.v(81), r));
-        let low = lp(&mut self.s[3], x, pole(148., r));
-        let mid = lp(&mut self.s[4], x, pole(578., r)) - low;
-        let hi = x - lp(&mut self.s[5], x, pole(2410., r));
-        let edge = x - lp(&mut self.s[6], x, pole(4700., r));
+        x -= lp(&mut self.s[2], x, rates.highpass);
+        let low = lp(&mut self.s[3], x, rates.pre[0]);
+        let mid = lp(&mut self.s[4], x, rates.pre[1]) - low;
+        let hi = x - lp(&mut self.s[5], x, rates.pre[2]);
+        let edge = x - lp(&mut self.s[6], x, rates.pre[3]);
         x += low * (p[48] * 0.6 + p[46] * atk * 0.9 - p[47] * 0.71) - mid * p[51] * 0.73
             + hi * (p[43] + p[53] * atk - p[42] + 0.31)
             - edge * p[55] * (1. - atk);
         x += p[49] * (sat(x * 5.) * 0.27 - x * 0.6) * 0.52;
+        x = self.player.strings(x, low, atk, env, q, r);
         let di = x;
         self.phase = (self.phase + q.v(67) / r).fract();
         let t = self.phase;
         if q.ix(96) > 0 {
-            x = self.reverb(x, q, r, side)
+            x = self.reverb(x, q, r, side, t, env, rates)
         }
-        let split = q.ix(65);
-        for j in 0..=4 {
-            if j == split {
-                let a = self.heads[0].sample(x, q, r, 0, env, irs);
-                let b = if p[17] + p[98] > 0. {
-                    self.heads[1].sample(x, q, r, 1, env, irs)
-                } else {
-                    0.
-                };
-                x = mix(
-                    a * (1. + side * q.v(18) * 0.01),
-                    b * (1. + side * q.v(19) * 0.01) * (1. - 2. * p[83]),
-                    p[17] + p[98] * (1. - p[17]),
-                );
-                x = mix(x, di * 1.4, p[41]);
-            }
-            if j < 4 {
-                x = self.pedals[j].run(
-                    q.ix(57 + j),
-                    x,
-                    (p[61 + j] * (0.32 + 1.54 * p[94])).min(1.),
-                    p[93],
-                    p[95],
-                    r,
-                    env,
-                )
-            }
+        for j in 0..q.ix(65) {
+            x = self.pedal(j, x, q, r, env)
         }
-        x -= lp(&mut self.s[7], x, pole(27., r));
-        let ring = lp(&mut self.s[8], x, pole(3800., r)) - lp(&mut self.s[9], x, pole(2600., r));
+        Front {
+            x,
+            di,
+            env,
+            slow,
+            atk,
+            mid,
+            edge,
+            t,
+            gate,
+        }
+    }
+    fn pedal(&mut self, j: usize, x: f32, q: &Patch, r: f32, env: f32) -> f32 {
+        let p = &q.0;
+        if q.ix(SKIP + j) != 0 {
+            return x;
+        }
+        self.pedals[j].run(
+            q.ix(57 + j),
+            x,
+            (p[61 + j] * (0.32 + 1.54 * p[94])).min(1.),
+            p[93],
+            p[95],
+            r,
+            env,
+        )
+    }
+    fn post(
+        &mut self,
+        front: Front,
+        q: &Patch,
+        r: f32,
+        ch: usize,
+        irs: &Cabs,
+        tempo: f32,
+        other: f32,
+        neural: Option<(f32, bool)>,
+        rates: &Rates,
+    ) -> f32 {
+        let side = ch as f32 * 2. - 1.;
+        let p = &q.0;
+        let Front {
+            mut x,
+            di,
+            env,
+            slow,
+            atk,
+            mid,
+            edge,
+            t,
+            ..
+        } = front;
+        let a = self.heads[0].sample(x, q, r, 0, env, irs, ch, neural, rates);
+        let b = if p[17] + p[98] > 0. {
+            self.heads[1].sample(x, q, r, 1, env, irs, ch, None, rates)
+        } else {
+            0.
+        };
+        x = mix(
+            a * (1. + side * q.v(18) * 0.01),
+            b * (1. + side * q.v(19) * 0.01) * (1. - 2. * p[83]),
+            p[17] + p[98] * (1. - p[17]),
+        );
+        x = mix(x, di * 1.4, p[41]);
+        for j in q.ix(65)..4 {
+            x = self.pedal(j, x, q, r, env)
+        }
+        x -= lp(&mut self.s[7], x, rates.post[0]);
+        let ring = lp(&mut self.s[8], x, rates.post[1]) - lp(&mut self.s[9], x, rates.post[2]);
         x -= ring * p[52] * 2.;
         let mode = q.ix(66);
         if mode > 0 {
@@ -487,7 +716,12 @@ impl Channel {
             11 => fx,
             _ => x,
         });
-        x = mix(x, fx, p[78]) + side * p[56] * double * 0.55;
+        x = mix(x, fx, p[78]);
+        x = if q.ix(DOUBLE) == 0 {
+            x + side * p[56] * double * 0.55
+        } else {
+            self.player.layer(x, side, q, r, atk)
+        };
         let d = q.ix(69);
         if d > 0 {
             let time = if q.ix(89) == 0 {
@@ -498,7 +732,7 @@ impl Channel {
             let len = r * time;
             let mut echo = self.delay.read(len);
             match d {
-                1 => echo = lp(&mut self.s[10], echo, pole(2800., r)),
+                1 => echo = lp(&mut self.s[10], echo, rates.delay),
                 3 => echo = sat(self.delay.read(len * (1. + lfo * 0.003)) * 1.6) * 0.74,
                 4 => echo = other,
                 5 => echo = self.delay.read(len * (1. + side * 0.17)),
@@ -515,9 +749,9 @@ impl Channel {
             x += echo * p[8] * p[72] * 1.52;
         }
         if q.ix(96) == 0 {
-            x = self.reverb(x, q, r, side)
+            x = self.reverb(x, q, r, side, t, env, rates)
         }
-        let bass = lp(&mut self.s[18], x, pole(345., r));
+        let bass = lp(&mut self.s[18], x, rates.post[3]);
         let y = match q.ix(79) {
             1 => x - (x - bass) * (env * 2.).min(0.46),
             2 => sat(bass * 3.) * 0.45 + sat((x - bass) * 2.) * 0.61,
@@ -527,146 +761,6 @@ impl Channel {
             6 => sat(x * 1.8) * 0.48,
             _ => x,
         };
-        lp(&mut self.s[19], mix(x, y, p[80]), pole(q.v(82), r))
-    }
-}
-pub struct Engine {
-    pub patch: Patch,
-    sm: Patch,
-    r: f32,
-    channels: [Channel; 2],
-    irs: Vec<Vec<f32>>,
-    tempo: f32,
-    fade: f32,
-    frozen: [f32; 2],
-    last: [f32; 2],
-}
-impl Engine {
-    pub fn new(r: f32) -> Self {
-        let r = r.clamp(8000., 384000.);
-        let irs = IR
-            .chunks_exact(768 * 4)
-            .map(|bytes| {
-                let mut a = vec![0.; 768];
-                for (j, x) in a.iter_mut().enumerate() {
-                    let i = j as f32 * 48000. / r;
-                    let k = i as usize;
-                    if k < 767 {
-                        let f = |n: usize| {
-                            f32::from_le_bytes(bytes[n * 4..n * 4 + 4].try_into().unwrap())
-                        };
-                        *x = mix(f(k), f(k + 1), i.fract()) * 48000. / r
-                    }
-                }
-                a
-            })
-            .collect();
-        Self {
-            patch: Patch::defaults(),
-            sm: Patch::defaults(),
-            r,
-            channels: [Channel::new(r), Channel::new(r)],
-            irs,
-            tempo: 0.,
-            fade: 1.,
-            frozen: [0.; 2],
-            last: [0.; 2],
-        }
-    }
-    pub fn reset(&mut self) {
-        for c in &mut self.channels {
-            c.clear()
-        }
-        self.sm = self.patch;
-        self.last = [0.; 2];
-        self.fade = 1.
-    }
-    pub fn tail_seconds(&self, _: u32) -> f64 {
-        if self.patch.ix(73) > 0 || self.patch.ix(69) > 0 || self.patch.ix(77) > 0 {
-            12.
-        } else {
-            0.6
-        }
-    }
-    pub fn prepare(&mut self, r: f32) {
-        if self.r != r {
-            let p = self.patch;
-            *self = Self::new(r);
-            self.patch = p;
-        }
-        self.reset()
-    }
-    pub fn transport(&mut self, b: f32, _: (i32, i32)) {
-        self.tempo = b.clamp(40., 240.)
-    }
-    pub fn set_patch(&mut self, p: Patch) {
-        if self.patch != p {
-            if [0, 1, 15, 16, 20, 21, 57, 58, 59, 60, 66, 69, 73, 77]
-                .iter()
-                .any(|&i| p.ix(i) != self.patch.ix(i))
-            {
-                self.frozen = self.last;
-                self.fade = 0.;
-            }
-            self.patch = p
-        }
-    }
-    pub fn set_param(&mut self, i: usize, v: f32) {
-        let mut p = self.patch;
-        if set_parameter(&mut p, i, v) {
-            self.set_patch(p)
-        }
-    }
-    pub fn process(&mut self, frames: &mut [[f32; 2]]) {
-        for x in frames {
-            *x = self.tick(*x)
-        }
-    }
-    pub fn tick(&mut self, raw: [f32; 2]) -> [f32; 2] {
-        let dry = raw.map(|x| if x.is_finite() { x.clamp(-8., 8.) } else { 0. });
-        if self.patch.ix(14) > 0 {
-            return dry;
-        }
-        for i in 0..N {
-            let a = self.patch.0[i];
-            if a != self.sm.0[i] {
-                let d = a - self.sm.0[i];
-                self.sm.0[i] = if PARAMS[i].steps() > 0 || d.abs() < 0.00001 {
-                    a
-                } else {
-                    self.sm.0[i] + d * 330. / self.r
-                }
-            }
-        }
-        let q = &self.sm;
-        let p = &q.0;
-        let tempo = if self.tempo > 0. { self.tempo } else { q.v(90) };
-        let pair = [self.channels[1].s[11], self.channels[0].s[11]];
-        let [l, r] = [0, 1].map(|i| {
-            self.channels[i].process(
-                dry[i],
-                q,
-                self.r,
-                i as f32 * 2. - 1.,
-                &self.irs,
-                tempo,
-                pair[i],
-            )
-        });
-        let mid = (l + r) * 0.5;
-        let side = (l - r) * p[7];
-        let gain = db(q.v(9)) * (1. - 2. * p[92]);
-        self.fade = (self.fade + 170. / self.r).min(1.);
-        self.last = [0, 1].map(|i| {
-            let v = (mid + if i == 0 { side } else { -side }) * gain;
-            let safe = if v.abs() > 0.84 {
-                v.signum() * (0.84 + 0.15 * sat((v.abs() - 0.84) / 0.15))
-            } else {
-                v
-            };
-            let out = mix(self.frozen[i], mix(dry[i], safe, p[91]), self.fade);
-            if out.is_finite() { out } else { 0. }
-        });
-        self.last
+        lp(&mut self.s[19], mix(x, y, p[80]), rates.lowpass)
     }
 }

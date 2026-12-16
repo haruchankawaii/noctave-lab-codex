@@ -3849,7 +3849,7 @@ fn show_effect_tab(
                                         }
                                     }
                                     other => {
-                                        eff_changed |= show_native_effect_editor(ui, eff_id, other);
+                                        eff_changed |= show_native_effect_editor(ui, eff_id, other, actions);
                                     }
                                 }
 
@@ -4247,6 +4247,7 @@ fn show_native_effect_editor(
     ui: &mut egui::Ui,
     eff_id: Uuid,
     settings: &mut EffectSettings,
+    actions: &mut Vec<UiAction>,
 ) -> bool {
     let mut changed = false;
     let inner_w = ui.available_width().clamp(250.0, 280.0);
@@ -4915,7 +4916,7 @@ fn show_native_effect_editor(
                 changed |= widgets::knob_f32(ui, ui.id().with(("gf_mx", eff_id)), k_w, "Mix", mix, 0.0, 1.0, 1.0, 12.0, |v| format!("{:.0}%", v * 100.0));
             });
         }
-        EffectSettings::Forge { patch } => {
+        EffectSettings::Forge { patch, files } => {
             let key = egui::Id::new(("forge-editor", eff_id));
             let mut open = ui.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
             let rig = &noctave_forge::factory()[patch.ix(0)];
@@ -4924,9 +4925,15 @@ fn show_native_effect_editor(
             if theme::primary_button(ui, "Open Noctave Forge", 30.).clicked() { open = true; }
             if open {
                 egui::Window::new("Noctave Forge").id(key.with("window")).open(&mut open)
-                    .default_width(1040.).resizable(true).scroll([true,true])
+                    .default_size(egui::vec2(1000.,636.)).resizable(true).scroll([true,true])
                     .show(ui.ctx(), |ui| {
-                        changed |= noctave_forge::editor(ui, patch);
+                        let result = noctave_forge::native_editor(ui, patch, files, eff_id.as_u128());
+                        changed |= result.changed;
+                        if let Some(take) = result.audition {
+                            actions.push(UiAction::PreviewLibrary(Box::new(crate::audition::Sound::Forge {
+                                take, patch: patch.clone(), files: files.clone(),
+                            })));
+                        }
                     });
             }
             ui.data_mut(|d| d.insert_temp(key, open));

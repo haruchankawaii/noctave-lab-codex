@@ -1,14 +1,90 @@
-use super::{N, PARAMS, Patch};
+use super::*;
 pub const COUNT: usize = 480;
 pub const SELECTORS: [usize; 2] = [0, 1];
 pub fn is_selection(i: usize) -> bool {
     i < 2
 }
+/// CC1 and CC11 retain their Forge 1.0 host assignments when Live is off.
+pub fn mapping(p: &Patch, ch: u8, cc: u8) -> Option<usize> {
+    if ch >= 16 {
+        return None;
+    }
+    if p.ix(MIDI) == 0 {
+        return match cc {
+            1 => Some(98),
+            11 => Some(91),
+            _ => None,
+        };
+    }
+    if p.ix(CHANNEL) != 0 && p.ix(CHANNEL) != ch as usize + 1 {
+        return None;
+    }
+    Some(match cc {
+        1 => 98,
+        7 => VOLUME,
+        11 => 91,
+        20 => 1,
+        21 => DROP,
+        22 => HOWL,
+        23 => BOOST,
+        24..=27 => SKIP + (cc - 24) as usize,
+        28 => 14,
+        29 => 8,
+        80..=83 => SWITCH + (cc - 80) as usize,
+        _ => return None,
+    })
+}
+pub fn foot_control(p: &mut Patch, ch: u8, cc: u8, value: u8) -> bool {
+    if p.ix(MIDI) == 0 || value > 127 {
+        return false;
+    }
+    let Some(id) = mapping(p, ch, cc) else {
+        return false;
+    };
+    let before = *p;
+    set_parameter(p, id, value as f32 / 127.) && *p != before
+}
 pub fn options(i: usize) -> &'static [&'static str] {
     match i {
         1 => &["A", "B", "C", "D"],
         13 => &["Live 2x", "Studio 4x", "Ultra 8x"],
-        14 | 39 | 83 | 92 | 96 => &["Off", "On"],
+        14 | 39 | 83 | 92 | 96 | NAM | SKIP..=135 | MIDI | BOOST | SWITCH..=143 => &["Off", "On"],
+        DROP => &[
+            "Original", "-1 st", "-2 st", "-3 st", "-4 st", "-5 st", "-6 st", "-7 st", "-8 st",
+            "-9 st", "-10 st", "-11 st", "-12 st",
+        ],
+        PICK => &[
+            "Original",
+            "Bright single",
+            "Glass neck",
+            "Vintage P90",
+            "Warm humbucker",
+            "Hot bridge",
+            "Active ceramic",
+        ],
+        OVERTONE => &[
+            "Fundamental",
+            "Octave",
+            "Fifth + octave",
+            "Two octaves",
+            "Fifth harmonic",
+        ],
+        DOUBLE => &["Classic", "Double track", "Wide split", "Quad track"],
+        IR_A | IR_B => &[
+            "Stock cab",
+            "Green 57 I",
+            "Green 57 II",
+            "Green 57 III",
+            "Green 606 I",
+            "Green 57 IV",
+            "Green 606 II",
+            "Custom IR",
+        ],
+        NAM_CAB => &["Auto", "Through cab", "Direct"],
+        CHANNEL => &[
+            "Omni", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+            "15", "16",
+        ],
         15 | 16 => &[
             "Ivory Twin",
             "Crystal State",
@@ -215,6 +291,12 @@ pub fn factory() -> &'static [Program] {
     })
 }
 pub fn set_parameter(p: &mut Patch, i: usize, x: f32) -> bool {
+    if (SWITCH..N).contains(&i) {
+        if x >= 0.5 && x <= 1. && p.0[MIDI] >= 0.5 {
+            return set_parameter(p, 1, (i - SWITCH) as f32 / 3.);
+        }
+        return (0.0..=1.0).contains(&x);
+    }
     if !p.set_normalized(i, x) {
         return false;
     }
@@ -248,6 +330,15 @@ pub fn set_parameter(p: &mut Patch, i: usize, x: f32) -> bool {
         }
         for (k, v) in [10, 13, 14, 90].into_iter().zip(globals) {
             next.0[k] = v
+        }
+        // Guitar, retuning and controller setup belong to the player.
+        for k in [DROP, PICK, PICK_POS, PICK_LOAD, MIDI, CHANNEL, VOLUME] {
+            if i == 1 || p.0[MIDI] >= 0.5 || k == DROP || k == CHANNEL || k == MIDI {
+                next.0[k] = p.0[k];
+            }
+        }
+        if i == 1 {
+            next.0[MATCH..SKIP].copy_from_slice(&p.0[MATCH..SKIP]);
         }
         *p = next;
     }
@@ -323,7 +414,7 @@ fn voice(g: usize, j: usize) -> Patch {
     let amp = [a, b, c][choice as usize];
     let heavy = (15..20).contains(&g);
     let lush = (20..23).contains(&g);
-    let mut p = Patch([0.5; N]);
+    let mut p = Patch::neutral();
     let mut put = |i, x| p.put(i, x as f32);
     let box_id = if j == 0 {
         cab
@@ -447,7 +538,7 @@ fn voice(g: usize, j: usize) -> Patch {
         12,
         0,
     ];
-    assert_eq!(vals.len(), N);
+    assert_eq!(vals.len(), LEGACY);
     for (i, x) in vals.into_iter().enumerate() {
         put(i, x)
     }
@@ -588,6 +679,78 @@ fn voice(g: usize, j: usize) -> Patch {
     };
     for &(id, value) in voicing {
         p.put(id, value);
+    }
+    // Sculpt the response of a new recall. A serialized 1.0 program keeps
+    // the old voice and neutral 1.1 settings until deliberately reselected.
+    let (palm, ring, touch, hold) = match g {
+        16 => (47., 16., 32., 19.),
+        17 => (72., 24., 47., 13.),
+        18 => (82., 14., 37., 25.),
+        19 => (19., 14., 12., 48.),
+        20 => (0., 27., 12., 56.),
+        21 => (0., 23., 22., 50.),
+        22 => (0., 32., 9., 72.),
+        _ => (0., 0., 0., 0.),
+    };
+    for (i, x) in [(PALM, palm), (CHIME, ring), (TOUCH, touch), (HOLD, hold)] {
+        p.put(i, x)
+    }
+    match g {
+        17 | 18 => {
+            p.put(
+                DOUBLE,
+                if g == 18 && matches!(j, 0 | 2 | 8 | 14) {
+                    3.
+                } else {
+                    1.
+                },
+            );
+            p.put(GAP, if g == 17 { 9.5 } else { 15. });
+            p.put(DRIFT, if g == 17 { 1.4 } else { 3.2 });
+            p.put(TIMING, if g == 17 { 8. } else { 20. });
+            p.put(
+                56,
+                if matches!(j, 0 | 5 | 8 | 10 | 13 | 16 | 18) {
+                    29.
+                } else {
+                    13.
+                },
+            );
+            if matches!(j, 1 | 7 | 11 | 17) {
+                p.put(IR_B, if g == 17 { 1. } else { 4. });
+            }
+        }
+        20..=22 => {
+            p.put(DOUBLE, if g == 20 { 3. } else { 1. });
+            p.put(GAP, if g == 20 { 26. } else { 19. });
+            p.put(DRIFT, if g == 20 { 9. } else { 4. });
+            p.put(
+                56,
+                if matches!(j, 0 | 2 | 3 | 9 | 12 | 16) {
+                    47.
+                } else {
+                    23.
+                },
+            );
+            if matches!(j, 0 | 2 | 5 | 9 | 14 | 16) {
+                p.put(IR_A, [3., 5., 2.][g - 20]);
+            }
+            if (g, j) == (20, 9) || (g, j) == (21, 19) {
+                p.put(HOWL, 24.);
+                p.put(BLOOM, 1200.);
+                p.put(OVERTONE, 2.);
+            }
+        }
+        2 | 7 | 10 | 13 if matches!(j, 2 | 6 | 8 | 13 | 18) => p.put(
+            IR_A,
+            match g {
+                2 => 6.,
+                7 => 4.,
+                10 => 5.,
+                _ => 1.,
+            },
+        ),
+        _ => {}
     }
     p
 }

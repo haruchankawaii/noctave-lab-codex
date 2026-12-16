@@ -273,7 +273,11 @@ pub enum EffectSettings {
         input_trim_db: f32,
         mix: f32,
     },
-    Forge { patch: Box<noctave_forge::Patch> },
+    Forge {
+        patch: Box<noctave_forge::Patch>,
+        #[serde(default, skip_serializing_if = "noctave_forge::Assets::empty")]
+        files: Box<noctave_forge::Assets>,
+    },
     GuitarAmpCab {
         #[serde(default)]
         cabinet: CabType,
@@ -505,7 +509,7 @@ impl EffectSettings {
                 input_trim_db: -6.0,
                 mix: 1.0,
             },
-            EffectKind::Forge => Self::Forge { patch: Box::new(noctave_forge::Patch::defaults()) },
+            EffectKind::Forge => Self::Forge { patch: Box::new(noctave_forge::Patch::defaults()), files: Box::default() },
             EffectKind::GuitarAmpCab => Self::GuitarAmpCab {
                 cabinet: CabType::Combo1x12,
                 gain_db: 11.0,
@@ -692,7 +696,7 @@ impl EffectSettings {
                     && range(*input_trim_db, -18.0, 6.0)
                     && range(*mix, 0.0, 1.0)
             }
-            Self::Forge { patch } => patch.check(),
+            Self::Forge { patch, files } => patch.check() && files.check().is_ok(),
             Self::GuitarAmpCab {
                 gain_db,
                 bass_db,

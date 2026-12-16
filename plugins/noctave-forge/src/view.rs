@@ -38,7 +38,12 @@ struct Canvas {
     mods: e::Modifiers,
 }
 impl Canvas {
-    fn draw(&mut self, p: &mut crate::Patch) {
+    fn draw(
+        &mut self,
+        p: &mut crate::Patch,
+        files: &mut crate::Assets,
+        mon: Option<std::sync::Arc<crate::Monitor>>,
+    ) {
         let rect = e::Rect::from_min_size(Pos2::ZERO, e::vec2(WIDTH as f32, HEIGHT as f32));
         let out = self.ctx.run(
             e::RawInput {
@@ -51,7 +56,7 @@ impl Canvas {
                 e::CentralPanel::default()
                     .frame(e::Frame::NONE)
                     .show(ctx, |ui| {
-                        crate::editor(ui, p);
+                        crate::editor::draw(ui, p, files, mon.clone(), true);
                     });
             },
         );
@@ -142,6 +147,8 @@ struct Window {
     canvas: RefCell<Canvas>,
     last: Cell<Option<crate::Patch>>,
     dirty: Cell<u8>,
+    poll: Cell<u32>,
+    last_chunk: Cell<u64>,
 }
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
@@ -155,6 +162,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     };
     if msg == WM_NCDESTROY {
         KillTimer(hwnd, 1);
+        view.model.stop_audition();
         view.hwnd.set(ptr::null_mut());
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -163,6 +171,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         return 1;
     }
     if msg == WM_TIMER {
+        let tick = view.poll.get().wrapping_add(1);
+        view.poll.set(tick);
+        if tick.is_multiple_of(3)
+            && (tick.is_multiple_of(15)
+                || view.model.monitor().is_some_and(|m| {
+                    let position = m.chunks();
+                    let active = position != view.last_chunk.get();
+                    view.last_chunk.set(position);
+                    active || m.audition.load(std::sync::atomic::Ordering::Relaxed) != 0
+                }))
+        {
+            view.dirty.set(view.dirty.get().max(1));
+        }
         if view.dirty.get() > 0 || view.last.get() != Some(view.model.patch.get()) {
             InvalidateRect(hwnd, ptr::null(), 0);
         }
@@ -175,10 +196,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         let mut paint = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut paint);
         let mut patch = view.model.patch.get();
+        let mut files = view.model.files.borrow().clone();
         let before = patch;
         if let Ok(mut canvas) = view.canvas.try_borrow_mut() {
             if view.last.get() != Some(patch) || view.dirty.get() > 0 {
-                canvas.draw(&mut patch);
+                canvas.draw(&mut patch, &mut files, view.model.monitor());
             }
             let mut info = BITMAPINFO::default();
             info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -204,6 +226,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         EndPaint(hwnd, &paint);
         view.last.set(Some(patch));
         view.dirty.set(view.dirty.get().saturating_sub(1));
+        if !view.model.commit_files(files) {
+            view.dirty.set(1);
+            return 0;
+        }
         if patch != before {
             for i in 0..crate::N {
                 if view.model.patch.get().0[i] != patch.0[i] {
@@ -211,6 +237,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
             }
         }
+        view.model.service_audition();
         return 0;
     }
     let pos = e::pos2(lp as i16 as f32, (lp >> 16) as i16 as f32);
@@ -278,39 +305,157 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 #[test]
 fn screenshot() {
+    use crate::*;
     let mut c = Canvas::default();
-    let mut p = crate::factory()[400].patch;
-    for _ in 0..3 {
-        c.draw(&mut p)
+    let mut p = factory()[400].patch;
+    let mut files = Assets::default();
+    let mon = std::sync::Arc::new(Monitor::default());
+    macro_rules! draw {
+        () => {
+            c.draw(&mut p, &mut files, Some(mon.clone()))
+        };
     }
-    let image = image::RgbImage::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
-        let v = c.pixels[(y * WIDTH as u32 + x) as usize];
-        image::Rgb([(v >> 16) as u8, (v >> 8) as u8, v as u8])
-    });
-    assert!(c.pixels.iter().any(|x| *x > 0x808080));
-    if let Some(file) = std::env::var_os("FORGE_CAPTURE") {
-        image.save(&file).unwrap();
-        for (j, x) in [363., 428., 488., 556.].into_iter().enumerate() {
-            let pos = e::pos2(x, 24.);
-            c.events.push(Event::PointerMoved(pos));
-            for pressed in [true, false] {
-                c.events.push(Event::PointerButton {
-                    pos,
-                    button: e::PointerButton::Primary,
-                    pressed,
-                    modifiers: Default::default(),
+    macro_rules! snap {
+        ($name:expr) => {{
+            if let Some(file) = std::env::var_os("FORGE_CAPTURE") {
+                let mut engine = Engine::new(48000.);
+                engine.monitor(mon.clone());
+                engine.set_assets(&files).unwrap();
+                engine.set_patch(p);
+                engine.reset();
+                engine.process(&mut dry_take(0, 48000)[..24000]);
+                c.events.push(Event::PointerMoved(e::pos2(210., 614.)));
+                draw!();
+                draw!();
+                let im = image::RgbImage::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
+                    let v = c.pixels[(y * WIDTH as u32 + x) as usize];
+                    image::Rgb([(v >> 16) as u8, (v >> 8) as u8, v as u8])
                 });
-                c.draw(&mut p)
+                im.save(std::path::Path::new(&file).with_file_name(format!("{}.png", $name)))
+                    .unwrap();
             }
-            c.draw(&mut p);
-            let im = image::RgbImage::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
-                let v = c.pixels[(y * WIDTH as u32 + x) as usize];
-                image::Rgb([(v >> 16) as u8, (v >> 8) as u8, v as u8])
-            });
-            im.save(std::path::Path::new(&file).with_file_name(format!("forge-tab-{j}.png")))
-                .unwrap();
-        }
+        }};
     }
+    macro_rules! gesture {
+        ($x:expr,$y:expr,$a:expr,$b:expr) => {{
+            let start = e::pos2($x, $y);
+            let end = e::pos2($a, $b);
+            c.events.push(Event::PointerMoved(start));
+            draw!();
+            c.events.push(Event::PointerButton {
+                pos: start,
+                button: e::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            });
+            draw!();
+            if start != end {
+                c.events
+                    .push(Event::PointerMoved(start + (end - start) * 0.22));
+                draw!();
+                c.events.push(Event::PointerMoved(end));
+                draw!();
+            }
+            c.events.push(Event::PointerButton {
+                pos: end,
+                button: e::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            });
+            draw!();
+            draw!();
+        }};
+    }
+    macro_rules! click {
+        ($x:expr,$y:expr) => {
+            gesture!($x, $y, $x, $y)
+        };
+    }
+    for _ in 0..3 {
+        draw!()
+    }
+    assert!(c.pixels.iter().any(|x| *x > 0x808080));
+    snap!("quick");
+    click!(337., 24.);
+    snap!("forge-tab-0");
+    let old = p;
+    click!(327., 369.);
+    assert_ne!(p.ix(SKIP), old.ix(SKIP), "stomp");
+    gesture!(326., 180., 514., 180.);
+    assert_eq!(p.ix(58), old.ix(57), "dragged pedal");
+    assert_eq!(p.0[62], old.0[61], "dragged value");
+    assert_ne!(p.ix(SKIP + 1), old.ix(SKIP), "dragged bypass");
+    click!(813., 22.);
+    click!(813., 22.);
+    assert_eq!(p, old, "undo stomp and swap");
+    click!(415., 24.);
+    snap!("forge-tab-1");
+    click!(492., 24.);
+    snap!("forge-tab-2");
+    gesture!(350., 265., 410., 305.);
+    assert!(p.0[24] > 0.72 && p.0[26] > 0.8, "moved mic");
+    click!(813., 22.);
+    click!(570., 24.);
+    snap!("forge-tab-3");
+    click!(280., 175.);
+    assert_eq!(p.ix(66), 0, "rack bypass");
+    click!(280., 175.);
+    assert_eq!(p.ix(66), old.ix(66), "rack restore");
+    click!(646., 24.);
+    snap!("forge-tab-4");
+    click!(722., 24.);
+    snap!("forge-tab-5");
+    click!(438., 124.);
+    assert_eq!(p.ix(MIDI), 1);
+    click!(438., 124.);
+    assert_eq!(p.ix(MIDI), 0);
+    click!(415., 24.);
+    p.put(15, 0.);
+    snap!("amp-clean");
+    p.put(15, 8.);
+    snap!("amp-british");
+    p.put(15, 14.);
+    snap!("amp-modern");
+    p = old;
+    click!(932., 124.);
+    click!(374., 478.);
+    assert_eq!(p.ix(NAM), 1, "enable capture");
+    assert_eq!(files.capture, Capture::Clean);
+    snap!("amp-neural");
+    click!(425., 478.);
+    assert_eq!(files.capture, Capture::Driven);
+    click!(290., 125.);
+    snap!("amp-b");
+    let backup = p.0[85];
+    gesture!(378., 339., 378., 357.);
+    assert_ne!(p.0[85], backup, "switched from Neural A to amp B");
+    click!(337., 24.);
+    click!(385., 124.);
+    snap!("rig-guitar");
+    click!(490., 124.);
+    p.put(10, -16.);
+    click!(409., 246.);
+    snap!("rig-input");
+    click!(605., 246.);
+    assert!(p.v(10) > -15., "DI input calibrated");
+    click!(813., 22.);
+    assert!((p.v(10) + 16.).abs() < 0.001);
+    click!(570., 24.);
+    click!(390., 124.);
+    snap!("studio-enhance");
+    click!(504., 124.);
+    p.put(DOUBLE, 0.);
+    snap!("studio-classic");
+    draw!();
+    click!(685., 235.);
+    assert_eq!(p.ix(DOUBLE), 1);
+    p.put(DOUBLE, 3.);
+    p.put(56, 68.);
+    snap!("studio-double");
+    click!(147., 594.);
+    assert_eq!(mon.audition.load(std::sync::atomic::Ordering::Relaxed), 257);
+    click!(147., 594.);
+    assert_eq!(mon.audition.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
 const WINDOW_CLASS: &str = "NoctaveForgeEditor";
@@ -409,6 +554,8 @@ impl IPlugViewTrait for View {
             canvas: RefCell::new(Canvas::default()),
             last: Cell::new(None),
             dirty: Cell::new(3),
+            poll: Cell::new(0),
+            last_chunk: Cell::new(0),
         });
         let hwnd = CreateWindowExW(
             WS_EX_CONTROLPARENT,

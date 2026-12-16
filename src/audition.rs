@@ -7,6 +7,7 @@ use crate::{
 };
 #[derive(Clone, Debug, serde::Deserialize, PartialEq)]
 pub enum Sound {
+    Forge { take: usize, patch: Box<noctave_forge::Patch>, files: Box<noctave_forge::Assets> },
     Native(NativeInstrument),
     Program { class_id: String, index: usize },
 }
@@ -41,6 +42,10 @@ pub fn render(
     let mut external = None;
     let mut note = 60;
     match sound {
+        Sound::Forge { take, patch, files } => {
+            let frames = noctave_forge::render_take(take, rate, *patch, &files)?;
+            return SampleAudition::single(frames, rate);
+        }
         Sound::Native(NativeInstrument::Synth(settings)) => {
             synth = Some(NativeSynth::new(&settings, rate))
         }

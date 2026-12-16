@@ -90,7 +90,14 @@ try {
         $expectedId = ($expected.Classes | Where-Object Category -eq 'Audio Module Class').CID
         if ($expectedId -ne $actualId) { throw "Unexpected VST3 class for $name" }
         Copy-ReleaseFile (Join-Path $source "x86_64-win/$name.vst3") "$target/x86_64-win/$name.vst3"
-        if ($slug -eq 'forge') { Copy-ReleaseFile 'plugins/noctave-forge/IR-SOURCES.md' "$target/Resources/IR-SOURCES.md" }
+        if ($slug -eq 'forge') {
+            foreach ($name in 'IR-SOURCES.md','README.md') {
+                Copy-ReleaseFile "plugins/noctave-forge/$name" "$target/Resources/$name"
+            }
+            foreach ($notice in 'RiffSmith-LICENSE.txt','nam-rs-LICENSE.txt','nam-rs-NOTICE.txt') {
+                Copy-ReleaseFile "plugins/noctave-forge/library/$notice" "$target/Resources/$notice"
+            }
+        }
         if ($bank) {
             Copy-ReleaseFile (Join-Path $resource $bank) "$target/Resources/$bank"
         }

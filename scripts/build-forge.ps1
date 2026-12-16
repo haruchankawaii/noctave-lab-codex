@@ -13,6 +13,9 @@ try {
     foreach ($name in 'moduleinfo.json','IR-SOURCES.md','README.md') {
         Copy-Item -LiteralPath "$src/$name" -Destination $resources -Force
     }
+    foreach ($notice in 'RiffSmith-LICENSE.txt','nam-rs-LICENSE.txt','nam-rs-NOTICE.txt') {
+        Copy-Item -LiteralPath "$src/library/$notice" -Destination $resources -Force
+    }
     $dll = 'target/forge/release/noctave_forge.dll'
     $plugin = Join-Path $bin 'Noctave Forge.vst3'
     Copy-Item -LiteralPath $dll -Destination $plugin -Force

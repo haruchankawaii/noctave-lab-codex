@@ -26,8 +26,9 @@ fn main() {
         engine.reset();
         let mut sum = 0.;
         let mut peak = 0f32;
-        for &sample in &dry {
-            let y = engine.tick([sample; 2]);
+        let mut stereo: Vec<_> = dry.iter().map(|&s| [s; 2]).collect();
+        engine.process(&mut stereo);
+        for y in stereo {
             for x in y {
                 assert!(x.is_finite() && x.abs() <= 1.);
                 peak = peak.max(x.abs());

@@ -1,6 +1,6 @@
 [package]
 name = "noctave-forge"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 description = "Noctave Lab guitar amplifier and pedalboard"
 
@@ -16,9 +16,13 @@ image = {version="0.25",default-features=false,features=["png"]}
 serde = {version="1",features=["derive"]}
 serde_json = "1"
 hound = "3.5"
+nam-rs = {version = "=0.5.1", features = ["fma"]}
+rustfft = "6.4"
+base64 = "0.22"
 vst3 = "0.3.0"
 
 [target.'cfg(windows)'.dependencies]
+rfd = {version = "0.15", default-features = false}
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
