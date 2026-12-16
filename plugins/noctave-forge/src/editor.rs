@@ -2,6 +2,7 @@ use crate::*;
 use std::sync::{Arc, atomic::Ordering};
 mod hardware;
 mod panels;
+mod rigs;
 mod tools;
 use egui::{Color32 as C, *};
 use hardware::*;
@@ -23,6 +24,7 @@ struct Library {
 }
 #[derive(Default, Clone)]
 struct State {
+    shelf: rigs::Shelf,
     page: usize,
     search: String,
     filter: usize,
@@ -96,6 +98,7 @@ fn row(ui: &mut Ui, name: &str, on: bool) -> Response {
     )
 }
 fn select(s: &mut State, p: &mut Patch, files: &mut Assets, j: usize) {
+    s.shelf.open = false;
     if s.filter == 3 {
         let k = j * 4 + p.ix(1);
         let Some(preset) = s.library.saved.get(&k) else {
@@ -261,10 +264,11 @@ fn header(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State, history
             .interact(r, ui.id().with(("tab", i)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         if response.clicked() {
+            s.shelf.open = false;
             s.page = i;
             s.message.clear()
         }
-        if s.page == i {
+        if s.page == i && !s.shelf.open {
             g.rect_filled(rect(ui, x + 6., 46., 61., 3.), 1., ACC);
         }
         center(
@@ -318,9 +322,7 @@ fn header(ui: &mut Ui, p: &mut Patch, files: &mut Assets, s: &mut State, history
     if button(ui, 262., 66., 25., 28., ">", false).clicked() {
         select(s, p, files, (i + 1) % COUNT)
     }
-    let now = &factory()[p.ix(0)];
-    left(ui, 300., 68., &now.genre.to_uppercase(), 10.5, MUTED);
-    left(ui, 300., 89., now.name, 20.5, TEXT);
+    rigs::title(ui, s, p, files);
     left(ui, 701., 80., "SCENE", 10.5, MUTED);
     for i in 0..4 {
         if button(
@@ -527,21 +529,25 @@ pub(crate) fn draw(
         audition(ui, &mut s);
         let mut area = child(ui, 233., 112., 750., 438.);
         service(&mut s, p);
-        match s.page {
-            0 => quick(&mut area, p, files, &mut s),
-            1 => rig(&mut area, p, &mut s),
-            2 => amp(&mut area, p, files, &mut s),
-            3 => cab(&mut area, p, files, &mut s),
-            4 => studio(&mut area, p, &mut s),
-            5 => matching(&mut area, p, files, &mut s),
-            _ => live(&mut area, p, files, &mut s),
+        if s.shelf.open {
+            rigs::draw_rigs(&mut area, p, files, &mut s)
+        } else {
+            match s.page {
+                0 => quick(&mut area, p, files, &mut s),
+                1 => rig(&mut area, p, &mut s),
+                2 => amp(&mut area, p, files, &mut s),
+                3 => cab(&mut area, p, files, &mut s),
+                4 => studio(&mut area, p, &mut s),
+                5 => matching(&mut area, p, files, &mut s),
+                _ => live(&mut area, p, files, &mut s),
+            }
         }
         footer(ui, p, &mut s);
         if !s.message.is_empty() && s.now < s.notice_until {
             let text = s.message.chars().take(85).collect::<String>();
             // Notices replace the preset title temporarily. Never obscure
             // knobs, readouts or footswitches in the bottom rack.
-            let r = rect(ui, 294., 59., 399., 46.);
+            let r = rect(ui, 294., 56., 250., 49.);
             let g = ui
                 .ctx()
                 .layer_painter(LayerId::new(Order::Tooltip, ui.id().with("notice")));

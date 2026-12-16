@@ -9,6 +9,8 @@ pub(super) fn pick_file(ext: &str) -> Option<PathBuf> {
             .add_filter(
                 if ext == "wav" {
                     "Wave audio"
+                } else if ext == "nforge" {
+                    "Noctave Forge rig"
                 } else {
                     "Neural Amp Modeler"
                 },

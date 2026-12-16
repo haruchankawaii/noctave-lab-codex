@@ -452,6 +452,16 @@ fn screenshot() {
     p.put(DOUBLE, 3.);
     p.put(56, 68.);
     snap!("studio-double");
+    click!(586., 81.);
+    snap!("my-rigs");
+    click!(586., 81.);
+    let original = (p, files.clone());
+    click!(659., 78.);
+    p.put(2, 23.);
+    click!(661., 79.);
+    assert_eq!((p, files.clone()), original);
+    click!(661., 79.);
+    assert!((p.v(2) - 23.).abs() < 0.01);
     click!(147., 594.);
     assert_eq!(mon.audition.load(std::sync::atomic::Ordering::Relaxed), 257);
     click!(147., 594.);
