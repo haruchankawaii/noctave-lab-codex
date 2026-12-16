@@ -2114,6 +2114,7 @@ struct FrozenInstrument {
 }
 
 struct RenderTrack {
+    spectrum: Option<std::sync::Arc<crate::spectrum::Tap>>,
     track: Track,
     plugin: Option<PluginInstrument>,
     instrument_startup: Option<instrument_startup::PendingInstrument>,
@@ -2686,6 +2687,7 @@ impl Renderer {
         let audible = self.audible_source_nodes();
         let mut prepared = 0;
         for (index,track) in self.tracks.iter_mut().enumerate() {
+            track.spectrum = None;
             track.effects.prepare_offline_render()
                 .map_err(|error| format!("Track '{}': {error}", track.track.name))?;
             if let Some(mixer) = &mut track.drum_audio {
@@ -3048,6 +3050,7 @@ impl Renderer {
                 previous.unwrap()
             } else {
                 RenderTrack {
+                    spectrum: Some(crate::spectrum::tap(track.id,true)),
                     track: track.clone(),
                     plugin: None,
                     instrument_startup: None,
@@ -4483,6 +4486,7 @@ impl Renderer {
                     if contribution[1].is_finite() {
                         block_peak[1] = block_peak[1].max(contribution[1].abs());
                     }
+                    processed[i] = contribution;
                     output[i][0] += contribution[0];
                     output[i][1] += contribution[1];
                     if let Some(capture) = &mut self.mix_capture
@@ -4498,6 +4502,7 @@ impl Renderer {
                     }
                 }
             }
+            if audible && let Some(tap) = &track.spectrum { tap.send(&processed[..frames], self.rate); }
             track.meter_peak = smooth_meter_peak(track.meter_peak, block_peak, frames, self.rate);
         }
         let mut master_silent = [false; BLOCK];
@@ -4603,6 +4608,7 @@ impl Renderer {
                 match node {
                     MixerNode::Track(_) => {
                         if let Some(track) = self.tracks.get_mut(node_idx) {
+                            if let Some(tap) = &track.spectrum { tap.send(&routing.output(node_idx)[..frames], self.rate); }
                             track.meter_peak = smooth_meter_peak(
                                 track.meter_peak,
                                 block_peak,

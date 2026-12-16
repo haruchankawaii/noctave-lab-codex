@@ -16,6 +16,7 @@ pub mod clip_audio;
 pub mod drums;
 pub mod dsp;
 mod mix_dynamics;
+mod spectrum;
 pub mod effects;
 pub mod export;
 pub mod export_worker;

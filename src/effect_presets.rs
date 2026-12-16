@@ -757,6 +757,7 @@ pub(super) fn factory(kind: EffectKind) -> Vec<EffectPreset> {
                 },
             ),
         ],
+        EffectKind::Spectrum => vec![preset("Flat analyzer", "Mixing", "Measure without modifying audio. Auto Correct writes editable EQ bands.", S::new(kind))],
         EffectKind::DynamicEq => [
             ("Vocal de-ess",6800.,1.7,-32.,-6.,0.6,75.),
             ("Cymbal splash",9400.,1.2,-27.,-4.,1.5,120.),

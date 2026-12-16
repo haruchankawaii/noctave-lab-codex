@@ -1,5 +1,24 @@
 # Browser dan rantai efek audio
 
+## Mengatasi frekuensi yang bertabrakan
+
+1. Pilih track yang ingin diberi ruang, misalnya piano yang menutupi vokal. Tambahkan **Effects → Spectrum Balance** pada piano. Saat pertama dipasang, insert ini meneruskan audio tanpa mengubah sampel.
+2. Putar bagian saat piano dan vokal berbunyi bersama. Buka **Open analyzer** untuk tampilan besar. Pilih **Compare → vokal** atau **Other tracks** untuk membandingkan dengan gabungan energi track lain. Jangan solo piano.
+3. Atur **Strength**. Matikan **Allow gentle boost** jika hanya ingin memotong frekuensi. Klik **Auto Correct** dan biarkan bagian tersebut diputar selama pengukuran. Gunakan bagian yang mewakili lagu.
+4. Hasil muncul sebagai band EQ di insert itu saja. Klik band untuk mengubah frekuensi tengah, gain, Q, atau menonaktifkannya. Bandingkan dengan bypass. **Ctrl+Z** memulihkan setelan sebelumnya. **Reset curve** mengembalikan kurva datar.
+
+Auto Correct mengukur sinyal track yang aktif setelah efek, pan, dan fader. Pengukuran memerlukan sekitar dua detik audio yang berbunyi bersamaan dan dibatalkan setelah sepuluh detik jika data kurang. Kurva baru menggantikan kurva Spectrum Balance pada track terpilih. Track pembanding, instrumen, nada MIDI, dan insert EQ lain tetap utuh. Pada bus dan master, gunakan alat pemantauan dan referensi.
+
+Analisis memakai FFT stereo 8.192 sampel dengan jendela Hann dan 30 pita sepertiga oktaf. Kekuatan relatif pada pita yang sama menjadi petunjuk potensi masking. Koreksi penuh dibatasi hingga tiga potongan sebesar maksimal 3,5 dB per band dan satu penguatan maksimal 1,2 dB pada area yang lebih bebas jika tersedia ruang level. Tanpa overlap yang cukup kuat, kurva lama dipertahankan. Ini pengaturan statis berdasarkan bagian yang diukur. Tumpang tindih bisa menjadi bagian penting dari aransemen, jadi dengarkan juga bagian lain.
+
+**Freeze** menahan grafik. **Clear peak** menghapus jejak puncak. **Capture reference** mengambil spektrum saat ini sebagai pembanding selama sesi panel. Dua angka relatif menandai perbedaan terbesar pada pita yang sama-sama memiliki sinyal setelah level disetarakan. Korelasi L/R yang mendekati −1 menunjukkan kemungkinan sinyal saling menghilangkan saat dijumlahkan ke mono.
+
+## Dinamika
+
+- **Dynamic EQ** mengubah gain satu pita ketika level detektor melewati threshold. Gunakan preset Vocal de-ess untuk sibilans atau Kick bloom untuk resonansi bass. Gunakan **Solo band** untuk mendengar pita terpilih dan matikan kembali sebelum ekspor. Pasang beberapa instance untuk bekerja pada beberapa area secara independen.
+- **Bus Compressor** menyediakan detektor RMS atau Peak, filter Key HP pada detektor, makeup, dan campuran paralel. Mulai dengan Gentle glue untuk bus atau Drum parallel untuk mempertahankan transien.
+- Kedua efek mendukung sidechain dari track atau bus lain. Misalnya, gunakan vokal sebagai sidechain Dynamic EQ piano untuk meredam area vokal hanya saat vokal masuk.
+
 Browser sidebar mengelompokkan instrumen VST3 menurut vendor, efek audio native
 menurut kategori, EQ/mastering, serta file audio proyek menurut track. Folder
 dapat dibuka/ditutup dan pencarian membantu menemukan item tanpa menggulir semua

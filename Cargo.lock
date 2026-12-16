@@ -2015,6 +2015,7 @@ dependencies = [
  "noctave-forge",
  "rfd",
  "rtrb",
+ "rustfft",
  "serde",
  "serde_json",
  "sha2",

@@ -3553,6 +3553,7 @@ fn show_effect_tab(
         .collect();
     let total_fx = effects_snapshot.len();
     let mut updated_effects: Vec<AudioEffect> = Vec::new();
+    let mut mix_checkpoint = false;
     let mut remove_ids: Vec<Uuid> = Vec::new();
     let project_id = ui_state.project.id;
     let mut effect_move = None;
@@ -3849,7 +3850,9 @@ fn show_effect_tab(
                                         }
                                     }
                                     other => {
-                                        eff_changed |= show_native_effect_editor(ui, eff_id, other, actions);
+                                        let mix_tool = matches!(other, EffectSettings::Spectrum { .. } | EffectSettings::BusCompressor { .. } | EffectSettings::DynamicEq { .. });
+                                        eff_changed |= show_native_effect_editor(ui, eff_id, other, actions, node, &sc_track_choices, effect.enabled);
+                                        mix_checkpoint |= eff_changed && mix_tool;
                                     }
                                 }
 
@@ -4102,6 +4105,7 @@ fn show_effect_tab(
     }
 
     if !updated_effects.is_empty() {
+        if mix_checkpoint { ui_state.checkpoint(); }
         if let Some(list) = node_effects_mut(ui_state, node) {
             for updated in updated_effects {
                 if let Some(slot) = list.iter_mut().find(|e| e.id == updated.id) {
@@ -4248,11 +4252,17 @@ fn show_native_effect_editor(
     eff_id: Uuid,
     settings: &mut EffectSettings,
     actions: &mut Vec<UiAction>,
+    node: MixerNode,
+    tracks: &[(Uuid,String)],
+    enabled: bool,
 ) -> bool {
     let mut changed = false;
     let inner_w = ui.available_width().clamp(250.0, 280.0);
 
     match settings {
+        EffectSettings::Spectrum { bands } => {
+            changed |= super::spectrum_panel::show(ui,eff_id,node,tracks,bands,enabled);
+        }
         EffectSettings::DynamicEq { .. } | EffectSettings::BusCompressor { .. } => {
             changed |= super::mix_controls::dynamics(ui, eff_id, settings);
         }

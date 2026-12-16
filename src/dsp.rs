@@ -138,6 +138,7 @@ impl EffectChain {
                     instance.processor.process(frames);
                 }
             }
+            if let Some(meter)=&instance.analyzer { meter.send(frames,self.rate); }
         }
     }
 
@@ -189,6 +190,7 @@ struct EffectInstance {
     settings: EffectSettings,
     processor: Processor,
     automated_value: Option<f32>,
+    analyzer: Option<std::sync::Arc<crate::spectrum::Tap>>,
 }
 
 impl EffectInstance {
@@ -206,6 +208,7 @@ impl EffectInstance {
             settings: effect.settings.clone(),
             processor,
             automated_value: None,
+            analyzer: matches!(effect.settings, EffectSettings::Spectrum{..}).then(||crate::spectrum::tap(effect.id,false)),
         }
     }
 }
@@ -293,7 +296,7 @@ impl Processor {
                 Self::GuitarAmpCab(Box::new(GuitarAmpCab::new(rate)))
             }
             EffectSettings::DynamicEq { .. } | EffectSettings::BusCompressor { .. } => Self::Dynamics(Box::default()),
-            EffectSettings::Eq { .. } => Self::Eq(Box::new(Equalizer::new())),
+            EffectSettings::Eq { .. } | EffectSettings::Spectrum { .. } => Self::Eq(Box::new(Equalizer::new())),
             EffectSettings::Reverb { .. } => Self::Reverb(Box::new(Reverb::new(rate))),
             EffectSettings::Delay { .. } => Self::Delay(Delay::new(rate)),
             EffectSettings::Chorus { .. } => Self::Chorus(Chorus::new(rate)),
@@ -340,7 +343,7 @@ impl Processor {
                 processor.update(settings, rate)
             }
             (Self::Dynamics(d), settings) => d.update(settings, rate),
-            (Self::Eq(eq), EffectSettings::Eq { bands }) => eq.update(bands, rate),
+            (Self::Eq(eq), EffectSettings::Eq { bands } | EffectSettings::Spectrum { bands }) => eq.update(bands, rate),
             (
                 Self::Reverb(reverb),
                 EffectSettings::Reverb {
