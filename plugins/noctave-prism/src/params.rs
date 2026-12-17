@@ -13,6 +13,62 @@ pub(crate) struct Param {
     initial: f32,
 }
 
+pub(crate) const SPECTRA: &[&str] = &[
+    "Volt Saw",
+    "Reese",
+    "Throat",
+    "Chrome",
+    "Prism Bell",
+    "Silk",
+    "Refract",
+    "Cathedral",
+    "Bamboo",
+    "Acid Pulse",
+    "Overtone",
+    "Plasma",
+];
+pub(crate) const PATTERNS: &[&str] = &[
+    "Off",
+    "Trance",
+    "Broken",
+    "Up fifths",
+    "Cascade",
+    "Octaves",
+    "Triplet",
+    "Orbit",
+    "Stutter",
+    "Pedal",
+    "Echoes",
+    "Lift",
+    "Fall",
+];
+const EXT_SOURCES: &[&str] = &[
+    "Off",
+    "Mod Env",
+    "LFO 1",
+    "LFO 2",
+    "Velocity",
+    "Mod Wheel",
+    "Macro 1",
+    "Macro 2",
+    "Macro 3",
+    "Macro 4",
+    "Steps",
+    "Key",
+];
+const EXT_TARGETS: &[&str] = &[
+    "Cutoff",
+    "OSC A Morph",
+    "OSC B Morph",
+    "Warp",
+    "Pitch",
+    "Pan",
+    "Level",
+    "OSC C Morph",
+    "OSC C Level",
+    "OSC C Pitch",
+    "Resonance",
+];
 const WAVE_NAMES: &[&str] = &[
     "Core", "Hollow", "Vowel", "Alloy", "Air", "Stack", "Reed", "Shards",
 ];
@@ -139,16 +195,59 @@ parameters! {
     BassMono => ("Bass Mono", "Hz", Linear(0.0, 360.0), 0.0),
     ReverbDamping => ("Reverb Damping", "%", Linear(0.0, 100.0), 0.0),
     ReverbDiffusion => ("Reverb Diffusion", "%", Linear(0.0, 100.0), 0.0),
+    // Prism 2 parameters are append-only. Existing lists retain their old normalization.
+    TableC => ("C Wavetable", "", List(SPECTRA), 0.0),
+    MorphC => ("C Position", "%", Linear(0.0,100.0), 36.0),
+    LevelC => ("C Level", "%", Linear(0.0,100.0), 0.0),
+    SemiC => ("C Semitones", "st", Steps(-36,36), 0.0),
+    FineC => ("C Fine", "ct", Linear(-50.0,50.0), 0.0),
+    SplitC => ("C Stereo Detune", "ct", Linear(0.0,32.0), 5.0),
+    ContourC => ("C Contour", "%", Linear(-100.0,100.0), 0.0),
+    TimeC => ("C Contour Time", "ms", Log(5.0,6000.0), 240.0),
+    Punch => ("Attack Pitch", "st", Linear(-12.0,24.0), 0.0),
+    PunchTime => ("Pitch Return", "ms", Log(2.0,360.0), 25.0),
+    Pattern => ("Step Pattern", "", List(PATTERNS), 0.0),
+    Division => ("Step Rate", "", List(&["1/32","1/16 T","1/16","1/8 T","1/8","1/8 D","1/4","1/2"]), 2.0),
+    Gate => ("Step Length", "%", Linear(10.0,100.0), 67.0),
+    Depth => ("Step Depth", "%", Linear(0.0,100.0), 100.0),
+    Swing => ("Step Swing", "%", Linear(0.0,45.0), 0.0),
+    Color => ("Harmonic Drive", "%", Linear(0.0,100.0), 0.0),
+    Glue => ("Multiband Mix", "%", Linear(0.0,100.0), 0.0),
+    Air => ("High Shelf", "dB", Linear(-9.0,9.0), 0.0),
+    Macro3 => ("Macro 3", "%", Linear(0.0,100.0), 0.0),
+    Macro4 => ("Macro 4", "%", Linear(0.0,100.0), 0.0),
+    Src5 => ("Route 5 Source", "", List(EXT_SOURCES), 0.0),
+    Dst5 => ("Route 5 Target", "", List(EXT_TARGETS), 0.0),
+    Mod5 => ("Route 5 Depth", "%", Linear(-100.0,100.0), 0.0),
+    Src6 => ("Route 6 Source", "", List(EXT_SOURCES), 0.0),
+    Dst6 => ("Route 6 Target", "", List(EXT_TARGETS), 0.0),
+    Mod6 => ("Route 6 Depth", "%", Linear(-100.0,100.0), 0.0),
+    Src7 => ("Route 7 Source", "", List(EXT_SOURCES), 0.0),
+    Dst7 => ("Route 7 Target", "", List(EXT_TARGETS), 0.0),
+    Mod7 => ("Route 7 Depth", "%", Linear(-100.0,100.0), 0.0),
+    Src8 => ("Route 8 Source", "", List(EXT_SOURCES), 0.0),
+    Dst8 => ("Route 8 Target", "", List(EXT_TARGETS), 0.0),
+    Mod8 => ("Route 8 Depth", "%", Linear(-100.0,100.0), 0.0),
+    Parallel => ("C Filter Bypass", "%", Linear(0.0,100.0), 0.0),
 }
 
-pub(crate) const ROUTES: [[P; 3]; 4] = [
+pub(crate) const ROUTES: [[P; 3]; 8] = [
     [P::Src1, P::Dst1, P::Mod1],
     [P::Src2, P::Dst2, P::Mod2],
     [P::Src3, P::Dst3, P::Mod3],
     [P::Src4, P::Dst4, P::Mod4],
+    [P::Src5, P::Dst5, P::Mod5],
+    [P::Src6, P::Dst6, P::Mod6],
+    [P::Src7, P::Dst7, P::Mod7],
+    [P::Src8, P::Dst8, P::Mod8],
 ];
 
 impl Param {
+    #[cfg(windows)]
+    pub fn initial(&self) -> f32 {
+        self.normalized(self.initial)
+    }
+
     pub fn steps(&self) -> i32 {
         match self.scale {
             Steps(lo, hi) => hi - lo,
@@ -216,7 +315,13 @@ impl Param {
                 .ok()?
                 * 1_000.0
         } else if self.unit == "ms" && text.strip_suffix("ms").is_none() && clean.ends_with('s') {
-            clean.trim_end_matches('s').trim_end().replace(',', ".").parse::<f32>().ok()? * 1_000.0
+            clean
+                .trim_end_matches('s')
+                .trim_end()
+                .replace(',', ".")
+                .parse::<f32>()
+                .ok()?
+                * 1_000.0
         } else {
             clean.replace(',', ".").parse::<f32>().ok()?
         };
@@ -225,17 +330,23 @@ impl Param {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Patch(pub [f32; PARAMS.len()]);
+pub(crate) struct Patch {
+    pub values: [f32; PARAMS.len()],
+    /// Preserve the delay tap initialization when opening and resaving a
+    /// session made before Prism 2. This is state metadata, not automation.
+    pub legacy_delay: bool,
+}
 
 impl Patch {
     pub fn defaults() -> Self {
-        Self(std::array::from_fn(|i| {
-            PARAMS[i].normalized(PARAMS[i].initial)
-        }))
+        Self {
+            values: std::array::from_fn(|i| PARAMS[i].normalized(PARAMS[i].initial)),
+            legacy_delay: false,
+        }
     }
 
     pub fn set(&mut self, param: P, value: f32) {
-        self.0[param as usize] = PARAMS[param as usize].normalized(value);
+        self.values[param as usize] = PARAMS[param as usize].normalized(value);
     }
 
     pub fn set_many(&mut self, changes: &[(P, f32)]) {
@@ -245,11 +356,11 @@ impl Patch {
     }
 
     pub fn get(self, param: P) -> f32 {
-        PARAMS[param as usize].plain(self.0[param as usize])
+        PARAMS[param as usize].plain(self.values[param as usize])
     }
 
     pub fn unit(self, param: P) -> f32 {
-        self.0[param as usize]
+        self.values[param as usize]
     }
 
     pub fn set_normalized(&mut self, id: usize, value: f32) -> bool {
@@ -260,7 +371,7 @@ impl Patch {
             return false;
         }
         let normalized = value.clamp(0.0, 1.0);
-        self.0[id] = if info.steps() > 0 {
+        self.values[id] = if info.steps() > 0 {
             info.normalized(info.plain(normalized))
         } else {
             normalized

@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 use crate::params::{EDITIONS, P, PARAMS, Patch};
 
 mod collection;
+mod performance;
+mod voicing;
 
 pub(crate) const CATEGORIES: &[&str] = &[
     "Bass", "Lead", "Keys", "Pluck", "Pad", "Motion", "Texture", "Synth FX",
@@ -579,6 +581,7 @@ pub(crate) fn factory() -> &'static [Preset] {
         let mut bank = Vec::with_capacity(COUNT);
         for preset in legacy_bank() {
             let mut patch = preset.editions[0];
+            patch.legacy_delay = false;
             collection::polish(&mut patch, preset.category);
             bank.push(with_editions(
                 preset.name,
@@ -611,6 +614,7 @@ fn legacy_bank() -> &'static [Preset] {
                 let preset = bank.len();
                 let editions = std::array::from_fn(|edition| {
                     let mut patch = design(recipe, category, index);
+                    patch.legacy_delay = true;
                     match edition {
                         1 => {
                             patch.set(P::Cutoff, patch.get(P::Cutoff) * 0.61);
@@ -680,7 +684,7 @@ pub(crate) fn set_parameter(patch: &mut Patch, id: usize, value: f32) -> bool {
         return patch.set_normalized(id, value);
     }
     let selection = parameter.plain(value) as usize;
-    if parameter.plain(patch.0[id]) as usize == selection {
+    if parameter.plain(patch.values[id]) as usize == selection {
         return true;
     }
     let mut next = if id == P::Program as usize {
@@ -691,22 +695,25 @@ pub(crate) fn set_parameter(patch: &mut Patch, id: usize, value: f32) -> bool {
         factory()[patch.get(P::Preset) as usize].editions[selection]
     };
     if id != P::Program as usize {
-        next.0[P::Program as usize] = patch.0[P::Program as usize];
+        next.values[P::Program as usize] = patch.values[P::Program as usize];
     }
     for parameter in [P::Bend, P::Wheel, P::Pedal] {
-        next.0[parameter as usize] = patch.0[parameter as usize];
+        next.values[parameter as usize] = patch.values[parameter as usize];
     }
     *patch = next;
     true
 }
 
 fn with_editions(name: &'static str, category: usize, patch: Patch, index: usize) -> Preset {
+    let patch = performance::design(patch, category, index);
     let editions = std::array::from_fn(|edition| {
         let mut patch = patch;
         let get = |p| patch.get(p);
         match edition {
             1 => {
                 let values = [
+                    (P::Air, get(P::Air) - 3.5),
+                    (P::MorphC, get(P::MorphC) * 0.45),
                     (P::Cutoff, get(P::Cutoff) * 0.60),
                     (P::ToneCenter, get(P::ToneCenter) * 0.79),
                     (P::MorphA, get(P::MorphA) * 0.76),
@@ -718,6 +725,14 @@ fn with_editions(name: &'static str, category: usize, patch: Patch, index: usize
             }
             2 => {
                 let values = [
+                    (
+                        P::SplitC,
+                        if category == 0 {
+                            get(P::SplitC)
+                        } else {
+                            get(P::SplitC) + 9.
+                        },
+                    ),
                     (P::Unison, (get(P::Unison) + 2.0).max(3.0)),
                     (P::Detune, (get(P::Detune) + 8.0).max(14.0)),
                     (P::Width, get(P::Width).max(88.0)),
@@ -739,6 +754,8 @@ fn with_editions(name: &'static str, category: usize, patch: Patch, index: usize
                     (P::Lfo2Clock, if category == 5 { 2.0 } else { 0.0 }),
                     (P::Lfo2Shape, if category >= 5 { 1.0 } else { 0.0 }),
                     (P::Lfo2Rate, get(P::Lfo2Rate) * 1.69 + 0.12),
+                    (P::Src5, 5.),
+                    (P::Mod5, if get(P::MorphC) > 50. { -55. } else { 55. }),
                     (P::Src4, 3.0),
                     (P::Dst4, if get(P::LevelB) > 18.0 { 2.0 } else { 1.0 }),
                     (P::Mod4, depth),
@@ -907,7 +924,7 @@ mod tests {
                 .map(|p| {
                     let mut patch = p.editions[0];
                     patch.set(P::Preset, 0.0);
-                    patch.0[1..]
+                    patch.values[1..]
                         .iter()
                         .map(|value| value.to_bits())
                         .collect::<Vec<_>>()
@@ -919,7 +936,7 @@ mod tests {
         assert!(
             bank.iter()
                 .flat_map(|p| &p.editions)
-                .all(|patch| patch.0.iter().all(|v| (0.0..=1.0).contains(v)))
+                .all(|patch| patch.values.iter().all(|v| (0.0..=1.0).contains(v)))
         );
     }
 }

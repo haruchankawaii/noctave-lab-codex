@@ -14,8 +14,10 @@ const WAVE_SIZE: usize = 1024;
 const MORPH_FRAMES: usize = 9;
 const MAX_MIP: usize = 7;
 const MIPS: usize = MAX_MIP + 1;
-const WAVE_COUNT: usize = 8;
+pub(crate) mod layer;
+const WAVE_COUNT: usize = layer::OFFSET + crate::params::SPECTRA.len();
 const CONTROL_INTERVAL: usize = 12;
+const DELAY_BEATS: [f32; 5] = [0.25, 0.5, 0.75, 1., 2.];
 const NOTE_SEED: u32 = 0x106b_fb91;
 
 struct Bank {
@@ -141,13 +143,14 @@ fn partial(wave: usize, harmonic: usize, position: f32) -> (f32, f32) {
             },
             h * 0.21,
         ),
-        _ => (
+        7 => (
             fundamental * 0.53
                 + (0.7 * gaussian(5.0 + 17.0 * position, 2.5)
                     + 0.38 * (h * (2.0 + position)).sin().abs())
                     / h.powf(0.72),
             h * h * (0.07 + position * 0.13),
         ),
+        _ => layer::partial(wave - layer::OFFSET, harmonic, position),
     }
 }
 
@@ -313,6 +316,8 @@ impl Filter {
 
 #[derive(Clone, Copy, Default)]
 struct Voice {
+    motion: layer::Motion,
+    resonance: f32,
     pitch: i16,
     channel: i16,
     note_id: i32,
@@ -381,6 +386,8 @@ impl Tone {
 
 #[derive(Clone, Copy)]
 struct Controls {
+    layer: layer::Layer,
+    extra: [f32; 2],
     table: [usize; 2],
     morph: [f32; 2],
     level: [f32; 2],
@@ -446,6 +453,8 @@ impl Controls {
         let env = |a, d, s, r| EnvelopeShape::new([value(a), value(d), value(s), value(r)], rate);
         let pulse_pivot = 0.5 + value(P::PulseWarp) * 0.0032;
         Self {
+            layer: layer::Layer::new(patch, rate),
+            extra: [unit(P::Macro3), unit(P::Macro4)],
             table: [index(P::TableA), index(P::TableB)],
             morph: [unit(P::MorphA), unit(P::MorphB)],
             level: [unit(P::LevelA), unit(P::LevelB)],
@@ -572,6 +581,7 @@ impl Ring {
 }
 
 struct Fx {
+    finish: layer::Finish,
     chorus: Ring,
     delay: Ring,
     space: [Ring; 4],
@@ -586,6 +596,7 @@ struct Fx {
 impl Fx {
     fn new(rate: f32) -> Self {
         Self {
+            finish: layer::Finish::default(),
             chorus: Ring::new((rate * 0.042) as usize),
             delay: Ring::new((rate * 6.2) as usize),
             space: [0.0317, 0.0371, 0.0437, 0.0531].map(|time| Ring::new((rate * time) as usize)),
@@ -599,6 +610,7 @@ impl Fx {
     }
 
     fn reset(&mut self) {
+        self.finish = layer::Finish::default();
         self.chorus.reset();
         self.delay.reset();
         self.space.iter_mut().for_each(Ring::reset);
@@ -619,7 +631,7 @@ impl Fx {
             input[0] + chorus_left * control.chorus * 0.55,
             input[1] + chorus_right * control.chorus * 0.55,
         ];
-        let wanted = [0.25, 0.5, 0.75, 1.0, 2.0][control.division] * beat * rate;
+        let wanted = DELAY_BEATS[control.division] * beat * rate;
         self.delay_frames += (wanted - self.delay_frames) * (18.0 / rate);
         let delay = self.delay.read(self.delay_frames);
         for (current, delayed) in self.delay_low.iter_mut().zip(delay) {
@@ -689,6 +701,7 @@ pub(crate) struct Engine {
     pub patch: Patch,
     rate: f32,
     beat_seconds: f32,
+    first_sample: bool,
     bar_beats: f32,
     voices: [Voice; POLYPHONY],
     control: Controls,
@@ -706,6 +719,7 @@ impl Engine {
             patch,
             rate,
             beat_seconds: 0.5,
+            first_sample: true,
             bar_beats: 4.0,
             voices: [Voice::default(); POLYPHONY],
             control: Controls::new(patch, rate),
@@ -729,8 +743,8 @@ impl Engine {
         self.control_tick = 0;
         self.seed = NOTE_SEED;
         self.fx.reset();
-        self.fx.delay_frames =
-            [0.25, 0.5, 0.75, 1.0, 2.0][self.control.division] * self.beat_seconds * self.rate;
+        self.first_sample = true;
+        self.fx.delay_frames = DELAY_BEATS[self.control.division] * self.beat_seconds * self.rate;
     }
 
     pub fn transport(&mut self, bpm: f32, meter: (i32, i32)) {
@@ -811,6 +825,7 @@ impl Engine {
                 };
             }
         }
+        voice.motion = layer::Motion::start();
         voice.amp.start();
         voice.env.start();
         self.voices[slot] = voice;
@@ -840,6 +855,16 @@ impl Engine {
     #[inline]
     pub fn sample(&mut self) -> [f32; 2] {
         let control = self.control;
+        // VST hosts can queue a program change for frame zero, after reset.
+        // Snapshot the actual tempo and division before smoothing later edits.
+        // Older project states retain the reset-time tap and glide.
+        if self.first_sample {
+            if !self.patch.legacy_delay {
+                self.fx.delay_frames =
+                    DELAY_BEATS[control.division] * self.beat_seconds * self.rate;
+            }
+            self.first_sample = false;
+        }
         let tick = self.control_tick == 0;
         self.control_tick = (self.control_tick + 1) % CONTROL_INTERVAL;
         let clock = [
@@ -879,6 +904,10 @@ impl Engine {
             if voice.amp.stage == 0 {
                 continue;
             }
+            let (offset, gate, step) =
+                voice
+                    .motion
+                    .clock(&control.layer, self.rate, self.beat_seconds);
             let env = voice.env.sample(control.env);
             let amp = voice.amp.sample(control.amp) * voice.velocity;
             if tick {
@@ -891,16 +920,25 @@ impl Engine {
                     control.wheel,
                     control.macros[0],
                     control.macros[1],
+                    control.extra[0],
+                    control.extra[1],
+                    step,
+                    f32::from(voice.pitch) / 127.,
                 ];
-                let mut modulated = [0.0; 7];
+                let mut modulated = [0.0; 11];
                 for (source, dest, depth) in control.routes {
                     modulated[dest] += sources[source] * depth;
                 }
                 let base = voice.frequency
                     * (control.bend / 12.0
                         + modulated[4].clamp(-1.0, 1.0)
-                        + env * control.pitch_envelope)
+                        + env * control.pitch_envelope
+                        + offset)
                         .exp2();
+                voice
+                    .motion
+                    .update(&control.layer, self.rate, base, &modulated);
+                voice.resonance = (control.resonance - 1.74 * modulated[10]).clamp(0.18, 1.92);
                 let freq = control.tuning.map(|ratio| base * ratio);
                 let warp = (control.warp + modulated[3]).clamp(0., 1.);
                 for (osc, &frequency) in freq.iter().enumerate() {
@@ -960,20 +998,22 @@ impl Engine {
                 voice.phase[0][unison] = (a + voice.advance[0][unison]).fract();
                 voice.phase[1][unison] = (b + voice.advance[1][unison]).fract();
             }
+            let mut layer = [0.; 2];
+            voice.motion.add(&control.layer, self.wavetable, &mut layer);
             let sub = sub_wave(voice.sub_phase, voice.sub_advance, control.sub_shape)
                 * control.sub
                 * 0.76;
             voice.sub_phase = (voice.sub_phase + voice.sub_advance).fract();
             let hiss = noise(&mut voice.noise) * control.noise * 0.28;
-            let amp = amp * voice.level * 0.22;
+            let amp = amp * voice.level * 0.22 * gate;
             for (ch, sum) in output.iter_mut().enumerate() {
-                let driven = soft_clip((signal[ch] + sub + hiss) * control.drive * 0.72);
-                let filtered = voice.filter[ch].sample(
-                    driven,
-                    voice.cutoff,
-                    control.resonance,
-                    control.filter,
+                let driven = soft_clip(
+                    (signal[ch] + sub + hiss + layer[ch] * (1. - control.layer.parallel))
+                        * control.drive
+                        * 0.72,
                 );
+                let filtered =
+                    voice.filter[ch].sample(driven, voice.cutoff, voice.resonance, control.filter);
                 let filtered = if let Some(tone) = control.tone {
                     tone.sample(filtered, &mut voice.tone[ch], voice.tone_cutoff)
                 } else {
@@ -984,11 +1024,13 @@ impl Engine {
                 } else {
                     1.0 + voice.pan
                 };
+                let filtered = filtered + layer[ch] * control.layer.parallel;
                 voice.last[ch] = filtered * amp * pan.sqrt() + voice.steal_tail[ch];
                 voice.steal_tail[ch] *= 0.991;
                 *sum += voice.last[ch];
             }
         }
+        let output = self.fx.finish.sample(output, &control.layer);
         self.fx
             .sample(output, self.rate, self.beat_seconds, control)
     }
@@ -998,6 +1040,23 @@ impl Engine {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn frame_zero_selection_and_restored_state_have_identical_echoes() {
+        let mut selected = Engine::new(48000.);
+        let mut restored = Engine::new(48000.);
+        selected.reset();
+        selected.transport(135., (4, 4));
+        selected.set_param(P::Preset as usize, 88. / 255.);
+        restored.set_patch(factory()[88].editions[0]);
+        restored.reset();
+        restored.transport(135., (4, 4));
+        selected.note_on(56, 0, 1, 0.79, 0.);
+        restored.note_on(56, 0, 1, 0.79, 0.);
+        for _ in 0..30_720 {
+            assert_eq!(selected.sample(), restored.sample());
+        }
+    }
 
     #[test]
     fn every_preset_and_edition_synthesizes_a_distinct_stereo_phrase() {

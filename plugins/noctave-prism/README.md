@@ -1,31 +1,37 @@
-# Noctave Prism
+# Noctave Prism 2.0
 
-Noctave Prism is a Windows x64 VST3 instrument from Noctave Lab. Its **256 factory sound designs** cover bass, lead, keys, pluck, pad, motion, texture, and synthesized effects. Version 1.1 adds 192 individually programmed sounds and revoices the 64 designs from the original bank. The instrument builds its eight wavetable families and every factory sound from synthesis.
+A Windows x64 VST3 instrument with 20-note polyphony, 256 factory sounds in eight categories and four editions per sound. All oscillators are synthesized locally. The plugin requires no sample library, network or graphics driver extensions.
 
-## Play and edit
+## Play
 
-In the packaged Noctave Lab, find **Noctave Prism** under instruments in the Library and drag it to an instrument track. In another Windows x64 VST3 host, copy the entire **Noctave Prism.vst3** folder into a VST3 directory that host scans.
+Drag Noctave Prism from the Noctave Lab Library onto an instrument track. For another Windows x64 host, copy the entire `Noctave Prism.vst3` folder into a scanned directory and rescan it. Keep a single copy in the host's scan paths.
 
-- **Factory Presets** supports category filtering, name search, and Previous/Next. The **Original**, **Dusk**, **Wide**, and **Flux** buttons next to the category load four factory editions of the selected sound. Pick an edition before editing its settings. Choosing another sound opens its Original edition.
-- **Sound** contains two morphing oscillators, seven-copy stereo unison, sub and noise layers, phase bend, cross FM, ring modulation, a multimode filter, and the amp envelope. Polyphony is 20 notes.
-- **Tone** handles oscillator pulse warp, sub waveshape, random phase, resonant color, filter key tracking, and pitch and filter response to the Mod Envelope.
-- **Motion** contains the second ADSR, two free-running or tempo-synced LFOs, two macros, and four assignable modulation routes.
-- **Space** contains stereo chorus, tempo-synced ping-pong delay, reverb with diffusion and damping, and stereo width with a separate Bass Mono crossover.
+Click the preset title or **Presets**. Search by name or category, filter by favorites, or step through results with the arrow keys. Click a row to load it, double-click to return to the editor. The star uses the same local favorites file as Prism 1.1. The header arrows cycle the full collection.
 
-Type into a numeric field and press Enter to apply the value. The host saves the selected factory patch and its edits with the project. Version 1.1 reads the original Prism state format and retains its synth settings. The VST3 controller exposes one program per base sound plus an edition parameter.
+Choose **Original**, **Dusk** for a darker sound, **Wide** for more spread or **Flux** for changing timbres. Switching sounds or editions loads the factory settings. Save edits in the host project before switching.
 
-## Build from the repository
+Try **Concrete Reese** in the low register, **Halcyon Anthem** for a melody, **Cathedral Halo** for long chords, or hold one note on **Waltz of Sparks** with the transport set to your song tempo.
 
-Run the Windows packaging script from the repository root.
+## Edit
+
+Drag a knob or waveform vertically. Hold Shift for fine adjustments. Double-click a knob face to reset the parameter. Click the number, type a value like `2.5k` or `1.2s`, and press Enter. Escape cancels input.
+
+- **Oscillators** combines two oscillators with shared unison and a separate stereo C oscillator. A and B use the eight classic tables. C has twelve new harmonic families. The power icon sets the layer level to zero and restores its previous level. B can still modulate A. Drag the filter graph to change cutoff and resonance, or drag envelope handles.
+- **Voice** controls the sub and noise, phase bend, cross FM, ring modulation, transient pitch and tone filter. Negative C contour creates a strike, positive contour a swell. Split detunes the two sides. Bypass sends part of C around both filters, keeping the amplitude envelope and effects.
+- **Motion** sets the two LFOs, modulation envelope and 12 rhythmic patterns. Each held note starts its own eight-step cycle. Step pitches are relative semitones. Depth blends the rhythmic gate, zero disables the pattern. Tempo follows the host.
+- **Matrix** routes up to eight sources. The four additional routes include the extra macros, note sequencer, keyboard position, C destinations and resonance. Hold a note and move the mod wheel or turn the four performance knobs.
+- **Effects** controls harmonic drive, stereo-linked multiband compression, treble shelf, chorus, delay, room reverb and final stereo width and mono bass. The plots describe settings rather than metering the active audio.
+
+## Compatibility
+
+The VST class IDs, previous parameter IDs, numeric ranges, factory list and preset indices are unchanged. Version 2 reads NPRISM01 and NPRISM02 state with new processing neutral. Loading a factory sound afresh uses the new bank. Programs selected only by automation use the selected sound in the current bank. Re-saved legacy sessions carry their original delay startup behavior in NPRISM3L state. Version 1 cannot read the new state formats.
+
+## Build and test
+
+Run `./scripts/build-prism.ps1` from the repository root. The bundle goes to `dist/Plugins/Noctave Prism.vst3`. Tests cover the 1,024 sound and edition combinations, state formats, DSP and native editor interactions. Set PRISM_CAPTURE to a directory to save the six editor views during tests.
+
+For 48 kHz stereo comparison renders, set PRISM_RENDER to a directory and run the following command. Also set PRISM_AUDIT=1 to measure all 256 originals. Files are interleaved little-endian float32 audio and a CSV of stereo RMS, peak, and mono fold-down.
 
 ```powershell
-./scripts/build-prism.ps1
+cargo test --manifest-path plugins/noctave-prism/Cargo.toml --target-dir target/prism --release --lib -- showcase::render --ignored
 ```
-
-The bundle is written to `dist/Plugins/Noctave Prism.vst3`. The tests render stereo phrases across 1,024 factory combinations, check harmonic limits and the Bass Mono filter, and verify both state formats.
-
-## Design references
-
-- The oscillator workflow uses interpolated wavetable positions, unison, and warp modes. [Xfer Serum 2 wavetable guide](https://www.xferrecords.com/manual/serum-2/docs)
-- Wavetable levels limit harmonics according to note frequency. [Synthesising band limited waveforms using wavetables](https://www.musicdsp.org/en/latest/_downloads/91daec88cb0d79aeb1c21d8afd4e3199/bandlimited.pdf)
-- The instrument separates the audio processor from the controller and supplies a native Win32 view. [Steinberg VST 3 API](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/API%2BDocumentation/Index.html), [vst3-rs bindings](https://github.com/coupler-rs/vst3-rs)

@@ -24,6 +24,7 @@ const PROCESSOR_ID: TUID = uid(0xA47E93D1, 0x41B642EC, 0xAD27CD19, 0x3BD18EB5);
 const CONTROLLER_ID: TUID = uid(0x9510CB2A, 0x792B4CFC, 0xA9F22305, 0xD110C4F9);
 const LIST_ID: ProgramListID = 1;
 const STATE_SIZE: usize = 8 + 4 * PARAMS.len();
+const V2_SIZE: usize = 8 + 4 * P::TableC as usize;
 const LEGACY_STATE_SIZE: usize = 8 + 4 * P::Preset as usize;
 
 fn copy_ascii<const N: usize>(value: &str, field: &mut [c_char; N]) {
@@ -42,8 +43,17 @@ fn copy_text(value: &str, field: &mut String128) {
 
 fn encode(patch: Patch) -> [u8; STATE_SIZE] {
     let mut bytes = [0; STATE_SIZE];
-    bytes[..8].copy_from_slice(b"NPRISM02");
-    for (destination, value) in bytes[8..].as_chunks_mut::<4>().0.iter_mut().zip(patch.0) {
+    bytes[..8].copy_from_slice(if patch.legacy_delay {
+        b"NPRISM3L"
+    } else {
+        b"NPRISM03"
+    });
+    for (destination, value) in bytes[8..]
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(patch.values)
+    {
         *destination = value.to_le_bytes();
     }
     bytes
@@ -52,7 +62,8 @@ fn encode(patch: Patch) -> [u8; STATE_SIZE] {
 fn state_size(header: &[u8]) -> Option<usize> {
     match header {
         b"NPRISM01" => Some(LEGACY_STATE_SIZE),
-        b"NPRISM02" => Some(STATE_SIZE),
+        b"NPRISM02" => Some(V2_SIZE),
+        b"NPRISM03" | b"NPRISM3L" => Some(STATE_SIZE),
         _ => None,
     }
 }
@@ -62,6 +73,7 @@ fn decode(bytes: &[u8]) -> Option<Patch> {
         return None;
     }
     let mut patch = Patch::defaults();
+    patch.legacy_delay = &bytes[..8] != b"NPRISM03";
     for (id, chunk) in bytes[8..].as_chunks::<4>().0.iter().enumerate() {
         let value = f32::from_le_bytes(*chunk);
         if !(0.0..=1.0).contains(&value) || !patch.set_normalized(id, value) {
@@ -513,7 +525,7 @@ impl EditorState {
         let handler = self.handler.borrow().clone();
         if let Some(handler) = handler {
             unsafe {
-                let value = f64::from(self.patch.get().0[id]);
+                let value = f64::from(self.patch.get().values[id]);
                 handler.beginEdit(id as u32);
                 handler.performEdit(id as u32, value);
                 handler.endEdit(id as u32);
@@ -581,7 +593,7 @@ impl IEditControllerTrait for Controller {
         copy_text(parameter.name, &mut info.shortTitle);
         copy_text(parameter.unit, &mut info.units);
         info.stepCount = parameter.steps();
-        info.defaultNormalizedValue = f64::from(factory()[0].editions[0].0[index as usize]);
+        info.defaultNormalizedValue = f64::from(factory()[0].editions[0].values[index as usize]);
         info.flags = kCanAutomate;
         if index as usize == P::Preset as usize {
             info.flags |= kIsProgramChange | kIsList;
@@ -662,7 +674,7 @@ impl IEditControllerTrait for Controller {
             self.0
                 .patch
                 .get()
-                .0
+                .values
                 .get(id as usize)
                 .copied()
                 .unwrap_or(0.0),
@@ -959,6 +971,18 @@ mod tests {
         assert_eq!(restored.get(P::MorphA), 37.25);
         state[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(decode(&state).is_none());
+    }
+
+    #[test]
+    fn version_two_restores_the_dry_signal_path() {
+        let mut old = Patch::defaults();
+        old.legacy_delay = true;
+        assert_eq!(decode(&encode(old)), Some(old));
+        old.set(P::MorphB, 63.);
+        let mut data = encode(old);
+        data[..8].copy_from_slice(b"NPRISM02");
+        assert_eq!(decode(&data[..V2_SIZE]), Some(old));
+        assert!(decode(&data).is_none());
     }
 
     #[test]

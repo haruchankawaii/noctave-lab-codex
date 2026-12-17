@@ -1,6 +1,6 @@
 [package]
 name = "noctave-prism"
-version = "1.1.0"
+version = "2.0.0"
 edition = "2024"
 description = "Noctave Lab's polyphonic wavetable instrument"
 
@@ -9,6 +9,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vst3 = "0.3.0"
+egui = {version="0.33.3", default-features=false}
+
+[dev-dependencies]
+image = {version="0.25",default-features=false,features=["png"]}
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -22,5 +26,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [profile.release]
-lto = "thin"
-codegen-units = 1
+lto = false
+codegen-units = 8

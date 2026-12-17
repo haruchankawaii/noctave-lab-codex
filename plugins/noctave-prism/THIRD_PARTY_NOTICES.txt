@@ -5,6 +5,10 @@ https://github.com/coupler-rs/vst3-rs
 windows-sys and windows-link are Copyright (c) Microsoft Corporation,
 under the MIT option. Source: https://github.com/microsoft/windows-rs
 
+The editor uses egui, epaint, emath and ecolor 0.33.3 by Emil Ernerfeldt
+and contributors, distributed under the MIT option.
+https://github.com/emilk/egui
+
 Manrope is distributed under the SIL Open Font License 1.1. Its separate
 copyright and license are included in Manrope-OFL.txt.
 
