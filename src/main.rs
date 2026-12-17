@@ -1258,6 +1258,9 @@ impl App {
                 } else {
                     format!("Recovered project from {}", loaded.display())
                 };
+                if relink.migrated_sections > 0 {
+                    self.message.push_str(&format!(" · Migrated {} instrument(s) to Noctave Orchestra", relink.migrated_sections));
+                }
                 if relink.replaced > 0 {
                     self.message.push_str(" · Retired Guitar/Bass presets were replaced with sampled defaults");
                 }
@@ -4863,6 +4866,9 @@ impl App {
                         self.ui.dirty = true;
                         self.sync_needed = true;
                         self.message.push_str(&format!(" Relinked {} VST3 paths.", relink.relinked));
+                        if relink.migrated_sections > 0 {
+                            self.message.push_str(&format!(" · Migrated {} instrument(s) to Noctave Orchestra", relink.migrated_sections));
+                        }
                         if relink.replaced > 0 {
                             self.message.push_str(" Retired Guitar/Bass presets were replaced with sampled defaults.");
                         }

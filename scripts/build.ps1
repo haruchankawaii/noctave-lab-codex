@@ -18,9 +18,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 
     if (-not $UseBuiltPlugins) {
-        foreach ($instrument in 'prism','piano','guitar','bass','ambient-keys','strings','voices','winds','percussion') {
+        foreach ($instrument in 'prism','piano','guitar','bass','ambient-keys','orchestra','atmos','breaks','pulse') {
             & (Join-Path $PSScriptRoot "build-$instrument.ps1")
         }
+        & (Join-Path $PSScriptRoot "build-forge.ps1") -PluginDirectory "dist/Plugins"
     }
     $payload = & (Join-Path $PSScriptRoot 'package-release.ps1') -Destination $Destination -Archive:$Archive -RefreshLocalLauncher
     Write-Output $payload

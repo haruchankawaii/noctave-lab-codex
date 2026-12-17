@@ -7,7 +7,13 @@
 3. Klik dua kali untuk memuat suara. Periksa tulisan di tombol bawah sebelum memuat. Jika ada track MIDI yang dipilih, instrumen pada track itu akan diganti. Jika tidak ada, aplikasi membuat track MIDI.
 4. Klik bintang untuk menyimpan favorit. Riwayat menyimpan hingga 24 pilihan yang dimuat. Preview saja tidak menambah riwayat.
 
-Katalog lengkap berisi 1.282 program dari 12 VST3 Noctave dan 20 preset synth serta drum internal. Daftar yang tampil mengikuti instrumen yang terdeteksi. Jika ada instrumen yang hilang, periksa folder Plugins dan pindai ulang VST3. Preset pihak ketiga tetap dipilih melalui editor masing-masing.
+Katalog lengkap berisi 1.338 program dari 9 instrumen VST3 Noctave dan 20 preset synth serta drum internal. Daftar yang tampil mengikuti instrumen yang terdeteksi. Jika ada instrumen yang hilang, periksa folder Plugins dan pindai ulang VST3. Preset pihak ketiga tetap dipilih melalui editor masing-masing.
+
+### Noctave Orchestra
+
+Pilih **Library → Instruments → Noctave Orchestra** untuk membuka koleksi orkestra. Tab bagian menyaring 432 preset. Klik bintang untuk menyimpan favorit. Di preset Ensemble, tombol nama bagian mengaktifkan atau membisukan pemain. Di preset tunggal, baris itu menawarkan artikulasi, vokal, atau instrumen serumpun. Buka **Details** untuk parameter lanjutan. Klik angka di bawah kontrol untuk mengetik nilai.
+
+Saat proyek lama dibuka, Noctave Lab memindahkan referensi Strings, Winds, Voices, dan Cinematic Percussion ke Orchestra. Preset dan parameter tersimpan ikut berpindah. Simpan salinan terpisah jika proyek masih perlu dibuka di Noctave Lab lama. Lihat README dan berkas kredit dalam folder Resources plugin untuk ketentuan sampel masing-masing.
 
 Preview VST menggunakan proses terpisah dan tidak memakai instrumen di track. Memuat bank sampel besar dapat memakan waktu. Sebagian instrumen hanya berbunyi dalam rentang nada tertentu. Jika nada contoh tidak berbunyi, coba rentang yang sesuai di editor instrumen.
 

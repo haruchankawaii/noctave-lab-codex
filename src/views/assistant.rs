@@ -1378,10 +1378,9 @@ fn show_reference_track_panel(
         .tracks
         .iter()
         .flat_map(|track| {
-            track.clips.iter().filter_map(move |clip| {
-                matches!(clip.content, ClipContent::Audio { .. })
-                    .then(|| (clip.id, format!("{} · {}", track.name, clip.name)))
-            })
+            track.clips.iter()
+                .filter(|clip| matches!(clip.content, ClipContent::Audio { .. }))
+                .map(move |clip| (clip.id, format!("{} · {}", track.name, clip.name)))
         })
         .collect::<Vec<(Uuid, String)>>();
     let (reference, strength) = if for_master {

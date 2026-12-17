@@ -7694,6 +7694,22 @@ fn render_wave_file_inner_range(
         0.0
     };
     let body_seconds = (project.seconds_at_beat(end) - start_seconds).max(0.0);
+    // Orchestra must report an upper bound covering ringing percussion, sustain
+    // and long halls. For a full stereo mix, keep rendering that entire window
+    // but defer runs of exact PCM silence beyond the arrangement. A later echo
+    // flushes the run in full. Explicit selections, stems and freeze buffers
+    // retain their frame counts, and silence within the song is never touched.
+    let defer_silence_after = if !float_cache && range_beats.is_none()
+        && renderer.tracks.iter().any(|track| {
+            track.plugin.is_some() && track.track.plugin.as_ref().is_some_and(|p| {
+                p.class_id.eq_ignore_ascii_case(crate::plugins::orchestra::CLASS)
+            })
+        })
+    {
+        (body_seconds * rate as f64).ceil() as usize
+    } else {
+        usize::MAX
+    };
     let audio_frames = (body_seconds * render_rate as f64).ceil() as usize + tail;
     let render_end_beat = project
         .beat_at_seconds(start_seconds + audio_frames as f64 / render_rate as f64)
@@ -7734,6 +7750,7 @@ fn render_wave_file_inner_range(
         let mut block = [[0.0; 2]; BLOCK];
         let mut decimator = high_quality.then(ExportDecimator::new);
         let mut delivered_frames = 0usize;
+        let mut deferred_frames = 0usize;
         let mut done = 0;
         while done < total {
             check_cancel()?;
@@ -7766,13 +7783,22 @@ fn render_wave_file_inner_range(
                 if !deliver {
                     continue;
                 }
-                for v in frame {
-                    if float_cache {
+                if float_cache {
+                    for v in frame {
                         writer.write_sample(v).map_err(|e| e.to_string())?;
-                    } else {
-                        writer
-                            .write_sample((v.clamp(-1.0, 1.0) * 8388607.0).round() as i32)
-                            .map_err(|e| e.to_string())?;
+                    }
+                } else {
+                    let pcm = frame.map(|v| (v.clamp(-1.0, 1.0) * 8388607.0).round() as i32);
+                    if delivered_frames > defer_silence_after && pcm == [0, 0] {
+                        deferred_frames += 1;
+                        continue;
+                    }
+                    for _ in 0..deferred_frames * 2 {
+                        writer.write_sample(0_i32).map_err(|e| e.to_string())?;
+                    }
+                    deferred_frames = 0;
+                    for v in pcm {
+                        writer.write_sample(v).map_err(|e| e.to_string())?;
                     }
                 }
             }

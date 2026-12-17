@@ -1,0 +1,1124 @@
+{
+  "build": "fcec861df296005788a209d41376f6a2ba8dcd48893a04a20686e062879d56ab",
+  "bytes": 222280012,
+  "sha256": "7149087d0208822061a8737ad1f3f031c093abf7eb8b64712adc4d94a307a74a",
+  "recordings": 343,
+  "sources": {
+    "1": {
+      "source": "Membranophones/Struck Membranophones/Timpani 2/Hit",
+      "pattern": "Timpani\\d+[A-Z]_hit_v\\d_rr\\d_main.wav",
+      "recordings": 66,
+      "loops": 0,
+      "roots": [
+        38,
+        39,
+        42,
+        43,
+        45,
+        46,
+        47,
+        49,
+        53,
+        55,
+        57
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1B_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1B_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1B_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1B_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1B_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1B_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1C_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1C_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1C_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1C_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1C_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1C_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1D_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1D_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1D_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1D_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1D_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani1D_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2A_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2A_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2A_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2A_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2A_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2A_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2B_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2B_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2B_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2B_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2B_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani2B_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3A_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3A_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3A_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3A_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3A_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3A_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3B_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3B_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3B_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3B_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3B_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3B_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3C_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3C_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3C_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3C_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3C_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani3C_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani4A_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani4A_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani4A_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani4A_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani4A_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani4A_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5A_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5A_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5A_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5A_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5A_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5A_hit_v5_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5B_hit_v2_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5B_hit_v2_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5B_hit_v3_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5B_hit_v3_rr2_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5B_hit_v5_rr1_main.wav",
+        "Membranophones/Struck Membranophones/Timpani 2/Hit/Timpani5B_hit_v5_rr2_main.wav"
+      ]
+    },
+    "2": {
+      "source": "Percussion/Timpani/Rolls",
+      "pattern": "Timpani\\d_Roll_v\\d_rr\\d_Sum.wav",
+      "recordings": 10,
+      "loops": 10,
+      "roots": [
+        42,
+        47,
+        49,
+        52,
+        55
+      ],
+      "files": [
+        "Percussion/Timpani/Rolls/Timpani1_Roll_v3_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani1_Roll_v5_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani2_Roll_v3_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani2_Roll_v5_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani3_Roll_v3_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani3_Roll_v5_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani4_Roll_v3_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani4_Roll_v5_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani5_Roll_v3_rr1_Sum.wav",
+        "Percussion/Timpani/Rolls/Timpani5_Roll_v4_rr1_Sum.wav"
+      ]
+    },
+    "3": {
+      "source": "Percussion",
+      "pattern": "BDrumNewhit_v\\d_rr\\d_Sum.wav",
+      "recordings": 14,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/BDrumNewhit_v1_rr1_Sum.wav",
+        "Percussion/BDrumNewhit_v1_rr2_Sum.wav",
+        "Percussion/BDrumNewhit_v2_rr1_Sum.wav",
+        "Percussion/BDrumNewhit_v2_rr2_Sum.wav",
+        "Percussion/BDrumNewhit_v3_rr1_Sum.wav",
+        "Percussion/BDrumNewhit_v3_rr2_Sum.wav",
+        "Percussion/BDrumNewhit_v4_rr1_Sum.wav",
+        "Percussion/BDrumNewhit_v4_rr2_Sum.wav",
+        "Percussion/BDrumNewhit_v5_rr1_Sum.wav",
+        "Percussion/BDrumNewhit_v5_rr2_Sum.wav",
+        "Percussion/BDrumNewhit_v6_rr1_Sum.wav",
+        "Percussion/BDrumNewhit_v6_rr2_Sum.wav",
+        "Percussion/BDrumNewhit_v7_rr1_Sum.wav",
+        "Percussion/BDrumNewhit_v7_rr2_Sum.wav"
+      ]
+    },
+    "4": {
+      "source": "Membranophones/Struck Membranophones/Bass Drum 2",
+      "pattern": "bassdrum_hit_[pfm]+\\d?.wav",
+      "recordings": 8,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_f.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_ff.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_mf1.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_mf2.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_mp1.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_mp2.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_pp1.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_pp2.wav"
+      ]
+    },
+    "5": {
+      "source": "Membranophones/Struck Membranophones/Bass Drum 2",
+      "pattern": "bassdrum_roll_[pfm]+.wav",
+      "recordings": 4,
+      "loops": 4,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_roll_ff.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_roll_mf.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_roll_mp.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_roll_pp.wav"
+      ]
+    },
+    "6": {
+      "source": "Membranophones/Struck Membranophones/Bass Drum 2",
+      "pattern": "bassdrum_cresc_short.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_cresc_short.wav"
+      ]
+    },
+    "7": {
+      "source": "Membranophones/Struck Membranophones/Bass Drum 2",
+      "pattern": "bassdrum_cresc_med.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_cresc_med.wav"
+      ]
+    },
+    "8": {
+      "source": "Membranophones/Struck Membranophones/Bass Drum 2",
+      "pattern": "bassdrum_rub\\d+.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_rub10.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_rub12.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_rub2.wav",
+        "Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_rub7.wav"
+      ]
+    },
+    "9": {
+      "source": "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower",
+      "pattern": "tenor_[pfm]+_rr\\d.wav",
+      "recordings": 19,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_f_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_f_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_ff_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_ff_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_ff_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_fff_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_fff_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_fff_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_fff_rr4.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_mf_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_mf_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_mf_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_mf_rr4.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_mp_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_pp_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_pp_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_pp_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_pp_rr4.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_lower/tenor_ppp_rr1.wav"
+      ]
+    },
+    "10": {
+      "source": "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher",
+      "pattern": "tenorH_[pfm]+_rr\\d.wav",
+      "recordings": 22,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_f_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_f_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_f_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_ff_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_ff_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_ff_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_ff_rr4.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_ff_rr5.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_ff_rr6.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_fff_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_fff_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_fff_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_fff_rr4.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_mf_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_mf_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_mf_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_mp_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_mp_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_p_rr1.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_p_rr2.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_p_rr3.wav",
+        "Membranophones/Struck Membranophones/Legacy Toms/tenor_higher/tenorH_pp_rr1.wav"
+      ]
+    },
+    "11": {
+      "source": "Percussion",
+      "pattern": "Snare2-HitSN_v\\d_rr\\d_Sum.wav",
+      "recordings": 10,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/Snare2-HitSN_v1_rr1_Sum.wav",
+        "Percussion/Snare2-HitSN_v1_rr2_Sum.wav",
+        "Percussion/Snare2-HitSN_v3_rr1_Sum.wav",
+        "Percussion/Snare2-HitSN_v3_rr2_Sum.wav",
+        "Percussion/Snare2-HitSN_v5_rr1_Sum.wav",
+        "Percussion/Snare2-HitSN_v5_rr2_Sum.wav",
+        "Percussion/Snare2-HitSN_v7_rr1_Sum.wav",
+        "Percussion/Snare2-HitSN_v7_rr2_Sum.wav",
+        "Percussion/Snare2-HitSN_v9_rr1_Sum.wav",
+        "Percussion/Snare2-HitSN_v9_rr2_Sum.wav"
+      ]
+    },
+    "12": {
+      "source": "Percussion",
+      "pattern": "Snare2-HitNS_v\\d_rr\\d_Sum.wav",
+      "recordings": 8,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/Snare2-HitNS_v1_rr1_Sum.wav",
+        "Percussion/Snare2-HitNS_v1_rr2_Sum.wav",
+        "Percussion/Snare2-HitNS_v3_rr1_Sum.wav",
+        "Percussion/Snare2-HitNS_v3_rr2_Sum.wav",
+        "Percussion/Snare2-HitNS_v5_rr1_Sum.wav",
+        "Percussion/Snare2-HitNS_v5_rr2_Sum.wav",
+        "Percussion/Snare2-HitNS_v6_rr1_Sum.wav",
+        "Percussion/Snare2-HitNS_v6_rr2_Sum.wav"
+      ]
+    },
+    "13": {
+      "source": "Percussion",
+      "pattern": "Snare2-rollSN_v\\d_rr\\d_Sum.wav",
+      "recordings": 3,
+      "loops": 3,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/Snare2-rollSN_v1_rr1_Sum.wav",
+        "Percussion/Snare2-rollSN_v3_rr1_Sum.wav",
+        "Percussion/Snare2-rollSN_v5_rr1_Sum.wav"
+      ]
+    },
+    "14": {
+      "source": "Percussion",
+      "pattern": "Snare2-taps_v\\d_rr\\d_Sum.wav",
+      "recordings": 8,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/Snare2-taps_v1_rr1_Sum.wav",
+        "Percussion/Snare2-taps_v1_rr2_Sum.wav",
+        "Percussion/Snare2-taps_v2_rr1_Sum.wav",
+        "Percussion/Snare2-taps_v2_rr2_Sum.wav",
+        "Percussion/Snare2-taps_v3_rr1_Sum.wav",
+        "Percussion/Snare2-taps_v3_rr2_Sum.wav",
+        "Percussion/Snare2-taps_v4_rr1_Sum.wav",
+        "Percussion/Snare2-taps_v4_rr2_Sum.wav"
+      ]
+    },
+    "15": {
+      "source": "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Low",
+      "pattern": "RopeSnare_low_sn_Main_vl\\d_rr\\d.wav",
+      "recordings": 6,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Low/RopeSnare_low_sn_Main_vl1_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Low/RopeSnare_low_sn_Main_vl1_rr2.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Low/RopeSnare_low_sn_Main_vl2_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Low/RopeSnare_low_sn_Main_vl2_rr2.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Low/RopeSnare_low_sn_Main_vl3_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Low/RopeSnare_low_sn_Main_vl3_rr3.wav"
+      ]
+    },
+    "16": {
+      "source": "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi",
+      "pattern": "RopeSnare_hi_sn_Main_vl\\d_rr\\d.wav",
+      "recordings": 8,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl1_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl1_rr2.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl2_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl2_rr2.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl3_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl3_rr3.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl4_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/Hi/RopeSnare_hi_sn_Main_vl4_rr2.wav"
+      ]
+    },
+    "17": {
+      "source": "Membranophones/Struck Membranophones/Snare Drum, Rope Tension",
+      "pattern": "RopeSnare_sidestick_Main_vl\\d_rr\\d.wav",
+      "recordings": 2,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/RopeSnare_sidestick_Main_vl2_rr1.wav",
+        "Membranophones/Struck Membranophones/Snare Drum, Rope Tension/RopeSnare_sidestick_Main_vl2_rr2.wav"
+      ]
+    },
+    "18": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_hit_[pfm]+\\d.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_f1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_fff1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_mp1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_pp1.wav"
+      ]
+    },
+    "19": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_hit_stick_[pfm]+\\d.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_stick_f1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_stick_mp1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_stick_pp1.wav"
+      ]
+    },
+    "20": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_hit_bell_[pfm]+\\d.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_bell_fff1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_bell_mf1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_bell_pp1.wav"
+      ]
+    },
+    "21": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_roll_[pfm]+\\d_nloop.wav",
+      "recordings": 3,
+      "loops": 3,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_roll_f1_nloop.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_roll_ff2_nloop.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_roll_mp1_nloop.wav"
+      ]
+    },
+    "22": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_cresc_1\\.5s.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_cresc_1.5s.wav"
+      ]
+    },
+    "23": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_cresc_4s.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_cresc_4s.wav"
+      ]
+    },
+    "24": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_cresc_7\\.5s.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_cresc_7.5s.wav"
+      ]
+    },
+    "25": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_bow_\\d+.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_bow_13.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_bow_17.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_bow_20.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_bow_7.wav"
+      ]
+    },
+    "26": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 1",
+      "pattern": "susCymb1_scrape_\\d.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_scrape_1.wav"
+      ]
+    },
+    "27": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_hit_[pfm]+\\d.wav",
+      "recordings": 5,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_f1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_fff1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_mf1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_mp1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_pp1.wav"
+      ]
+    },
+    "28": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_hit_stick_[pfm]+\\d.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_stick_mf1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_stick_mp1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_stick_pp1.wav"
+      ]
+    },
+    "29": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_hit_bell_[pfm]+\\d.wav",
+      "recordings": 2,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_bell_f1.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_bell_p1.wav"
+      ]
+    },
+    "30": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_roll_[pfm]+\\d_nloop.wav",
+      "recordings": 3,
+      "loops": 3,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_roll_f1_nloop.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_roll_fff1_nloop.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_roll_pp1_nloop.wav"
+      ]
+    },
+    "31": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_cresc_2\\.5s2.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_cresc_2.5s2.wav"
+      ]
+    },
+    "32": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_cresc_4s.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_cresc_4s.wav"
+      ]
+    },
+    "33": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_cresc_7s.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_cresc_7s.wav"
+      ]
+    },
+    "34": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_bowed_\\d+.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_bowed_2.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_bowed_4.wav",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_bowed_6.wav"
+      ]
+    },
+    "35": {
+      "source": "Idiophones/Struck Idiophones/Suspended Cymbal 2",
+      "pattern": "susCymb2_scrape_\\d.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_scrape_2.wav"
+      ]
+    },
+    "36": {
+      "source": "Idiophones/Struck Idiophones/Clash Cymbals 1",
+      "pattern": "cymbal_crash1_[pfm]+\\d\\.wav",
+      "recordings": 8,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_ff2.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_ff3.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_mf1.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_mf2.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_mp1.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_mp2.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_pp1.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 1/cymbal_crash1_pp2.wav"
+      ]
+    },
+    "37": {
+      "source": "Percussion",
+      "pattern": "cymbal-crashshort_v1.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/cymbal-crashshort_v1.wav"
+      ]
+    },
+    "38": {
+      "source": "Idiophones/Struck Idiophones/Clash Cymbals 2",
+      "pattern": "cymbal_crash2_[pfm]+\\d\\.wav",
+      "recordings": 5,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Clash Cymbals 2/cymbal_crash2_f1.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 2/cymbal_crash2_fff1.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 2/cymbal_crash2_fff2.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 2/cymbal_crash2_mp1.wav",
+        "Idiophones/Struck Idiophones/Clash Cymbals 2/cymbal_crash2_mp2.wav"
+      ]
+    },
+    "39": {
+      "source": "Idiophones/Struck Idiophones/Gong 1",
+      "pattern": "gong_[pfm]+.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Gong 1/gong_f.wav",
+        "Idiophones/Struck Idiophones/Gong 1/gong_fff.wav",
+        "Idiophones/Struck Idiophones/Gong 1/gong_mf.wav",
+        "Idiophones/Struck Idiophones/Gong 1/gong_p.wav"
+      ]
+    },
+    "40": {
+      "source": "Idiophones/Struck Idiophones/Gong 1",
+      "pattern": "gong_2_[pfm]+.wav",
+      "recordings": 2,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Gong 1/gong_2_f.wav",
+        "Idiophones/Struck Idiophones/Gong 1/gong_2_mp.wav"
+      ]
+    },
+    "41": {
+      "source": "Idiophones/Struck Idiophones/Gong 1",
+      "pattern": "gong_scrape_[pfm]+.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Gong 1/gong_scrape_mf.wav"
+      ]
+    },
+    "42": {
+      "source": "iowa",
+      "pattern": "20windgong.ff.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "20windgong.ff.stereo.aif"
+      ]
+    },
+    "43": {
+      "source": "iowa",
+      "pattern": "20windgong.bow.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "20windgong.bow.stereo.aif"
+      ]
+    },
+    "44": {
+      "source": "iowa",
+      "pattern": "22tamtam.ff.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "22tamtam.ff.stereo.aif"
+      ]
+    },
+    "45": {
+      "source": "iowa",
+      "pattern": "22tamtam.bow.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "22tamtam.bow.stereo.aif"
+      ]
+    },
+    "46": {
+      "source": "iowa",
+      "pattern": "28tamtam.ff.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "28tamtam.ff.stereo.aif"
+      ]
+    },
+    "47": {
+      "source": "iowa",
+      "pattern": "28tamtam.bow.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "28tamtam.bow.stereo.aif"
+      ]
+    },
+    "48": {
+      "source": "iowa",
+      "pattern": "40tamtam.ff.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "40tamtam.ff.stereo.aif"
+      ]
+    },
+    "49": {
+      "source": "iowa",
+      "pattern": "40tamtam.bow.stereo.aif",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "40tamtam.bow.stereo.aif"
+      ]
+    },
+    "50": {
+      "source": "Idiophones/Struck Idiophones/Anvil",
+      "pattern": "Anvil_Hit\\d_v\\d_rr\\d_Mid.wav",
+      "recordings": 9,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit1_v1_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit1_v2_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit1_v3_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit2_v1_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit2_v2_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit2_v3_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit3_v1_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit3_v2_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Anvil/Anvil_Hit3_v3_rr1_Mid.wav"
+      ]
+    },
+    "51": {
+      "source": "Idiophones/Struck Idiophones/Brake Drum",
+      "pattern": "BrakeDrum1_Hammer_v\\d_rr\\d_Mid.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Brake Drum/BrakeDrum1_Hammer_v1_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Brake Drum/BrakeDrum1_Hammer_v2_rr1_Mid.wav",
+        "Idiophones/Struck Idiophones/Brake Drum/BrakeDrum1_Hammer_v3_rr1_Mid.wav"
+      ]
+    },
+    "52": {
+      "source": "Idiophones/Struck Idiophones/Brake Drum",
+      "pattern": "BrakeDrum1_Bowed_rr\\d_Mid.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Brake Drum/BrakeDrum1_Bowed_rr2_Mid.wav"
+      ]
+    },
+    "53": {
+      "source": "Percussion",
+      "pattern": "BellTree_Stroke\\d_v1_Sum.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/BellTree_Stroke1_v1_Sum.wav",
+        "Percussion/BellTree_Stroke2_v1_Sum.wav",
+        "Percussion/BellTree_Stroke3_v1_Sum.wav",
+        "Percussion/BellTree_Stroke4_v1_Sum.wav"
+      ]
+    },
+    "54": {
+      "source": "Idiophones/Struck Idiophones/Mark Trees/Legacy",
+      "pattern": "windchimes_(?:asc|fastAsc)\\d.wav",
+      "recordings": 2,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Mark Trees/Legacy/windchimes_asc1.wav",
+        "Idiophones/Struck Idiophones/Mark Trees/Legacy/windchimes_fastAsc1.wav"
+      ]
+    },
+    "55": {
+      "source": "Idiophones/Struck Idiophones/Mark Trees/Legacy",
+      "pattern": "windchimes_desc\\d.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Mark Trees/Legacy/windchimes_desc1.wav"
+      ]
+    },
+    "56": {
+      "source": "Idiophones/Struck Idiophones/Mark Trees/Legacy",
+      "pattern": "windchimes_random.wav",
+      "recordings": 1,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Mark Trees/Legacy/windchimes_random.wav"
+      ]
+    },
+    "57": {
+      "source": "Idiophones/Struck Idiophones/Woodblock",
+      "pattern": "wood_click.*\\.wav",
+      "recordings": 10,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Woodblock/wood_click2_mp.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click3_vl1.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click3_vl2.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click_f_rr1.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click_f_rr2.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click_ff.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click_mp.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click_pp_rr1.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click_pp_rr2.wav",
+        "Idiophones/Struck Idiophones/Woodblock/wood_click_pp_rr3.wav"
+      ]
+    },
+    "58": {
+      "source": "Idiophones/Struck Idiophones/Slit Drum",
+      "pattern": "LogDrumLo_MedM_v\\d_rr\\d_Sum.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Slit Drum/LogDrumLo_MedM_v1_rr1_Sum.wav",
+        "Idiophones/Struck Idiophones/Slit Drum/LogDrumLo_MedM_v2_rr1_Sum.wav",
+        "Idiophones/Struck Idiophones/Slit Drum/LogDrumLo_MedM_v3_rr1_Sum.wav"
+      ]
+    },
+    "59": {
+      "source": "Idiophones/Struck Idiophones/Slit Drum",
+      "pattern": "LogDrumHi_MedM_v\\d_rr\\d_Sum.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Idiophones/Struck Idiophones/Slit Drum/LogDrumHi_MedM_v1_rr1_Sum.wav",
+        "Idiophones/Struck Idiophones/Slit Drum/LogDrumHi_MedM_v2_rr1_Sum.wav",
+        "Idiophones/Struck Idiophones/Slit Drum/LogDrumHi_MedM_v3_rr1_Sum.wav"
+      ]
+    },
+    "60": {
+      "source": "Membranophones/Struck Membranophones/Frame Drum",
+      "pattern": "HDrumL_Hit_v\\d_rr\\d_Sum.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_Hit_v2_rr1_Sum.wav",
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_Hit_v2_rr2_Sum.wav",
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_Hit_v3_rr1_Sum.wav",
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_Hit_v3_rr2_Sum.wav"
+      ]
+    },
+    "61": {
+      "source": "Membranophones/Struck Membranophones/Frame Drum",
+      "pattern": "HDrumL_HitMuted_v\\d_rr\\d_Sum.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_HitMuted_v2_rr1_Sum.wav",
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_HitMuted_v2_rr2_Sum.wav",
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_HitMuted_v3_rr1_Sum.wav",
+        "Membranophones/Struck Membranophones/Frame Drum/HDrumL_HitMuted_v3_rr2_Sum.wav"
+      ]
+    },
+    "62": {
+      "source": "Percussion",
+      "pattern": "Tamb1-Hit_v\\d_rr\\d_Sum.wav",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/Tamb1-Hit_v1_rr1_Sum.wav",
+        "Percussion/Tamb1-Hit_v1_rr2_Sum.wav",
+        "Percussion/Tamb1-Hit_v2_rr1_Sum.wav",
+        "Percussion/Tamb1-Hit_v2_rr2_Sum.wav"
+      ]
+    },
+    "63": {
+      "source": "Percussion",
+      "pattern": "Tamb1-Roll_v\\d_rr\\d_Sum.wav",
+      "recordings": 3,
+      "loops": 3,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Percussion/Tamb1-Roll_v1_rr1_Sum.wav",
+        "Percussion/Tamb1-Roll_v2_rr1_Sum.wav",
+        "Percussion/Tamb1-Roll_v3_rr1_Sum.wav"
+      ]
+    },
+    "64": {
+      "source": "Membranophones/Other Membranophones/Ocean Drum",
+      "pattern": "OceanDrum_Sus_\\d_Mid.wav",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Membranophones/Other Membranophones/Ocean Drum/OceanDrum_Sus_1_Mid.wav",
+        "Membranophones/Other Membranophones/Ocean Drum/OceanDrum_Sus_2_Mid.wav",
+        "Membranophones/Other Membranophones/Ocean Drum/OceanDrum_Sus_3_Mid.wav"
+      ]
+    },
+    "65": {
+      "source": "taiko",
+      "pattern": "Taiko Drum 1",
+      "recordings": 5,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-15.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-16.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-27.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-28.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-6.flac"
+      ]
+    },
+    "66": {
+      "source": "taiko",
+      "pattern": "Taiko Drum 2",
+      "recordings": 5,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-2.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-25.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-18.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-7.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-5.flac"
+      ]
+    },
+    "67": {
+      "source": "taiko",
+      "pattern": "Taiko Drum 1-high",
+      "recordings": 3,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-23.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-19.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 1-17.flac"
+      ]
+    },
+    "68": {
+      "source": "taiko",
+      "pattern": "Taiko Drum 2-high",
+      "recordings": 4,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-4.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-0.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-1.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Hit 2-3.flac"
+      ]
+    },
+    "69": {
+      "source": "taiko",
+      "pattern": "Taiko Drum Sticks",
+      "recordings": 7,
+      "loops": 0,
+      "roots": [
+        60
+      ],
+      "files": [
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Sticks-1.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Sticks-0.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Sticks-2.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Sticks-3.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Sticks-5.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Sticks-4.flac",
+        "Taiko-Drums-98b4bd1e35cebf0da9ed777aad3c1055e0024ff7/library/Samples/Taiko Drum Sticks-6.flac"
+      ]
+    }
+  }
+}

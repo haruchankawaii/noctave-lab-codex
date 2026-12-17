@@ -774,14 +774,7 @@ fn draw_strip_shell(
                 ui.painter().circle_stroke(
                     knob_pos,
                     5.0,
-                    Stroke::new(
-                        1.4_f32,
-                        if pan_resp.hovered() || pan_resp.dragged() {
-                            colors().accent
-                        } else {
-                            colors().accent
-                        },
-                    ),
+                    Stroke::new(1.4_f32, colors().accent),
                 );
                 if pan_resp.drag_started() {
                     ui_state.checkpoint();

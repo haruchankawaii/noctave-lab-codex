@@ -27,15 +27,50 @@ struct Storage {
     prefs: Prefs,
     path: Option<PathBuf>,
 }
+impl LibraryHistory {
+    fn migrate_orchestra(&mut self) {
+        use crate::plugins::orchestra::{CLASS, LEGACY};
+        if self.favorites.is_empty() && self.recent.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        let mut remap = |old: Id, new: Id| {
+            if self.favorites.remove(&old.value()) {
+                self.favorites.insert(new.value());
+            }
+            for value in &mut self.recent {
+                if *value == old.value() {
+                    *value = new.value();
+                    changed = true;
+                }
+            }
+        };
+        for family in &LEGACY {
+            remap(Id::new(("plugin", family.class)), Id::new(("plugin", CLASS)));
+            for index in 0..family.count {
+                remap(
+                    Id::new(("factory", family.class, index as u32)),
+                    Id::new(("factory", CLASS, (family.first + index) as u32)),
+                );
+            }
+        }
+        if changed {
+            let mut seen = std::collections::HashSet::new();
+            self.recent.retain(|id| seen.insert(*id));
+        }
+    }
+}
+
 fn key() -> Id {
     Id::new("noctave.preferences.v1")
 }
 pub fn initialize(ctx: &Context, root: &std::path::Path) {
     let path = root.join("studio-v1.json");
-    let prefs = std::fs::read(&path)
+    let mut prefs: Prefs = std::fs::read(&path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    prefs.history.migrate_orchestra();
     ctx.data_mut(|d| {
         d.insert_temp(
             key(),
@@ -172,5 +207,29 @@ mod tests {
         assert!(ui.show_library);
         assert_eq!(ui.pixels_per_beat, 72.);
         assert_eq!(serde_json::to_vec(&ui.project).unwrap(), original);
+    }
+}
+
+#[cfg(test)]
+mod orchestra_tests {
+    use super::*;
+    use crate::plugins::orchestra::{CLASS, LEGACY};
+
+    #[test]
+    fn favorites_and_recents_follow_consolidated_programs_only_once() {
+        let mut history = LibraryHistory::default();
+        for section in &LEGACY {
+            let id = Id::new(("factory", section.class, 3_u32)).value();
+            history.favorites.insert(id);
+            history.recent.push(id);
+        }
+        history.migrate_orchestra();
+        history.migrate_orchestra();
+        assert_eq!(history.favorites.len(), 4);
+        for (n, section) in LEGACY.iter().enumerate() {
+            let id = Id::new(("factory", CLASS, (section.first + 3) as u32)).value();
+            assert!(history.favorites.contains(&id));
+            assert_eq!(history.recent[n], id);
+        }
     }
 }

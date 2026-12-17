@@ -61,7 +61,9 @@ pub fn render(
             let d = descriptor
                 .filter(|d| d.class_id == class_id && d.name == bank.source && d.is_instrument())
                 .ok_or("Rescan the Noctave instruments")?;
-            if d.name.contains("Bass")
+            if class_id == crate::plugins::orchestra::CLASS {
+                note = crate::plugins::orchestra::PREVIEW[index];
+            } else if d.name.contains("Bass")
                 || d.name.contains("Pulse")
                 || d.name.contains("Percussion")
                 || d.name.contains("Breaks")
@@ -158,7 +160,10 @@ mod tests {
     use super::*;
     #[test]
     fn factory_catalog_and_native_previews() {
-        assert_eq!(banks().len(), 12);
+        assert_eq!(banks().len(), 9);
+        let orchestra = banks().iter().find(|b| b.class == crate::plugins::orchestra::CLASS).unwrap();
+        assert_eq!(orchestra.names.len(), crate::plugins::orchestra::PROGRAMS);
+        assert_eq!(orchestra.source, crate::plugins::orchestra::NAME);
         for b in banks() {
             assert!(!b.names.is_empty());
             assert_eq!(b.value(b.names.len() - 1), 1.);

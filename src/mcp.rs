@@ -413,7 +413,8 @@ impl App {
     fn remote_view(&mut self, a: &V) -> Reply {
         let u = &mut self.ui;
         let fields = a["fields"].as_object().ok_or("Expected view fields")?;
-        let mut updates: Vec<Box<dyn FnOnce(&mut DawUi)>> = vec![];
+        type UiUpdate = Box<dyn FnOnce(&mut DawUi)>;
+        let mut updates: Vec<UiUpdate> = vec![];
         for (k, v) in fields {
             macro_rules! update{($($key:ident),*)=>{match k.as_str(){$(stringify!($key)=>{let value=decode(v)?;updates.push(Box::new(move|u|u.$key=value));},)*_=>return Err(format!("Unknown view option {k}"))}}}
             match k.as_str() {

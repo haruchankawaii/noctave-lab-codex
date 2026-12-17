@@ -1,0 +1,45 @@
+{
+  "Name": "Noctave Orchestra",
+  "Version": "1.0.0",
+  "Factory Info": {
+    "Vendor": "Noctave Lab",
+    "URL": "",
+    "E-Mail": "",
+    "Flags": {
+      "Unicode": true
+    }
+  },
+  "Classes": [
+    {
+      "CID": "2548C889C14349DA989F19F80CDE2A45",
+      "Category": "Audio Module Class",
+      "Name": "Noctave Orchestra",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7",
+      "Sub Categories": [
+        "Instrument",
+        "Sampler"
+      ]
+    },
+    {
+      "CID": "B5F61877C15C4478AAF196CF30F92C30",
+      "Category": "Component Controller Class",
+      "Name": "Noctave Orchestra",
+      "Vendor": "Noctave Lab",
+      "Version": "1.0.0",
+      "SDKVersion": "VST 3.7"
+    }
+  ],
+  "Compatibility": [
+    {
+      "New": "2548C889C14349DA989F19F80CDE2A45",
+      "Old": [
+        "F79703DAFC4A47ADA2B3325E39FD50F2",
+        "AEFBA40F8AF945B18F3FC8179677EFC8",
+        "949430DF8420460391204F661BD1025C",
+        "BDCB8398105847A2A0118BF7C256B959"
+      ]
+    }
+  ]
+}

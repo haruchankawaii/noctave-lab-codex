@@ -71,13 +71,10 @@ try {
         'Noctave Guitar'               = @('guitar', 'Electric Guitar.pcm')
         'Noctave Bass'                 = @('bass', 'Electric Bass.pcm')
         'Noctave Ambient Keys'         = @('ambient-keys', 'Ambient Keys.pcm')
-        'Noctave Strings'              = @('strings', 'Strings.pcm')
-        'Noctave Voices'               = @('voices', 'Voices.pcm')
-        'Noctave Winds'                = @('winds', 'Winds.pcm')
+        'Noctave Orchestra'           = @('orchestra', 'Gallery.pcm')
         'Noctave Atmos'                = @('atmos', 'Atmos.pcm')
         'Noctave Breaks'                = @('breaks', 'Breaks.pcm')
         'Noctave Pulse'                = @('pulse', 'Pulse.pcm')
-        'Noctave Cinematic Percussion' = @('percussion', 'CinematicPercussion.pcm')
     }
     foreach ($name in $bundles.Keys) {
         $slug, $bank = $bundles[$name]
@@ -90,6 +87,11 @@ try {
         $expectedId = ($expected.Classes | Where-Object Category -eq 'Audio Module Class').CID
         if ($expectedId -ne $actualId) { throw "Unexpected VST3 class for $name" }
         Copy-ReleaseFile (Join-Path $source "x86_64-win/$name.vst3") "$target/x86_64-win/$name.vst3"
+        if ($slug -eq 'orchestra') {
+            foreach ($part in 'Strings.pcm','Winds.pcm','CinematicPercussion.pcm','Voices.pcm','orchestra-recordings.json') {
+                Copy-ReleaseFile (Join-Path $resource $part) "$target/Resources/$part"
+            }
+        }
         if ($slug -eq 'forge') {
             foreach ($name in 'IR-SOURCES.md','README.md') {
                 Copy-ReleaseFile "plugins/noctave-forge/$name" "$target/Resources/$name"

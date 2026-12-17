@@ -675,15 +675,7 @@ pub fn show(
                     && left_edge_vis
                     && hover_pos.is_some_and(|pt| (pt.x - sr.left()).abs() <= edge_w);
 
-                p_hdr_tl.rect_filled(
-                    sr,
-                    CornerRadius::same(5),
-                    if selected {
-                        colors().soft
-                    } else {
-                        colors().soft
-                    },
-                );
+                p_hdr_tl.rect_filled(sr, CornerRadius::same(5), colors().soft);
                 p_hdr_tl.rect_stroke(
                     sr,
                     CornerRadius::same(5),

@@ -114,17 +114,12 @@ fn encode<'a>(data: &mut Vec<u8>, samples: impl Iterator<Item = &'a f32>) {
     data.extend(samples.flat_map(|v| v.to_le_bytes()))
 }
 fn decode<'a>(data: &[u8], samples: impl Iterator<Item = &'a mut f32>) -> R<()> {
-    let mut chunks = data.chunks_exact(4);
+    let (words, remainder) = data.as_chunks::<4>();
+    let mut chunks = words.iter();
     for sample in samples {
-        *sample = f32::from_le_bytes(
-            chunks
-                .next()
-                .ok_or_else(|| err("missing audio"))?
-                .try_into()
-                .unwrap(),
-        )
+        *sample = f32::from_le_bytes(*chunks.next().ok_or_else(|| err("missing audio"))?);
     }
-    if chunks.len() != 0 || !chunks.remainder().is_empty() {
+    if chunks.len() != 0 || !remainder.is_empty() {
         return Err(err("extra audio"));
     }
     Ok(())
@@ -322,8 +317,8 @@ impl Remote {
     }
 }
 enum Native {
-    Synth(Instrument),
-    Fx(Effect),
+    Synth(Box<Instrument>),
+    Fx(Box<Effect>),
 }
 macro_rules! both{($p:expr,$f:ident $(,$arg:expr)*)=>{match $p{Native::Synth(x)=>x.$f($($arg),*),Native::Fx(x)=>x.$f($($arg),*)}}}
 pub fn worker() -> R<()> {
@@ -343,9 +338,9 @@ pub fn worker() -> R<()> {
         return Err(err("missing init"));
     };
     let loaded = if fx {
-        Effect::load(&d, rate, block).map(Native::Fx)
+        Effect::load(&d, rate, block).map(Box::new).map(Native::Fx)
     } else {
-        Instrument::load(&d, rate, block).map(Native::Synth)
+        Instrument::load(&d, rate, block).map(Box::new).map(Native::Synth)
     };
     let mut p = match loaded {
         Ok(p) => p,
@@ -514,9 +509,9 @@ macro_rules! proxy {
         impl $name {
             pub(crate) fn load(d: &Descriptor, rate: f64, n: usize) -> R<Self> {
                 if enabled() {
-                    Ok(Self(Host::Worker(Remote::start(d, rate, n, $fx)?)))
+                    Ok(Self(Host::Worker(Box::new(Remote::start(d, rate, n, $fx)?))))
                 } else {
-                    Ok(Self(Host::Direct(<$native>::load(d, rate, n)?)))
+                    Ok(Self(Host::Direct(Box::new(<$native>::load(d, rate, n)?))))
                 }
             }
             fn inner(&self) -> &Host<$native> {
@@ -667,14 +662,14 @@ macro_rules! proxy {
     };
 }
 enum Host<T> {
-    Direct(T),
-    Worker(Remote),
+    Direct(Box<T>),
+    Worker(Box<Remote>),
 }
 proxy!(HostedInstrument, Instrument, false);
 proxy!(HostedEffect, Effect, true);
 impl HostedInstrument {
     pub(crate) fn isolated(d: &Descriptor, rate: f64, n: usize) -> R<Self> {
-        Ok(Self(Host::Worker(Remote::start(d, rate, n, false)?)))
+        Ok(Self(Host::Worker(Box::new(Remote::start(d, rate, n, false)?))))
     }
     #[cfg(all(test, windows))]
     pub fn close_editor(&mut self) {

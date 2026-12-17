@@ -1470,11 +1470,7 @@ fn draw_drag_card(
         (pos.x + 14.0).min(screen.right() - card_w - 6.0).max(screen.left()),
         (pos.y + 10.0).min(screen.bottom() - card_h - 6.0).max(screen.top()),
     );
-    let badge_bg = if is_inst {
-        colors().soft
-    } else {
-        colors().soft
-    };
+    let badge_bg = colors().soft;
     let badge_fg = if is_inst {
         colors().accent
     } else {

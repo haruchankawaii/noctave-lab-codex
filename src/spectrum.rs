@@ -177,9 +177,9 @@ impl Balance {
         }
         self.peak = self.peak.max(source.peak);
         self.count += 1;
-        for i in 0..BINS {
+        for (i, &power) in other.iter().enumerate() {
             let x = source.levels[i] / a;
-            let y = other[i] / b;
+            let y = power / b;
             self.source[i] += x;
             self.rest[i] += y;
             // Accumulate simultaneous overlap, never two unrelated solo passages.

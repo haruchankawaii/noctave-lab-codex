@@ -1,0 +1,49 @@
+Noctave Orchestra 1.0.0
+Recording credits, software and type
+
+The MIT license in LICENSE applies to the Noctave instrument code. The
+recordings keep their own terms. See the four section credit files below.
+
+GALLERY — 737 additional recorded zones
+
+Versilian Community Sample Library (VCSL), Versilian Studios and contributors
+https://versilian-studios.com/vcsl/
+https://github.com/sgossner/VCSL/tree/c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e
+343 takes for concert and folk harp, marimba, glockenspiel, tubular bells,
+vibraphone, xylophone, French harpsichord and pipe organ. Instrument credits
+and individual contributors are documented with the upstream recordings.
+These recordings are dedicated to the public domain under CC0 1.0.
+
+Meatbass by Karoryfer Samples
+https://shop.karoryfer.com/pages/free-samples
+https://github.com/sfzinstruments/karoryfer.meatbass/tree/ac9e859564bda286ab5ec672d00ff1aa2fef2895
+1958 Otto Rubner double bass played by Drogomir Smolken and recorded by
+Ludwik Zamenhof. 170 bow strokes and 224 pizzicato recordings. CC0 1.0.
+
+Noctave selected, trimmed, filtered, tuned, leveled, resampled and mapped
+these takes. Sustained pipes and bow strokes have crossfaded loop points.
+See orchestra-recordings.json for paths, repository IDs, Git objects,
+SHA-256, root notes and dynamic layers. See CC0-1.0.txt.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+PRESERVED SECTIONS
+
+Strings.pcm — strings-CREDITS.txt
+Winds.pcm — winds-CREDITS.txt (includes brass)
+Voices.pcm — voices-CREDITS.txt (soloists and choir, including CC BY 4.0)
+CinematicPercussion.pcm — percussion-CREDITS.txt and SAMPLE-MAP.json
+(includes adapted SCC Taiko material under CC BY-SA 4.0).
+
+Preserve the relevant credits, license links and descriptions of changes
+when sharing licensed material. See also CC-BY-4.0.txt and CC-BY-SA-4.0.txt.
+https://creativecommons.org/licenses/by/4.0/
+https://creativecommons.org/licenses/by-sa/4.0/
+
+SOFTWARE AND TYPE
+
+Libre Caslon Text, SIL Open Font License 1.1, LibreCaslonText-OFL.txt
+https://github.com/google/fonts/tree/main/ofl/librecaslontext
+Manrope, SIL Open Font License 1.1, Manrope-OFL.txt
+The locked Rust dependencies include egui, memmap2, vst3-rs, windows-sys
+and the image crate. The binary package includes their available license
+texts in the Licenses directory.

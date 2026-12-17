@@ -3085,9 +3085,24 @@ fn show_vst_instrument_editor(
     } else {
         audio.parameters.len().min(32)
     };
+    // Keep the dock as small as the instrument. Source-specific controls
+    // remain available through search, All Parameters or the plug-in editor.
+    use crate::plugins::orchestra::{CLASS, P as Orchestral, PROGRAMS};
+    let compact = !ui_state.show_all_vst_params && query.is_empty()
+        && track.plugin.as_ref().is_some_and(|p| p.class_id.eq_ignore_ascii_case(CLASS));
+    let vocal = compact && audio.parameters.iter()
+        .find(|param| param.id == Orchestral::Program as u32)
+        .is_some_and(|param| (219..299).contains(&((param.value * (PROGRAMS-1) as f64).round() as usize)));
+    let quick = [
+        Orchestral::Program, Orchestral::Output,
+        if vocal { Orchestral::Morph } else { Orchestral::Dynamics },
+        if vocal { Orchestral::VoiceAttack } else { Orchestral::Attack },
+        Orchestral::Release, Orchestral::Room, Orchestral::Tone, Orchestral::Width,
+    ];
     let filtered: Vec<&crate::ui::UiParameter> = audio
         .parameters
         .iter()
+        .filter(|param| !compact || quick.iter().any(|id| *id as u32 == param.id))
         .filter(|p| query.is_empty() || p.name.to_lowercase().contains(&query))
         .take(max_items)
         .collect();
@@ -3604,7 +3619,7 @@ fn show_effect_tab(
                                     ui.spacing_mut().item_spacing.x = 6.0;
                                     let (switch,response)=ui.allocate_exact_size(Vec2::new(26.,20.),Sense::click());
                                     if response.clicked(){
-                                        effect.enabled=!effect.enabled;
+                                        effect.enabled = !effect.enabled;
                                         eff_changed = true;
                                     }
                                     let bg=if effect.enabled {colors().accent}else{colors().edge};

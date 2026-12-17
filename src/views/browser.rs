@@ -58,7 +58,11 @@ impl Entry<'_> {
             Self::Program(p, bank, i) => (
                 &bank.names[*i],
                 &p.name,
-                p.name.strip_prefix("Noctave ").unwrap_or("VST3"),
+                if p.class_id == crate::plugins::orchestra::CLASS {
+                    crate::plugins::orchestra::family(*i)
+                } else {
+                    p.name.strip_prefix("Noctave ").unwrap_or("VST3")
+                },
                 icons::PIANO_KEYS,
             ),
             Self::Plugin(p) => (

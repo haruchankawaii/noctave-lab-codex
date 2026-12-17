@@ -15,6 +15,8 @@ use vst3_host::{
 };
 
 pub mod isolation;
+#[path = "../plugins/noctave-orchestra/src/contract.rs"]
+pub mod orchestra;
 mod control;
 mod effect;
 mod relocate;
@@ -111,16 +113,10 @@ const BUNDLED_INSTRUMENTS: &[(&str, Option<&str>)] = &[
     ("Noctave Guitar", Some("Electric Guitar.pcm")),
     ("Noctave Bass", Some("Electric Bass.pcm")),
     ("Noctave Ambient Keys", Some("Ambient Keys.pcm")),
-    ("Noctave Strings", Some("Strings.pcm")),
-    ("Noctave Voices", Some("Voices.pcm")),
-    ("Noctave Winds", Some("Winds.pcm")),
+    (orchestra::NAME, None),
     ("Noctave Atmos", Some("Atmos.pcm")),
     ("Noctave Breaks", Some("Breaks.pcm")),
     ("Noctave Pulse", Some("Pulse.pcm")),
-    (
-        "Noctave Cinematic Percussion",
-        Some("CinematicPercussion.pcm"),
-    ),
 ];
 
 pub fn is_bundled_instrument(name: &str) -> bool {
@@ -132,6 +128,8 @@ fn bundled_path(name: &str, bank: Option<&str>) -> Option<PathBuf> {
     let file = format!("{name}.vst3");
     let bundle = exe.parent()?.join("Plugins").join(&file);
     (bundle.join("Contents/x86_64-win").join(file).is_file()
+        && (name != orchestra::NAME
+            || orchestra::RESOURCES.iter().all(|resource| bundle.join("Contents/Resources").join(resource).is_file()))
         && bank.is_none_or(|file| bundle.join("Contents/Resources").join(file).is_file()))
         .then_some(bundle)
 }

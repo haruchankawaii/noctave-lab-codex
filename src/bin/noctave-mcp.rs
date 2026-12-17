@@ -173,10 +173,10 @@ fn call(name: &str, args: &V) -> Result<V, String> {
             let Ok(ep) = serde_json::from_slice::<Endpoint>(&bytes) else {
                 continue;
             };
-            if let Some(session) = args.get("session") {
-                if *session != json!(ep.session) {
-                    continue;
-                }
+            if let Some(session) = args.get("session")
+                && *session != json!(ep.session)
+            {
+                continue;
             }
             if let Ok(stream) = ep.connect() {
                 connections.push((ep, stream))
